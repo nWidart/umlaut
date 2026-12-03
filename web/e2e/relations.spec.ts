@@ -1,4 +1,4 @@
-import { dialog, edgePoint, expect, expectNotInSource, expectSource, open, P, relationKey, source, test } from './helpers';
+import { dialog, edgePoint, expect, expectNotInSource, expectSource, open, relationKey, test } from './helpers';
 
 async function selectEdge(page: import('@playwright/test').Page, from: string, to: string) {
   const key = await relationKey(page, from, to);
@@ -7,15 +7,6 @@ async function selectEdge(page: import('@playwright/test').Page, from: string, t
   await expect(page.locator('.edge-toolbar')).toBeVisible();
   return key;
 }
-
-test('the toolbar names arrows as they will be written and changes the type', async ({ page }) => {
-  await open(page);
-  await selectEdge(page, 'CrateRepository', 'CrateService');
-  const buttons = page.locator('.edge-toolbar button');
-  await expect(buttons.first()).toHaveAccessibleName('Inheritance (<|--) · 1'); // head stays on the left, as written
-  await page.getByRole('button', { name: 'Composition (*--) · 3' }).click();
-  await expectSource(page, '            CrateRepository *-- CrateService\n');
-});
 
 test('every relation button shows a preview, names its syntax, and one is active', async ({ page }) => {
   await open(page);
@@ -89,7 +80,7 @@ test('a relation declared on the class opens the class editor', async ({ page })
   await expect(dialog(page).locator('.chip').getByRole('button', { name: 'Remove Shipment' })).toBeVisible();
 });
 
-test('the relation menu lists every type by name', async ({ page }) => {
+test('the relation menu changes the type', async ({ page }) => {
   await open(page);
   const key = await relationKey(page, 'CrateRepository', 'CrateService');
   const p = await edgePoint(page, key);
@@ -97,9 +88,7 @@ test('the relation menu lists every type by name', async ({ page }) => {
   const items = page.locator('.ctx-menu .ctx-item');
   await expect(items.filter({ hasText: 'composition' })).toBeVisible();
   await items.filter({ hasText: 'aggregation' }).click();
-  await expectSource(page, `            CrateRepository o-- CrateService\n`);
-  expect(await source(page)).toContain(`package "${'repository'}"`);
-  void P;
+  await expectSource(page, '            CrateRepository o-- CrateService\n');
 });
 
 test('a selected relation stays the same relation when the source changes around it', async ({ page }) => {

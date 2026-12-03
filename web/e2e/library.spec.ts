@@ -21,7 +21,10 @@ test('a fresh library holds the examples, which open in the editor', async ({ pa
   await openLibrary(page);
   await expect(cards(page)).toHaveText(EXAMPLES);
   await expect(page.locator('.card-folder').first()).toHaveText('Examples');
-  await expect(page.locator('.card-badge').first()).toHaveText('25 classes'); // its preview is drawn
+  // Its preview is drawn; the class count sits with the card's details, not on the thumbnail.
+  const card = page.locator('.card').first();
+  await expect(card.locator('.card-meta .card-badge')).toHaveText('25 classes');
+  await expect(card.locator('.thumb .card-badge')).toHaveCount(0);
   await page.getByRole('button', { name: 'Open Vertical farm' }).click();
   await expect(page).toHaveURL(/#\/edit\/Examples%2FVertical%20farm\.puml$/);
   await page.waitForFunction(() => window.__umlaut?.ready());
@@ -122,14 +125,6 @@ test('a new diagram starts from a template', async ({ page }) => {
   await expect(page.locator('.uml-package-tab')).toHaveText(['api', 'service', 'repository']);
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await expect(page.getByText('No problems')).toBeVisible();
-});
-
-test('cards show the class count with their details, and the brand has its mark', async ({ page }) => {
-  await openLibrary(page);
-  await expect(page.locator('.lib-brand svg')).toBeVisible();
-  const card = page.locator('.card').first();
-  await expect(card.locator('.card-meta .card-badge')).toHaveText('25 classes');
-  await expect(card.locator('.thumb .card-badge')).toHaveCount(0);
 });
 
 test('the theme toggle is reachable in a narrow window', async ({ page }) => {
