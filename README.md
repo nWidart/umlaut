@@ -160,3 +160,7 @@ package), keyed by fully qualified name. PlantUML ignores them:
 ' @pos org.example.library.lending.entity.Book 120 40
 @enduml
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). elkjs, used for auto-layout, is EPL-2.0.

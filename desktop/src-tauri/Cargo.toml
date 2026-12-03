@@ -3,7 +3,7 @@ name = "umlaut-desktop"
 version = "0.1.0"
 description = "umlaut desktop app: the web canvas in a native window, editing .puml files on disk"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 publish = false
 
 # Its own workspace: the root workspace (crates/*) stays free of Tauri and its system dependencies.
