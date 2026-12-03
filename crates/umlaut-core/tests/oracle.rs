@@ -2,7 +2,8 @@
 //!
 //! PlantUML's SVG output carries `data-qualified-name` on entities and `data-entity-1/2` on
 //! links. The test compares those with our model for every fixture, and for fixtures after
-//! applying `add_relation` edits. Skipped (with a message) when java or the jar is missing.
+//! applying `add_relation` edits. Skipped (with a message) when java or the jar is missing,
+//! unless `UMLAUT_REQUIRE_ORACLE` is set (CI sets it, so there a missing oracle fails).
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -124,6 +125,11 @@ fn ours(src: &str) -> (Vec<String>, Vec<(String, String)>) {
 
 fn check(label: &str, src: &str) -> bool {
     let Some(svg) = render_svg(src) else {
+        // CI sets this so a missing jar or java fails instead of skipping silently.
+        assert!(
+            std::env::var_os("UMLAUT_REQUIRE_ORACLE").is_none(),
+            "UMLAUT_REQUIRE_ORACLE is set but .tools/plantuml.jar or java is not available"
+        );
         return false;
     };
     assert!(svg.contains("<svg"), "{label}: PlantUML produced no SVG");

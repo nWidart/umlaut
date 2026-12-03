@@ -77,7 +77,8 @@ opens the interactive runner.
 
 `tests/oracle.rs` is a differential test against the reference PlantUML jar: it renders each
 fixture (and edited fixtures) to SVG and compares PlantUML's `data-qualified-name` entities and
-`data-entity-1/2` links with our model. It needs Java and the jar (it skips if either is missing):
+`data-entity-1/2` links with our model. It needs Java and the jar (it skips if either is missing,
+unless `UMLAUT_REQUIRE_ORACLE` is set, as in CI):
 
 ```sh
 mkdir -p .tools && curl -L -o .tools/plantuml.jar \
