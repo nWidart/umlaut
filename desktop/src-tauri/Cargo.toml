@@ -1,0 +1,27 @@
+[package]
+name = "umlaut-desktop"
+version = "0.1.0"
+description = "umlaut desktop app: the web canvas in a native window, editing .puml files on disk"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace: the root workspace (crates/*) stays free of Tauri and its system dependencies.
+[workspace]
+
+[lib]
+name = "umlaut_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.8.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-dialog = "2.9.0"
+notify = "9.0.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+tempfile = "3.27.0"

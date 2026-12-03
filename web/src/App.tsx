@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, applyNodeChanges, useReactFlow,
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import fixture from '../../fixtures/library.puml?raw';
 import { MENUS, actionForKey, buildMenu, hintOf, isMac, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
@@ -14,6 +13,7 @@ import { PackageDialog, commonPackage, within, type PackageDialogRequest } from 
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
+import type { Host } from './host';
 import { MarkerDefs, edgeTypes, type RelationEdge } from './edges';
 import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
 import { InteractionContext, type Interaction } from './interaction';
@@ -22,7 +22,7 @@ import type { Element, ElementKind, Model, Package, Range, RelationKind } from '
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes } from './routing';
 import { Splitter, useSourcePane } from './Splitter';
-import { sequence, type Step } from './textEdits';
+import { diffEdit, sequence, type Step } from './textEdits';
 
 type Positions = Map<string, [number, number]>;
 
@@ -40,15 +40,17 @@ function frameAt(frames: PackageFrame[], p: XYPosition): PackageFrame | undefine
 const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
 
-export function App() {
+export function App({ host }: { host: Host }) {
+  // Loading another file starts a fresh workspace (editor history, layout, selection).
+  const doc = useSyncExternalStore(host.subscribe, host.document);
   return (
-    <ReactFlowProvider>
-      <Workspace />
+    <ReactFlowProvider key={doc.id}>
+      <Workspace host={host} initial={doc.text} />
     </ReactFlowProvider>
   );
 }
 
-function Workspace() {
+function Workspace({ host, initial }: { host: Host; initial: string }) {
   const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState<Model | null>(null);
@@ -106,9 +108,10 @@ function Workspace() {
   useEffect(() => { if (ready && editor.current) reparse(editor.current.getText()); }, [ready, reparse]);
 
   const onTextChange = useCallback((text: string) => {
+    host.textChanged(text);
     clearTimeout(pending.current);
     pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
-  }, [reparse]);
+  }, [host, reparse]);
 
   /** Runs core commands on the live text as one undoable edit and re-parses immediately.
    *  Returns the new model, or null when a command refused (the reason is shown as a toast). */
@@ -490,6 +493,10 @@ function Workspace() {
     createPackage(frameAt(frames, point)?.pkg.id ?? null, point, []);
   }, [screenToFlowPosition, createPackage, frames]);
 
+  useEffect(() => host.connect({
+    getText,
+    replaceText: (text) => editor.current?.applyEdits([[diffEdit(getText(), text)]]),
+  }), [host, getText]);
 
   // Browser-test hook, dev server only: read or replace the whole source.
   useEffect(() => {
@@ -696,7 +703,7 @@ function Workspace() {
       </header>
       <div className="split">
         <aside className="source-pane" style={{ width: pane.collapsed ? 0 : pane.width }} inert={pane.collapsed}>
-          <Editor ref={editor} initial={fixture} onChange={onTextChange} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
+          <Editor ref={editor} initial={initial} onChange={onTextChange} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
           <div className="diagnostics">
             {parseError && <div className="diag error">Parse failed: {parseError}</div>}
             {diagnostics.map((d, i) => (

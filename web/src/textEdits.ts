@@ -23,3 +23,14 @@ export function sequence(text: string, steps: Step[]): { batches: TextEdit[][]; 
   }
   return { batches, text };
 }
+
+/** One edit turning `from` into `to`: the part between their common prefix and suffix, so a
+ *  whole-text replacement keeps the cursor and touches only what changed. */
+export function diffEdit(from: string, to: string): TextEdit {
+  const max = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < max && from[start] === to[start]) start++;
+  let end = 0;
+  while (end < max - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end++;
+  return { start, end: from.length - end, insert: to.slice(start, to.length - end) };
+}

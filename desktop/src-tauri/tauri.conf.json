@@ -1,0 +1,42 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "umlaut",
+  "version": "0.1.0",
+  "identifier": "dev.umlaut.editor",
+  "build": {
+    "beforeDevCommand": { "script": "npm run dev -- --port 1420 --strictPort", "cwd": "../../web" },
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": { "script": "npm run build", "cwd": "../../web" },
+    "frontendDist": "../../web/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "umlaut",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 720,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "Interactive editor for PlantUML class diagrams",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "fileAssociations": [
+      {
+        "ext": ["puml", "plantuml", "pu", "iuml", "wsd"],
+        "name": "PlantUML diagram",
+        "description": "PlantUML diagram",
+        "role": "Editor"
+      }
+    ]
+  }
+}
