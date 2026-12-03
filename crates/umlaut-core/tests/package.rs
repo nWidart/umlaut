@@ -173,12 +173,12 @@ fn rename_package_rejects_clashes() {
 fn rename_outer_level_of_a_dotted_declaration() {
     let out = run(
         FIXTURE,
-        umlaut_core::rename_package(FIXTURE, "org.example", "org"),
+        umlaut_core::rename_package(FIXTURE, "org.example", "acme"),
     );
-    assert!(out.contains("package \"be.org.library\" {"), "{out}");
+    assert!(out.contains("package \"org.acme.library\" {"), "{out}");
     assert!(
         analyze(&out)
-            .element("be.org.library.lending.entity.Book")
+            .element("org.acme.library.lending.entity.Book")
             .is_some()
     );
 }

@@ -5,7 +5,7 @@ test('renders the sample diagram', async ({ page }) => {
   await expect(page.locator('.react-flow__node-element')).toHaveCount(22);
   expect(await page.locator('.react-flow__edge').count()).toBeGreaterThan(20);
   const tabs = page.locator('.uml-package-tab');
-  await expect(tabs.filter({ hasText: /^be\.example\.library$/ })).toHaveCount(1); // dotted chain drawn as one frame
+  await expect(tabs.filter({ hasText: /^org\.example\.library$/ })).toHaveCount(1); // dotted chain drawn as one frame
   await expect(tabs.filter({ hasText: /^integration\.catalogmanagement$/ })).toHaveCount(1);
   await expect(page.getByText('No problems')).toBeVisible();
   await expect(node(page, `${P}.repository.BookRepository`)).toContainText('Book'); // generics badge
