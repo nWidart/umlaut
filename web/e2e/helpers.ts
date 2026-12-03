@@ -94,6 +94,15 @@ export const frame = (page: Page, pkg: string) => page.locator(`.react-flow__nod
 export const dialog = (page: Page) => page.locator('dialog[open]');
 export const menu = (page: Page) => page.locator('.ctx-menu').first();
 
+/** A command palette option by its group and exact label. Without a query the option sits under
+ *  its group's header; with one, it carries the group as a tag. */
+export function paletteOption(page: Page, group: string, label: string | RegExp) {
+  const palette = page.locator('dialog.palette[open]');
+  const byLabel = { has: page.locator('.palette-label').getByText(label, { exact: true }) };
+  return palette.getByRole('group', { name: group, exact: true }).getByRole('option').filter(byLabel)
+    .or(palette.getByRole('option').filter({ has: page.locator('.palette-group').getByText(group, { exact: true }) }).filter(byLabel));
+}
+
 /** Stable key of the relation written between two elements (ids matched by suffix). */
 export function relationKey(page: Page, from: string, to: string) {
   return page.evaluate(([f, t]) => {

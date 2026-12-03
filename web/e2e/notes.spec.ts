@@ -1,4 +1,4 @@
-import { dialog, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, source, test } from './helpers';
+import { dialog, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, paletteOption, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 const N2 = `${P}.entity.n2`; // note "Marker Interface" as n2, linked to LibraryItem
@@ -103,6 +103,6 @@ test('note actions are in the palette and the note menu', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.keyboard.press('ControlOrMeta+k');
   await page.keyboard.type('note');
-  await expect(page.locator('dialog.palette[open]').getByRole('option').filter({ hasText: 'Note: Edit…' })).toHaveCount(1);
-  await expect(page.locator('dialog.palette[open]').getByRole('option').filter({ hasText: 'Diagram: New note' })).toHaveCount(1);
+  await expect(paletteOption(page, 'Note', 'Edit…')).toHaveCount(1);
+  await expect(paletteOption(page, 'Diagram', 'New note')).toHaveCount(1);
 });

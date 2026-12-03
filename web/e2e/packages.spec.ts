@@ -1,4 +1,4 @@
-import { center, dialog, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, menu, node, open, P, source, test } from './helpers';
+import { center, dialog, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, menu, node, open, P, paletteOption, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** `a` and `a.b` only hold `a.b.c`: drawn as one frame labelled `a.b.c`. */
@@ -180,9 +180,10 @@ test('the command palette offers the actions on the selected package', async ({ 
   await tab(page, `${P}.entity`).click();
   await page.keyboard.press('ControlOrMeta+k');
   const palette = page.locator('dialog.palette[open]');
-  await expect(palette.getByRole('option').filter({ hasText: 'Package: Rename or move…' })).toContainText('↵');
+  await expect(paletteOption(page, 'Package', 'Rename or move…')).toContainText('↵');
   await page.keyboard.type('move package to diagram root');
-  await expect(palette.getByRole('option').first()).toHaveText('Package: Move package to diagram root');
+  await expect(palette.locator('.palette-label').first()).toHaveText('Move package to diagram root');
+  await expect(palette.getByRole('option').first().locator('.palette-group')).toHaveText('Package');
   await page.keyboard.press('Enter');
   await expectSource(page, '@startuml\npackage "entity" { \n');
 });
