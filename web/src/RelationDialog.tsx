@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import * as core from './core';
 import { kindLabel } from './edges';
+import { SwapIcon } from './icons';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import { EDITABLE_KINDS, type Model, type Relation, type RelationKind } from './model';
 import type { RelationRef } from './relationIds';
@@ -121,7 +122,7 @@ export function RelationDialog({ relationKey, model: liveModel, getText, getRef,
           aria-label="Swap ends"
           onClick={() => update({ from: draft.to, to: draft.from, fromCard: draft.toCard, toCard: draft.fromCard })}
         >
-          ⇄
+          <SwapIcon />
         </button>
         <div className="field grow">
           <label htmlFor={`${id}-to`}>To</label>

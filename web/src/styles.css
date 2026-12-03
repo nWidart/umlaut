@@ -186,9 +186,15 @@ body.resizing * { pointer-events: none; }
 .split { flex: 1; display: flex; min-height: 0; }
 /* Not `.left`: xyflow panels use position classes like `left`. */
 .source-pane { flex: none; display: flex; flex-direction: column; background: var(--bg-chrome); overflow: hidden; }
-.splitter { flex: none; width: 5px; cursor: col-resize; background: var(--border-subtle); position: relative; transition: background 0.1s; touch-action: none; }
-.splitter:hover { background: var(--accent); }
-.splitter.collapsed { width: 6px; background: var(--bg-chrome); border-right: 1px solid var(--border-subtle); }
+/* A hairline with a 9px hit area (the ::after); accent while hovered or dragged. */
+.splitter { flex: none; width: 1px; cursor: col-resize; background: var(--border-subtle); position: relative; z-index: 10; touch-action: none; }
+.splitter::after { content: ''; position: absolute; top: 0; bottom: 0; left: -4px; right: -4px; }
+.splitter:hover, body.resizing .splitter { background: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.splitter.collapsed { width: 6px; background: var(--bg-chrome); border-right: 1px solid var(--border-subtle); box-shadow: none; }
+.splitter.collapsed::after { left: 0; right: -4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .splitter { transition: background-color 0.1s, box-shadow 0.1s; }
+}
 .splitter-open {
   position: absolute; top: 50%; left: 0; transform: translateY(-50%); width: 16px; height: 44px; padding: 0;
   border: 1px solid var(--border-node); border-left: 0; border-radius: 0 6px 6px 0; background: var(--bg-chrome); color: var(--text-secondary); z-index: 5;
@@ -365,6 +371,8 @@ dialog.editor-dialog {
 }
 dialog.editor-dialog:modal { overscroll-behavior: contain; }
 dialog.editor-dialog::backdrop { background: var(--backdrop); overflow: hidden; overscroll-behavior: contain; }
+/* Every modal dims and blurs what is behind it. */
+dialog::backdrop { backdrop-filter: blur(4px); }
 .editor-dialog form { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 16px; font-size: 13px; }
 .dialog-head { display: flex; align-items: baseline; gap: 10px; }
 .dialog-head h1 { font-size: 16px; margin: 0; }
@@ -396,7 +404,7 @@ input:user-invalid + .field-error, input[aria-invalid='true'] + .field-error,
 .members li { display: flex; gap: 4px; align-items: center; }
 .members li input { flex: 1; }
 .members .vis { width: 28px; height: 30px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--surface-sunken); font-family: var(--mono); color: var(--text-secondary); }
-.members .remove { width: 28px; height: 30px; border: 0; background: none; color: var(--text-secondary); border-radius: 6px; }
+.members .remove { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 30px; border: 0; background: none; color: var(--text-secondary); border-radius: 6px; }
 .members .remove:hover { background: var(--danger-soft); color: var(--danger-text); }
 .add-member { align-self: flex-start; border: 1px dashed var(--border-node); background: none; border-radius: 999px; padding: 4px 10px; color: var(--text-secondary); }
 .add-member:hover { border-color: var(--accent); color: var(--accent); }
@@ -428,7 +436,8 @@ input:user-invalid + .field-error, input[aria-invalid='true'] + .field-error,
 .chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 30px; padding: 2px 4px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); }
 .chips:focus-within { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
 .chip { display: inline-flex; align-items: center; gap: 2px; background: var(--accent-soft); color: var(--accent-text); border-radius: 4px; padding: 1px 2px 1px 6px; font-size: 12px; }
-.chip button { border: 0; background: none; color: inherit; padding: 0 3px; font-size: 10px; }
+.chip button { display: inline-flex; align-items: center; border: 0; border-radius: 3px; background: none; color: inherit; padding: 2px; }
+.chip button:hover { background: var(--accent-soft-strong); }
 .editor-dialog .chips input { border: 0; outline: none; flex: 1; min-width: 80px; height: 24px; padding: 0 4px; }
 
 /* Relation dialog */
@@ -467,13 +476,13 @@ button.link:hover { text-decoration: underline; }
 .members-head .hint { display: none; }
 .members-field:focus-within .members-head .hint { display: inline; }
 .section-head { display: flex; align-items: center; justify-content: space-between; }
-.section-remove { border: 0; background: none; color: var(--text-secondary); font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+.section-remove { display: inline-flex; align-items: center; border: 0; background: none; color: var(--text-secondary); padding: 3px; border-radius: 4px; }
 .section-remove:hover { background: var(--danger-soft); color: var(--danger-text); }
 .add-options { display: flex; flex-wrap: wrap; gap: 6px; }
 .add-options button { font: inherit; font-size: 12px; border: 1px dashed var(--border-node); background: none; border-radius: 999px; padding: 3px 10px; color: var(--text-secondary); }
 .add-options button:hover { border-color: var(--accent); color: var(--accent); }
 .relation-dialog .ends { display: flex; gap: 8px; align-items: flex-end; }
-.relation-dialog .swap { align-self: flex-end; width: 32px; height: 30px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary); flex: none; }
+.relation-dialog .swap { display: inline-flex; align-items: center; justify-content: center; align-self: flex-end; width: 32px; height: 30px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary); flex: none; }
 
 .refs-quiet { font-size: 12px; color: var(--text-secondary); }
 .refs-quiet summary { cursor: pointer; }
