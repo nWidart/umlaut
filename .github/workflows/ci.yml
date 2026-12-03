@@ -93,10 +93,6 @@ jobs:
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: web
         run: npx playwright install --with-deps chromium
-      - name: Install Chromium system dependencies
-        if: steps.playwright-cache.outputs.cache-hit == 'true'
-        working-directory: web
-        run: npx playwright install-deps chromium
       - run: npm run test:e2e
         working-directory: web
         env:
