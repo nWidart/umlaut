@@ -21,3 +21,7 @@ serde_json = "1.0.154"
 [profile.release]
 opt-level = "s"
 lto = true
+
+# The profile dist builds the released CLI with (dist-workspace.toml).
+[profile.dist]
+inherits = "release"
