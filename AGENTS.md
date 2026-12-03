@@ -69,7 +69,10 @@ Report any check you could not run (for example, the PlantUML oracle test skips 
 
 - Commit messages: `Area: what changed`, one sentence, sentence case, no trailing period
   (`Core: address relations by text anchor and ends, not by index`). Areas in use: `Core`, `Web`,
-  `Desktop`, `CLI`, `CI`, `Tests`, `Library`, `README`.
+  `Desktop`, `CLI`, `CI`, `Tests`, `Library`, `README`, `Release`.
 - Commit or push only when asked. Never push to `main`; open a pull request from the branch.
-- Never create or push `v*` tags. A tag publishes a release to every channel.
+- Cut a release when asked, following "Releasing" in the README: bump the versions and
+  `CHANGELOG.md` on a branch, merge its pull request once CI passes, then tag the merge commit on
+  `main` and push the tag. A `v*` tag publishes to every channel, so push one only for a requested
+  release, and never move or delete a pushed tag.
 - Add user-facing changes to `CHANGELOG.md` only when preparing a release.
