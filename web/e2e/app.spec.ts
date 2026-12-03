@@ -3,7 +3,7 @@ import { center, drag, expect, expectSource, node, open, P, source, test } from 
 test('renders the sample diagram', async ({ page }) => {
   await open(page);
   await expect(page.locator('.react-flow__node-element')).toHaveCount(22);
-  expect(await page.locator('.react-flow__edge').count()).toBeGreaterThan(20);
+  await expect.poll(() => page.locator('.react-flow__edge').count()).toBeGreaterThan(20);
   const tabs = page.locator('.uml-package-tab');
   await expect(tabs.filter({ hasText: /^org\.example\.harbor$/ })).toHaveCount(1); // dotted chain drawn as one frame
   await expect(tabs.filter({ hasText: /^integration\.customs$/ })).toHaveCount(1);
