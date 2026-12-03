@@ -11,7 +11,7 @@ import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
 import { KIND_ARROWS, MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
-import { PKG_PAD, elementSize, packageFrames, type PackageFrame, type Rect } from './geometry';
+import { PKG_PAD, elementSize, packageFrames, tabRect, type PackageFrame, type Rect } from './geometry';
 import { InteractionContext, type Interaction } from './interaction';
 import { elkLayout } from './layout';
 import { EDITABLE_KINDS, type ElementKind, type Model, type Range, type RelationKind } from './model';
@@ -188,8 +188,9 @@ function Workspace() {
   // Routed globally (ports are shared per box side); recomputed live while dragging.
   const routes = useMemo(() => {
     const rects = new Map<string, Rect>(elementNodes.map((n) => [n.id, rectOf(n)]));
-    return computeRoutes(rects, visibleRelations.map((r) => ({ key: `r${r.index}`, from: r.from, to: r.to })));
-  }, [elementNodes, visibleRelations]);
+    const pkgs = { tabs: frames.map(tabRect), frames: frames.map((f) => f.rect) };
+    return computeRoutes(rects, visibleRelations.map((r) => ({ key: `r${r.index}`, from: r.from, to: r.to })), pkgs);
+  }, [elementNodes, visibleRelations, frames]);
 
   const edges = useMemo((): RelationEdge[] => visibleRelations.map((rel) => {
     const id = `r${rel.index}`;

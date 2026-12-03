@@ -8,6 +8,8 @@ export const STEREO_H = 14;
 export const COMP_PAD = 4; // top + bottom padding of each member compartment
 export const PKG_PAD = 14;
 export const PKG_TAB = 26;
+export const TAB_H = 20; // mirrored by .uml-package-tab
+const TAB_CHAR_W = 6.9; // 11.5px monospace advance
 
 export type Size = { width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -40,6 +42,9 @@ export function elementSize(el: Element): Size {
     height: HEADER_H + (el.stereotypes.length ? STEREO_H : 0) + compartments(el).reduce((h, ms, i) => h + compartmentHeight(ms, i), 0),
   };
 }
+
+/** The tab drawn at a frame's top-left corner. */
+export const tabRect = (f: PackageFrame): Rect => ({ x: f.rect.x, y: f.rect.y, width: Math.ceil(f.label.length * TAB_CHAR_W + 18), height: TAB_H });
 
 export interface PackageFrame {
   pkg: Package;
