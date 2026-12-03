@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { ElementKind, Package } from './model';
 import type { Lookup } from './core';
 
@@ -84,7 +84,7 @@ export function EditorDialog({
           {note}
         </header>
         {children}
-        <details className="preview" open>
+        <details className="preview">
           <summary>PlantUML</summary>
           <pre>{preview || ' '}</pre>
         </details>
@@ -108,6 +108,65 @@ export function EditorDialog({
         </footer>
       </form>
     </dialog>
+  );
+}
+
+/** Optional parts of a dialog: hidden until they have a value or the user adds them. */
+export function useSections<K extends string>(initial: K[]) {
+  const [open, setOpen] = useState(() => new Set<K>(initial));
+  const focus = useRef<K | null>(null);
+  useLayoutEffect(() => {
+    if (!focus.current) return;
+    document.querySelector<HTMLElement>(`[data-section="${focus.current}"] :is(input, select)`)?.focus();
+    focus.current = null;
+  });
+  return {
+    has: (k: K) => open.has(k),
+    show: (k: K) => {
+      focus.current = k;
+      setOpen((s) => new Set(s).add(k));
+    },
+    hide: (k: K) =>
+      setOpen((s) => {
+        const next = new Set(s);
+        next.delete(k);
+        return next;
+      }),
+  };
+}
+
+/** "+ Label  + Cardinalities" buttons for the optional parts not shown yet. */
+export function AddOptions<K extends string>({ options, sections }: {
+  options: [K, string][];
+  sections: { has(k: K): boolean; show(k: K): void };
+}) {
+  const hidden = options.filter(([k]) => !sections.has(k));
+  if (!hidden.length) return null;
+  return (
+    <div className="add-options">
+      {hidden.map(([k, label]) => (
+        <button key={k} type="button" onClick={() => sections.show(k)}>+ {label}</button>
+      ))}
+    </div>
+  );
+}
+
+/** One optional field with its label and a remove button that clears and hides it. */
+export function Section({ name, label, htmlFor, onRemove, children }: {
+  name: string;
+  label: string;
+  htmlFor?: string;
+  onRemove(): void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="field section" data-section={name}>
+      <div className="section-head">
+        <label htmlFor={htmlFor}>{label}</label>
+        <button type="button" className="section-remove" aria-label={`Remove ${label.toLowerCase()}`} title="Remove" onClick={onRemove}>✕</button>
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -141,13 +200,11 @@ export function TypeRefs({ items, creations, onChange, packages, defaultPkg }: {
   packages: Package[];
   defaultPkg: string | null;
 }) {
-  if (!items.length) return null;
+  if (!items.some((i) => i.result.status !== 'found')) return null;
   return (
     <ul className="refs">
       {items.map(({ name, result, defaultKind }) => {
-        if (result.status === 'found') {
-          return <li key={name} className="ref found"><span aria-hidden>✓</span> <code>{name}</code> → {tail(result.id)}</li>;
-        }
+        if (result.status === 'found') return null; // only problems are worth showing
         if (result.status === 'ambiguous') {
           return (
             <li key={name} className="ref warn">

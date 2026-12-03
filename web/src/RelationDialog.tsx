@@ -1,11 +1,12 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import * as core from './core';
 import { KIND_ARROWS, kindLabel } from './edges';
-import { EditorDialog, shortName, tail } from './EditorDialog';
+import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import { EDITABLE_KINDS, type Model, type Relation, type RelationKind } from './model';
 import { sequence, type Step } from './textEdits';
 
 type Direction = core.RelationPatch['direction'];
+type Optional = 'label' | 'cards' | 'direction';
 const DIRECTIONS: [Direction, string][] = [[null, 'Auto'], ['up', '↑ Up'], ['down', '↓ Down'], ['left', '← Left'], ['right', '→ Right']];
 
 interface Props {
@@ -49,6 +50,11 @@ export function RelationDialog({ index, model, getText, onSave, onClose }: Props
   const initial = useMemo(() => toPatch(rel), [rel]);
   const [draft, setDraft] = useState(initial);
   const first = useRef<HTMLSelectElement>(null);
+  const sections = useSections<Optional>(
+    ([['label', initial.label], ['cards', initial.fromCard || initial.toCard], ['direction', initial.direction]] as const)
+      .filter(([, v]) => v)
+      .map(([k]) => k),
+  );
   const update = (patch: Partial<core.RelationPatch>) => setDraft((d) => ({ ...d, ...patch }));
 
   const elements = useMemo(
@@ -71,6 +77,8 @@ export function RelationDialog({ index, model, getText, onSave, onClose }: Props
   const dirty = !samePatch(draft, initial);
   const text = (v: string) => (v.trim() ? v : null);
 
+  const optional: [Optional, string][] = [['label', 'Label'], ['cards', 'Cardinalities'], ['direction', 'Layout direction']];
+
   return (
     <EditorDialog
       title="Edit relation"
@@ -85,17 +93,10 @@ export function RelationDialog({ index, model, getText, onSave, onClose }: Props
       initialFocus={first}
       className="relation-dialog"
     >
-      <div className="row ends">
+      <div className="ends">
         <div className="field grow">
           <label htmlFor={`${id}-from`}>From</label>
-          <select id={`${id}-from`} ref={first} value={draft.from} onChange={(e) => update({ from: e.target.value })}>{options}</select>
-          <input
-            className="card-input mono"
-            aria-label="Cardinality at From"
-            placeholder="cardinality, e.g. 1"
-            value={draft.fromCard ?? ''}
-            onChange={(e) => update({ fromCard: text(e.target.value) })}
-          />
+          <select id={`${id}-from`} value={draft.from} onChange={(e) => update({ from: e.target.value })}>{options}</select>
         </div>
         <button
           type="button"
@@ -109,44 +110,56 @@ export function RelationDialog({ index, model, getText, onSave, onClose }: Props
         <div className="field grow">
           <label htmlFor={`${id}-to`}>To</label>
           <select id={`${id}-to`} value={draft.to} onChange={(e) => update({ to: e.target.value })}>{options}</select>
-          <input
-            className="card-input mono"
-            aria-label="Cardinality at To"
-            placeholder="cardinality, e.g. 0..*"
-            value={draft.toCard ?? ''}
-            onChange={(e) => update({ toCard: text(e.target.value) })}
-          />
         </div>
       </div>
 
-      <fieldset className="kind-list">
-        <legend>Type</legend>
-        {EDITABLE_KINDS.map((k: RelationKind) => (
-          <label key={k} className={draft.kind === k ? 'checked' : ''}>
-            <input type="radio" name="relation-kind" value={k} checked={draft.kind === k} onChange={() => update({ kind: k })} />
-            <code className="edge-arrow">{KIND_ARROWS[k]}</code>
-            <span>{kindLabel(k)}</span>
-          </label>
-        ))}
-      </fieldset>
+      <div className="field">
+        <label htmlFor={`${id}-kind`}>Type</label>
+        <select id={`${id}-kind`} ref={first} className="mono" value={draft.kind} onChange={(e) => update({ kind: e.target.value as RelationKind })}>
+          {EDITABLE_KINDS.map((k) => (
+            <option key={k} value={k}>{`${KIND_ARROWS[k].padEnd(5, '\u2007')} ${kindLabel(k)}`}</option>
+          ))}
+        </select>
+      </div>
 
-      <div className="row">
-        <div className="field grow">
-          <label htmlFor={`${id}-label`}>Label</label>
+      {sections.has('label') && (
+        <Section name="label" label="Label" htmlFor={`${id}-label`} onRemove={() => { update({ label: null }); sections.hide('label'); }}>
           <input id={`${id}-label`} value={draft.label ?? ''} placeholder="uses >" onChange={(e) => update({ label: text(e.target.value) })} />
-        </div>
-        <fieldset className="field direction">
-          <legend>Layout direction</legend>
-          <div className="segmented">
+        </Section>
+      )}
+      {sections.has('cards') && (
+        <Section name="cards" label="Cardinalities" onRemove={() => { update({ fromCard: null, toCard: null }); sections.hide('cards'); }}>
+          <div className="row">
+            <input
+              className="mono grow"
+              aria-label={`Cardinality at ${shortName(draft.from)}`}
+              placeholder={`at ${shortName(draft.from)}, e.g. 1`}
+              value={draft.fromCard ?? ''}
+              onChange={(e) => update({ fromCard: text(e.target.value) })}
+            />
+            <input
+              className="mono grow"
+              aria-label={`Cardinality at ${shortName(draft.to)}`}
+              placeholder={`at ${shortName(draft.to)}, e.g. 0..*`}
+              value={draft.toCard ?? ''}
+              onChange={(e) => update({ toCard: text(e.target.value) })}
+            />
+          </div>
+        </Section>
+      )}
+      {sections.has('direction') && (
+        <Section name="direction" label="Layout direction" onRemove={() => { update({ direction: null }); sections.hide('direction'); }}>
+          <div className="segmented" role="radiogroup" aria-label="Layout direction">
             {DIRECTIONS.map(([d, label]) => (
-              <label key={label} className={draft.direction === d ? 'checked' : ''} title={d ? `Hint PlantUML to place To ${d} of From` : 'Let PlantUML decide'}>
+              <label key={label} className={draft.direction === d ? 'checked' : ''} title={d ? `Hint PlantUML to place ${shortName(draft.to)} ${d} of ${shortName(draft.from)}` : 'Let PlantUML decide'}>
                 <input type="radio" name="direction" checked={draft.direction === d} onChange={() => update({ direction: d })} />
                 {label}
               </label>
             ))}
           </div>
-        </fieldset>
-      </div>
+        </Section>
+      )}
+      <AddOptions options={optional} sections={sections} />
     </EditorDialog>
   );
 }

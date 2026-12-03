@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import * as core from './core';
 import {
-  ChipInput, ELEMENT_KINDS, EditorDialog, PackageOptions, TypeRefs, join, shortName,
+  AddOptions, ChipInput, ELEMENT_KINDS, EditorDialog, PackageOptions, Section, TypeRefs, join, shortName, useSections,
   type Creation, type RefItem,
 } from './EditorDialog';
 import type { ElementKind, Model } from './model';
@@ -34,6 +34,9 @@ interface Draft {
 }
 
 const NAME = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
+
+/** Parts of the class dialog shown only when they have a value or are added. */
+type Optional = 'generics' | 'extends' | 'implements' | 'stereotypes' | 'package';
 const VISIBILITY = ['+', '-', '#', '~', ''];
 let nextKey = 0;
 
@@ -84,6 +87,11 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
   const focusKey = useRef<number | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const editing = request.mode === 'edit' ? model.elements.find((e) => e.id === request.id) : undefined;
+  const sections = useSections<Optional>(
+    ([['generics', initial.generics], ['extends', initial.extends.length], ['implements', initial.implements.length], ['stereotypes', initial.stereotypes]] as const)
+      .filter(([, v]) => v)
+      .map(([k]) => k),
+  );
 
   useLayoutEffect(() => {
     if (focusKey.current === null) return;
@@ -240,10 +248,11 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
     setMembers(updated);
   };
 
-  const refList = (items: RefItem[]) => (
-    <TypeRefs items={items} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
-  );
+  const allRefs = [...refs.generics, ...refs.supers, ...refs.members];
   const kindLabel = ELEMENT_KINDS.find(([k]) => k === draft.kind)![1].toLowerCase();
+  const optional: [Optional, string][] = [
+    ['generics', 'Type parameters'], ['extends', 'Extends'], ['implements', 'Implements'], ['stereotypes', 'Stereotypes'],
+  ];
 
   return (
     <EditorDialog
@@ -259,19 +268,12 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
       initialFocus={nameInput}
       selectInitial={request.mode === 'create'}
     >
-      <fieldset className="kind-picker">
-        <legend>Kind</legend>
-        {ELEMENT_KINDS.map(([k, label]) => (
-          <label key={k} className={draft.kind === k ? 'checked' : ''}>
-            <input type="radio" name="kind" value={k} checked={draft.kind === k} onChange={() => update({ kind: k })} />
-            {label}
-          </label>
-        ))}
-      </fieldset>
-
-      <div className="row">
-        <div className="field grow">
-          <label htmlFor={`${fieldId}-name`}>Name</label>
+      <div className="field">
+        <label htmlFor={`${fieldId}-name`}>Name</label>
+        <div className="name-row">
+          <select aria-label="Kind" className="kind-select" value={draft.kind} onChange={(e) => update({ kind: e.target.value as ElementKind })}>
+            {ELEMENT_KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
           <input
             id={`${fieldId}-name`}
             ref={nameInput}
@@ -284,21 +286,77 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
             aria-invalid={!nameValid}
             onChange={(e) => update({ name: e.target.value.trim() })}
           />
-          <p id={`${fieldId}-name-error`} className="field-error">
-            Use letters, digits, <code>_</code> or <code>$</code>, not starting with a digit.
-          </p>
         </div>
-        <div className="field grow">
-          <label htmlFor={`${fieldId}-pkg`}>Package</label>
-          <select id={`${fieldId}-pkg`} value={draft.pkg ?? ''} onChange={(e) => update({ pkg: e.target.value || null })}>
-            <PackageOptions packages={model.packages} />
-          </select>
+        <p id={`${fieldId}-name-error`} className="field-error">
+          Use letters, digits, <code>_</code> or <code>$</code>, not starting with a digit.
+        </p>
+        <div className="context-line">
+          {sections.has('package') ? (
+            <select aria-label="Package" data-section="package" value={draft.pkg ?? ''} onChange={(e) => update({ pkg: e.target.value || null })}>
+              <PackageOptions packages={model.packages} />
+            </select>
+          ) : (
+            <>
+              in <code>{draft.pkg ?? '(diagram root)'}</code>
+              <button type="button" className="link" onClick={() => sections.show('package')}>change</button>
+            </>
+          )}
         </div>
       </div>
 
-      <div className="row">
-        <div className="field grow">
-          <label htmlFor={`${fieldId}-generics`}>Type parameters</label>
+      <div className="field members-field">
+        <div className="members-head">
+          <span className="label">{draft.kind === 'enum' ? 'Values' : 'Members'}</span>
+          <span className="hint">Enter adds a line · ⌫ on an empty line removes it · ⌥↑/↓ reorders · paste several lines at once</span>
+        </div>
+        {draft.members.length > 0 && (
+          <ol className="members">
+            {draft.members.map((m, i) => {
+              const vis = VISIBILITY.find((v) => v && m.text.startsWith(v)) ?? '';
+              return (
+                <li key={m.key}>
+                  {draft.kind !== 'enum' && (
+                    <button type="button" className="vis" title="Visibility: + public, - private, # protected, ~ package" onClick={() => cycleVisibility(i)}>
+                      {vis || '·'}
+                    </button>
+                  )}
+                  <input
+                    ref={(el) => { if (el) memberInputs.current.set(m.key, el); else memberInputs.current.delete(m.key); }}
+                    className="mono"
+                    aria-label={`Member ${i + 1}`}
+                    value={m.text}
+                    placeholder={draft.kind === 'enum' ? 'VALUE' : '+name: Type  or  +method(arg: Type): Type'}
+                    spellCheck={false}
+                    onChange={(e) => {
+                      const updated = [...draft.members];
+                      updated[i] = { ...m, text: e.target.value };
+                      setMembers(updated);
+                    }}
+                    onKeyDown={(e) => memberKeys(e, i)}
+                    onPaste={(e) => memberPaste(e, i)}
+                  />
+                  <button type="button" className="remove" aria-label={`Remove member ${i + 1}`} onClick={() => setMembers(draft.members.filter((_, j) => j !== i))}>
+                    ✕
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        <button
+          type="button"
+          className="add-member"
+          onClick={() => {
+            const added = { key: nextKey++, text: '' };
+            setMembers([...draft.members, added], added.key);
+          }}
+        >
+          + Add {draft.kind === 'enum' ? 'value' : 'member'}
+        </button>
+      </div>
+
+      {sections.has('generics') && (
+        <Section name="generics" label="Type parameters" htmlFor={`${fieldId}-generics`} onRemove={() => { update({ generics: '' }); sections.hide('generics'); }}>
           <div className="affix mono">
             <span aria-hidden>&lt;</span>
             <input
@@ -311,9 +369,20 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
             />
             <span aria-hidden>&gt;</span>
           </div>
-        </div>
-        <div className="field grow">
-          <label htmlFor={`${fieldId}-stereo`}>Stereotypes</label>
+        </Section>
+      )}
+      {sections.has('extends') && (
+        <Section name="extends" label="Extends" htmlFor={`${fieldId}-extends`} onRemove={() => { update({ extends: [] }); sections.hide('extends'); }}>
+          <ChipInput id={`${fieldId}-extends`} values={draft.extends} onChange={(v) => update({ extends: v })} suggestions={suggestions} placeholder="Base class" />
+        </Section>
+      )}
+      {sections.has('implements') && (
+        <Section name="implements" label="Implements" htmlFor={`${fieldId}-implements`} onRemove={() => { update({ implements: [] }); sections.hide('implements'); }}>
+          <ChipInput id={`${fieldId}-implements`} values={draft.implements} onChange={(v) => update({ implements: v })} suggestions={suggestions} placeholder="Interfaces" />
+        </Section>
+      )}
+      {sections.has('stereotypes') && (
+        <Section name="stereotypes" label="Stereotypes" htmlFor={`${fieldId}-stereo`} onRemove={() => { update({ stereotypes: '' }); sections.hide('stereotypes'); }}>
           <input
             id={`${fieldId}-stereo`}
             value={draft.stereotypes}
@@ -321,83 +390,10 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
             spellCheck={false}
             onChange={(e) => update({ stereotypes: e.target.value })}
           />
-        </div>
-      </div>
-      {refList(refs.generics)}
-
-      <div className="row">
-        <div className="field grow">
-          <label htmlFor={`${fieldId}-extends`}>Extends</label>
-          <ChipInput
-            id={`${fieldId}-extends`}
-            values={draft.extends}
-            onChange={(v) => update({ extends: v })}
-            suggestions={suggestions}
-            placeholder="Base class"
-          />
-        </div>
-        <div className="field grow">
-          <label htmlFor={`${fieldId}-implements`}>Implements</label>
-          <ChipInput
-            id={`${fieldId}-implements`}
-            values={draft.implements}
-            onChange={(v) => update({ implements: v })}
-            suggestions={suggestions}
-            placeholder="Interfaces"
-          />
-        </div>
-      </div>
-      {refList(refs.supers)}
-
-      <div className="field">
-        <div className="members-head">
-          <span className="label">{draft.kind === 'enum' ? 'Values' : 'Members'}</span>
-          <span className="hint">Enter adds a line · ⌫ on an empty line removes it · ⌥↑/↓ reorders · paste several lines at once</span>
-        </div>
-        <ol className="members">
-          {draft.members.map((m, i) => {
-            const vis = VISIBILITY.find((v) => v && m.text.startsWith(v)) ?? '';
-            return (
-              <li key={m.key}>
-                {draft.kind !== 'enum' && (
-                  <button type="button" className="vis" title="Visibility: + public, - private, # protected, ~ package" onClick={() => cycleVisibility(i)}>
-                    {vis || '·'}
-                  </button>
-                )}
-                <input
-                  ref={(el) => { if (el) memberInputs.current.set(m.key, el); else memberInputs.current.delete(m.key); }}
-                  className="mono"
-                  aria-label={`Member ${i + 1}`}
-                  value={m.text}
-                  placeholder={draft.kind === 'enum' ? 'VALUE' : '+name: Type  or  +method(arg: Type): Type'}
-                  spellCheck={false}
-                  onChange={(e) => {
-                    const updated = [...draft.members];
-                    updated[i] = { ...m, text: e.target.value };
-                    setMembers(updated);
-                  }}
-                  onKeyDown={(e) => memberKeys(e, i)}
-                  onPaste={(e) => memberPaste(e, i)}
-                />
-                <button type="button" className="remove" aria-label={`Remove member ${i + 1}`} onClick={() => setMembers(draft.members.filter((_, j) => j !== i))}>
-                  ✕
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-        <button
-          type="button"
-          className="add-member"
-          onClick={() => {
-            const added = { key: nextKey++, text: '' };
-            setMembers([...draft.members, added], added.key);
-          }}
-        >
-          + Add {draft.kind === 'enum' ? 'value' : 'member'}
-        </button>
-        {refList(refs.members)}
-      </div>
+        </Section>
+      )}
+      <AddOptions options={optional} sections={sections} />
+      <TypeRefs items={allRefs} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
     </EditorDialog>
   );
 }
