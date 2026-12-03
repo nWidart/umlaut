@@ -1,5 +1,7 @@
 # umlaut
 
+[![CI](https://github.com/nWidart/umlaut/actions/workflows/ci.yml/badge.svg)](https://github.com/nWidart/umlaut/actions/workflows/ci.yml)
+
 Interactive editor for PlantUML class diagrams. The `.puml` text stays the source of truth:
 every canvas gesture becomes a minimal text edit computed by a Rust core (compiled to wasm),
 so comments, formatting and ordering survive.
@@ -163,6 +165,20 @@ package), keyed by fully qualified name. PlantUML ignores them:
 ```
 ' @pos org.example.library.lending.entity.Book 120 40
 @enduml
+```
+
+## Contributing
+
+Pull requests run [CI](.github/workflows/ci.yml): `cargo fmt --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo test` (with the PlantUML oracle
+required), the web typecheck and browser tests, and the desktop crate's `cargo fmt --check` and
+`cargo test`. Run the same locally before pushing, as described under [Test](#test) and
+[Desktop app](#desktop-app):
+
+```sh
+cargo fmt --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test
+cd web && npm ci && npm run typecheck && npm run test:e2e
+cd desktop/src-tauri && cargo fmt --check && cargo test
 ```
 
 ## License
