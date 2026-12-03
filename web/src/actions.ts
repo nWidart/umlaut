@@ -28,6 +28,14 @@ export interface AppCommands extends Interaction {
   newNote(at: CanvasPoint | null, attachTo?: string): void;
   deleteElements(ids: string[]): void;
   moveTo(id: string, pkg: string | null): void;
+  /** Selects an element, centres the view on it at a readable zoom and shows it in the source. */
+  goToElement(id: string): void;
+  /** Selects a package and centres the view on its frame, like goToElement. */
+  goToPackage(id: string): void;
+  /** Opens the palette as a picker of the elements to connect `from` to. */
+  pickConnectTarget(from: string): void;
+  /** Adds a relation of the last used kind from `from` to `to` (one undo step) and selects it. */
+  connect(from: string, to: string): void;
   showInSource(range: Range): void;
   autoLayout(): void;
   fit(): void;
@@ -234,13 +242,23 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.openEditor(one(c)!.id),
   },
-  ...classKindActions,
-  moveToActions,
+  {
+    id: 'class.connect', group: 'Class', label: 'Connect to…', keys: ['R'],
+    enabled: (c) => !!oneClass(c) && (c.model?.elements.length ?? 0) > 1,
+    run: (c) => c.app.pickConnectTarget(one(c)!.id),
+  },
   {
     // Before note.new: with one class selected, N attaches the new note to it.
     id: 'class.addNote', group: 'Class', label: 'Add note…', icon: 'note', keys: ['N'],
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.newNote(null, one(c)!.id),
+  },
+  {
+    // Before package.create: with elements selected, P wraps them.
+    id: 'package.wrap', group: 'Class', keys: ['P'],
+    label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package…` : 'Wrap in new package…'),
+    enabled: (c) => c.elements.length > 0 && c.elements.every((e) => e.declared),
+    run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
   },
   {
     id: 'class.showInSource', group: 'Class', label: 'Show in source',
@@ -253,6 +271,9 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => c.elements.length > 0 && !oneNote(c),
     run: (c) => c.app.deleteElements(c.elements.map((e) => e.id)),
   },
+  // After the actions above, which the palette lists first for a selected class.
+  ...classKindActions,
+  moveToActions,
 
   {
     id: 'package.edit', group: 'Package', label: 'Rename or move…', keys: ['Enter', 'F2'],
@@ -270,13 +291,6 @@ export const ACTIONS: ActionSource[] = [
     label: (c) => (c.package && !isEmptyPackage(c, c.package) ? 'Delete (only when empty)' : 'Delete'),
     enabled: (c) => !!c.package && !c.elements.length && !c.relation && isEmptyPackage(c, c.package),
     run: (c) => c.app.deletePackage(c.package!.id),
-  },
-  {
-    // Before package.create: with elements selected, P wraps them.
-    id: 'package.wrap', group: 'Class', keys: ['P'],
-    label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package…` : 'Wrap in new package…'),
-    enabled: (c) => c.elements.length > 0 && c.elements.every((e) => e.declared),
-    run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
   },
 
   ...newActions,

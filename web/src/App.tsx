@@ -78,7 +78,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const [pkgDrag, setPkgDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [palette, setPalette] = useState(false);
+  /** The open command palette; with `connectFrom`, the picker of what to connect it to. */
+  const [palette, setPalette] = useState<{ connectFrom?: string } | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
   const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
@@ -93,7 +94,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   /** Element to select as soon as its node exists (after it was created or renamed). */
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
-  const { fitView, screenToFlowPosition } = useReactFlow();
+  const { fitView, screenToFlowPosition, setCenter, getZoom } = useReactFlow();
   const connecting = useConnection((c) => c.inProgress);
 
   /** Stable relation keys, following every change to the text (see relationIds.ts). */
@@ -632,6 +633,13 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     },
   }), [openEditor, openRelationEditor, runEdit, relationByKey, relationRef]);
 
+  /** Adds a relation of the last used kind and selects it, so its type is one click (or key) away. */
+  const connect = useCallback((from: string, to: string) => {
+    const m = runEdit((text) => core.addRelation(text, from, to, lastKind));
+    const rel = m?.relations.filter((r) => r.from === from && r.to === to).at(-1);
+    if (rel) selectEdge(rel.key);
+  }, [runEdit, lastKind, selectEdge]);
+
   const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
     const from = state.fromNode?.id;
     let to = state.toNode?.id;
@@ -640,11 +648,30 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       to = document.elementFromPoint(p.clientX, p.clientY)?.closest('.react-flow__node')?.getAttribute('data-id') ?? undefined;
     }
     if (!from || !to || from === to || to.startsWith('pkg:')) return;
-    const m = runEdit((text) => core.addRelation(text, from, to, lastKind));
-    // Select the new relation so its type is one click (or key) away.
-    const rel = m?.relations.filter((r) => r.from === from && r.to === to).at(-1);
-    if (rel) selectEdge(rel.key);
-  }, [runEdit, lastKind, selectEdge]);
+    connect(from, to);
+  }, [connect]);
+
+  /** Centres the view on `r`, zoomed in to a readable size if the view is further out. */
+  const centreOn = useCallback((r: Rect) => {
+    setCenter(r.x + r.width / 2, r.y + r.height / 2, { zoom: Math.max(getZoom(), 0.85), duration: 200 });
+  }, [setCenter, getZoom]);
+
+  const goToElement = useCallback((id: string) => {
+    const el = modelRef.current?.elements.find((e) => e.id === id);
+    if (!el) return;
+    setSelectedEdge(null);
+    setSelectedPkg(null);
+    selectNode(id);
+    select(el.range);
+    const n = nodesRef.current.find((x) => x.id === id);
+    if (n) centreOn(rectOf(n));
+  }, [selectNode, select, centreOn]);
+
+  const goToPackage = useCallback((id: string) => {
+    selectPackage(id);
+    const frame = frames.find((f) => f.pkg.id === id);
+    if (frame) centreOn(frame.rect);
+  }, [selectPackage, frames, centreOn]);
 
   const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
   const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
@@ -652,14 +679,15 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const selectedRel = selectedEdge ? model?.relations.find((r) => r.key === selectedEdge) : undefined;
   const commands: AppCommands = {
     ...interaction,
-    runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit,
+    runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
-    openPalette: () => { setMenu(null); setPalette(true); },
+    openPalette: () => { setMenu(null); setPalette({}); },
+    pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
   };
   contextFor.current = (target) => ({
     model,
@@ -858,7 +886,16 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
-      {palette && <CommandPalette context={context} onClose={() => setPalette(false)} />}
+      {palette && (
+        <CommandPalette
+          // Remounted for the picker, which "Connect to…" opens as the palette closes.
+          key={palette.connectFrom === undefined ? 'palette' : `connect:${palette.connectFrom}`}
+          context={context}
+          connectFrom={palette.connectFrom}
+          // The close event of a palette that was replaced must not close its successor.
+          onClose={() => setPalette((p) => (p === palette ? null : p))}
+        />
+      )}
       <ErrorBoundary
         key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}${packageDialog ? 'p' : ''}`}
         onError={(e) => {
