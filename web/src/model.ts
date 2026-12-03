@@ -25,6 +25,8 @@ export interface Element {
   declared: boolean; // false = created implicitly by a reference
   range: Range; // declaration statement (or first reference)
   position: [number, number] | null; // from a "' @pos <id> x y" line
+  extends: string[]; // ids, from clauses and `<|--` statements
+  implements: string[];
 }
 
 export interface Package {
@@ -62,6 +64,7 @@ export interface Relation {
   arrow: string; // raw arrow text, e.g. "<--", "*-", "..|>"
   editable: boolean; // false for `implements` / `extends` clauses
   hidden: boolean; // `-[hidden]-`: layout-only, not drawn
+  direction: 'up' | 'down' | 'left' | 'right' | null; // layout hint written in the arrow
   range: Range;
 }
 

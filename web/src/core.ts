@@ -60,3 +60,20 @@ export const lookup = (text: string, pkg: string | null, names: string[]): Looku
 export const genericRefs = (generics: string): string[] => JSON.parse(wasm.generic_refs(generics));
 
 export const memberRefs = (member: string, generics: string): string[] => JSON.parse(wasm.member_refs(member, generics));
+
+/** Supertypes as element ids. */
+export const setSupertypes = (text: string, id: string, extendsIds: string[], implementsIds: string[]) =>
+  edits(wasm.set_supertypes(text, id, JSON.stringify(extendsIds), JSON.stringify(implementsIds)));
+
+export interface RelationPatch {
+  from: string;
+  to: string;
+  kind: RelationKind;
+  label: string | null;
+  fromCard: string | null;
+  toCard: string | null;
+  direction: 'up' | 'down' | 'left' | 'right' | null;
+}
+
+export const updateRelation = (text: string, index: number, patch: RelationPatch) =>
+  edits(wasm.update_relation(text, index, JSON.stringify(patch)));

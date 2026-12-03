@@ -12,9 +12,11 @@ use similar::TextDiff;
 
 use crate::edit::{
     EditError, TextEdit, apply, format_pos, insert_point, line_start, next_line, quote_if_needed,
+    rewrite_arrow,
 };
 use crate::model::{
-    ElementKind, Model, Origin, Range, Severity, analyze, join, parent_of, short_name,
+    ElementKind, Model, Origin, Range, RelationKind, Severity, analyze, join, parent_of,
+    short_name, split_arrow,
 };
 use crate::parser::{is_word_char, line_end};
 use crate::syntax::SyntaxKind::{CLAUSE, COMMA, NAME_REF, WHITESPACE};
@@ -935,4 +937,346 @@ pub fn set_members(src: &str, id: &str, members: &[String]) -> Result<Vec<TextEd
     };
     let text = format!("{}{body}{}", &src[..start], &src[end..]);
     Ok(diff(src, &text))
+}
+
+/// Sets what a class extends and implements (element ids). Generalizations written as relation
+/// statements stay while still wanted; new ones go into the declaration's `extends` /
+/// `implements` clauses, using the shortest name that resolves correctly.
+pub fn set_supertypes(
+    src: &str,
+    id: &str,
+    extends: &[String],
+    implements: &[String],
+) -> Result<Vec<TextEdit>, EditError> {
+    let model = analyze(src);
+    let (el, d) = declared(&model, id)?;
+    for parent in extends.iter().chain(implements) {
+        element(&model, parent)?;
+        if parent == id {
+            return err("a class cannot extend or implement itself");
+        }
+    }
+    let wanted = |kind: RelationKind, parent: &str| {
+        let list = if kind == RelationKind::Extension {
+            extends
+        } else {
+            implements
+        };
+        list.iter().any(|p| p == parent)
+    };
+    let mut removals = Vec::new();
+    let mut stated: Vec<(RelationKind, String)> = Vec::new();
+    let mut clause_text: Vec<(RelationKind, String, String)> = Vec::new();
+    for r in &model.relations {
+        let Some((child, parent)) = r.supertype() else {
+            continue;
+        };
+        if child != id {
+            continue;
+        }
+        match r.origin {
+            Origin::Statement if wanted(r.kind, parent) => {
+                stated.push((r.kind, parent.to_string()))
+            }
+            Origin::Statement => removals.push(whole_lines(src, r.range)),
+            Origin::Clause => {
+                clause_text.push((r.kind, parent.to_string(), r.range.slice(src).to_string()))
+            }
+            Origin::NoteOf => {}
+        }
+    }
+    if el.extends == extends && el.implements == implements {
+        return Ok(Vec::new());
+    }
+    // Clause entries in the requested order; existing references keep their spelling.
+    struct Entry {
+        kind: RelationKind,
+        parent: String,
+        written: Option<String>,
+        attempt: usize,
+    }
+    let mut entries: Vec<Entry> = [
+        (RelationKind::Extension, extends),
+        (RelationKind::Implementation, implements),
+    ]
+    .into_iter()
+    .flat_map(|(kind, list)| list.iter().map(move |p| (kind, p)))
+    .filter(|(kind, p)| !stated.iter().any(|(k, s)| k == kind && s == *p))
+    .map(|(kind, p)| Entry {
+        kind,
+        parent: p.clone(),
+        written: clause_text
+            .iter()
+            .find(|(k, s, _)| *k == kind && s == p)
+            .map(|(_, _, t)| t.clone()),
+        attempt: 0,
+    })
+    .collect();
+
+    // The clauses are rewritten as one region of the declaration header.
+    let header_floor = [Some(d.name), d.generics, d.alias]
+        .into_iter()
+        .flatten()
+        .chain(d.stereotypes.iter().copied())
+        .map(|r| r.end)
+        .max()
+        .unwrap_or(d.name.end);
+    let region = match (d.clauses.first(), d.clauses.last()) {
+        (Some(first), Some(last)) => {
+            let start = (src[..first.start as usize]
+                .trim_end_matches([' ', '\t'])
+                .len() as u32)
+                .max(header_floor);
+            Range {
+                start,
+                end: last.start + last.slice(src).trim_end().len() as u32,
+            }
+        }
+        _ => {
+            let at = match d.body_open {
+                Some(open) => src[..open.start as usize]
+                    .trim_end_matches([' ', '\t'])
+                    .len() as u32,
+                None => el.range.start + el.range.slice(src).trim_end().len() as u32,
+            };
+            Range { start: at, end: at }
+        }
+    };
+    let shift: i64 = removals
+        .iter()
+        .filter(|r| r.end <= region.start)
+        .map(|r| -i64::from(r.end - r.start))
+        .sum();
+
+    for _ in 0..3 {
+        let mut text = String::new();
+        let mut offsets = Vec::new();
+        for kind in [RelationKind::Extension, RelationKind::Implementation] {
+            let group: Vec<usize> = (0..entries.len())
+                .filter(|&i| entries[i].kind == kind)
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            text.push_str(if kind == RelationKind::Extension {
+                " extends "
+            } else {
+                " implements "
+            });
+            for (n, &i) in group.iter().enumerate() {
+                if n > 0 {
+                    text.push_str(", ");
+                }
+                let e = &entries[i];
+                let name = match (&e.written, e.attempt) {
+                    (Some(w), 0) => w.clone(),
+                    (Some(_), a) => ref_candidates(&e.parent)[(a - 1).min(2)].clone(),
+                    (None, a) => ref_candidates(&e.parent)[a.min(2)].clone(),
+                };
+                offsets.push((i, text.len()));
+                text.push_str(&name);
+            }
+        }
+        let mut edits = removal_edits(removals.clone());
+        edits.push(TextEdit {
+            start: region.start,
+            end: region.end,
+            insert: text,
+        });
+        edits.sort_by_key(|e| (e.start, e.end));
+        let out = apply(src, &edits);
+        let after = analyze(&out);
+        let base = (i64::from(region.start) + shift) as u32;
+        let mut retry = false;
+        for (i, off) in offsets {
+            let at = base + off as u32;
+            let ok = after
+                .refs
+                .iter()
+                .any(|r| r.range.start == at && r.target == entries[i].parent);
+            if !ok {
+                entries[i].attempt += 1;
+                retry = true;
+            }
+        }
+        let new_el = after.element(id);
+        if !retry
+            && new_el.is_some_and(|e| e.extends == extends && e.implements == implements)
+            && after.elements.len() == model.elements.len()
+        {
+            return Ok(diff(src, &out));
+        }
+        if entries.iter().any(|e| e.attempt > 3) {
+            break;
+        }
+    }
+    err("could not write the supertypes so that every name resolves to the chosen class")
+}
+
+/// New content for a relation statement (`update_relation`).
+#[derive(serde::Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RelationPatch {
+    pub from: String,
+    pub to: String,
+    pub kind: RelationKind,
+    pub label: Option<String>,
+    pub from_card: Option<String>,
+    pub to_card: Option<String>,
+    /// `up`, `down`, `left`, `right`, or `None` for no layout hint.
+    pub direction: Option<String>,
+}
+
+/// Replaces the direction keyword of an arrow body (`--` -> `-up-`).
+fn with_direction(body: &str, direction: Option<&str>) -> String {
+    let mut out = String::new();
+    let mut in_style = false;
+    for c in body.chars() {
+        match c {
+            '[' => in_style = true,
+            ']' => in_style = false,
+            _ => {}
+        }
+        if in_style || !c.is_ascii_alphabetic() || c == ']' {
+            out.push(c);
+        }
+    }
+    let Some(dir) = direction else { return out };
+    let line = out.chars().next().unwrap_or('-');
+    let rest = &out[line.len_utf8()..];
+    let tail = if rest.is_empty() {
+        line.to_string()
+    } else {
+        rest.to_string()
+    };
+    format!("{line}{dir}{tail}")
+}
+
+/// Rewrites a relation statement: endpoints, kind, label, cardinalities and direction hint.
+/// The arrow keeps its length, style and head side; unchanged endpoints keep their spelling.
+pub fn update_relation(
+    src: &str,
+    index: usize,
+    patch: &RelationPatch,
+) -> Result<Vec<TextEdit>, EditError> {
+    let model = analyze(src);
+    let Some(rel) = model.relations.get(index) else {
+        return err(format!("no relation #{index}"));
+    };
+    if rel.origin != Origin::Statement {
+        return err(
+            "this relation is declared by a clause or a note; edit the class or note instead",
+        );
+    }
+    element(&model, &patch.from)?;
+    element(&model, &patch.to)?;
+    let texts = [&patch.label, &patch.from_card, &patch.to_card];
+    if texts
+        .iter()
+        .any(|t| t.as_deref().is_some_and(|t| t.contains('\n')))
+    {
+        return err("labels and cardinalities are single lines");
+    }
+    if [&patch.from_card, &patch.to_card]
+        .iter()
+        .any(|t| t.as_deref().is_some_and(|t| t.contains('"')))
+    {
+        return err("a cardinality cannot contain `\"`");
+    }
+    let direction = patch.direction.as_deref().filter(|d| !d.is_empty());
+    if direction.is_some_and(|d| !["up", "down", "left", "right"].contains(&d)) {
+        return err("direction must be up, down, left or right");
+    }
+    let arrow = rewrite_arrow(&rel.arrow, patch.kind)?;
+    let (lh, body, rh) = split_arrow(&arrow);
+    let arrow = format!("{lh}{}{rh}", with_direction(body, direction));
+
+    let stmt = Range {
+        start: rel.range.start,
+        end: rel.range.start + rel.range.slice(src).trim_end().len() as u32,
+    };
+    let refs: Vec<&crate::model::Ref> = model
+        .refs
+        .iter()
+        .filter(|r| r.range.start >= stmt.start && r.range.end <= stmt.end)
+        .collect();
+    let written = |i: usize, target: &str, current: &str| {
+        refs.get(i)
+            .filter(|_| current == target)
+            .map(|r| r.range.slice(src).to_string())
+    };
+    let mut ends = [
+        (
+            patch.from.clone(),
+            written(0, &patch.from, &rel.from),
+            0usize,
+        ),
+        (
+            patch.to.clone(),
+            written(refs.len().max(1) - 1, &patch.to, &rel.to),
+            0usize,
+        ),
+    ];
+    let card = |c: &Option<String>| {
+        c.as_deref()
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(|c| format!(" \"{c}\""))
+    };
+    let label = patch
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(|l| format!(" : {l}"));
+    for _ in 0..4 {
+        let name = |(id, w, attempt): &(String, Option<String>, usize)| match (w, attempt) {
+            (Some(w), 0) => w.clone(),
+            (Some(_), a) => ref_candidates(id)[(a - 1).min(2)].clone(),
+            (None, a) => ref_candidates(id)[(*a).min(2)].clone(),
+        };
+        let left = name(&ends[0]);
+        let text = format!(
+            "{left}{} {arrow}{} {}{}",
+            card(&patch.from_card).unwrap_or_default(),
+            card(&patch.to_card).unwrap_or_default(),
+            name(&ends[1]),
+            label.clone().unwrap_or_default()
+        );
+        let right_at = stmt.start
+            + (text.len() - name(&ends[1]).len() - label.as_ref().map_or(0, String::len)) as u32;
+        let out = apply(
+            src,
+            &[TextEdit {
+                start: stmt.start,
+                end: stmt.end,
+                insert: text,
+            }],
+        );
+        let after = analyze(&out);
+        let resolves = |at: u32, id: &str| {
+            after
+                .refs
+                .iter()
+                .any(|r| r.range.start == at && r.target == id)
+        };
+        let (ok_left, ok_right) = (
+            resolves(stmt.start, &patch.from),
+            resolves(right_at, &patch.to),
+        );
+        if ok_left && ok_right && after.elements.len() == model.elements.len() {
+            let r = &after.relations[index];
+            if r.kind != patch.kind {
+                return err("the arrow does not express that relation kind");
+            }
+            return Ok(diff(src, &out));
+        }
+        if !ok_left {
+            ends[0].2 += 1;
+        }
+        if !ok_right {
+            ends[1].2 += 1;
+        }
+    }
+    err("could not write the endpoints so that both names resolve to the chosen classes")
 }

@@ -11,7 +11,8 @@ pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_rela
 pub use model::{ElementKind, Lookup, Model, RelationKind, analyze};
 pub use parser::parse;
 pub use refactor::{
-    add_element, add_member, delete_element, delete_relation, move_element, rename_element,
-    set_element_kind, set_generics, set_member, set_members, set_stereotypes,
+    RelationPatch, add_element, add_member, delete_element, delete_relation, move_element,
+    rename_element, set_element_kind, set_generics, set_member, set_members, set_stereotypes,
+    set_supertypes, update_relation,
 };
 pub use types::{generic_refs, member_refs};

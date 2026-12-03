@@ -229,6 +229,29 @@ fn refactors_match_plantuml() {
             ),
         ),
         (
+            "supertypes",
+            umlaut_core::set_supertypes(
+                &src,
+                &format!("{p}.service.BookService"),
+                &[format!("{integration}.DocumentService")],
+                &[format!("{p}.service.DocumentService")],
+            ),
+        ),
+        ("relation", {
+            let m = umlaut_core::analyze(&src);
+            let rel = m.relations.iter().find(|r| r.arrow == "<--").unwrap();
+            let patch = umlaut_core::RelationPatch {
+                from: rel.from.clone(),
+                to: format!("{integration}.DocumentService"),
+                kind: umlaut_core::RelationKind::Composition,
+                label: Some("uses".into()),
+                from_card: Some("1".into()),
+                to_card: Some("*".into()),
+                direction: Some("left".into()),
+            };
+            umlaut_core::update_relation(&src, rel.index, &patch)
+        }),
+        (
             "blockless add",
             umlaut_core::add_element(
                 &src,

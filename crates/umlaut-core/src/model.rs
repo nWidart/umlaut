@@ -142,6 +142,9 @@ pub struct Element {
     pub declared: bool,
     pub range: Range,
     pub position: Option<[f64; 2]>,
+    /// Ids this element extends / implements, from clauses and from `<|--` / `<|..` statements.
+    pub extends: Vec<String>,
+    pub implements: Vec<String>,
     /// Syntax of the first declaration; `None` for implicit elements.
     #[serde(skip)]
     pub decl: Option<DeclSyntax>,
@@ -159,6 +162,8 @@ pub struct DeclSyntax {
     pub alias: Option<Range>,
     pub generics: Option<Range>,
     pub stereotypes: Vec<Range>,
+    /// `extends ...` / `implements ...` clauses.
+    pub clauses: Vec<Range>,
     pub body_open: Option<Range>,
     pub body_close: Option<Range>,
 }
@@ -319,6 +324,8 @@ pub struct Relation {
     pub arrow: String,
     pub editable: bool,
     pub hidden: bool,
+    /// Layout hint written in the arrow: `up`, `down`, `left` or `right`.
+    pub direction: Option<String>,
     pub range: Range,
     #[serde(skip)]
     pub arrow_range: Range,
@@ -511,6 +518,49 @@ pub(crate) fn split_arrow(arrow: &str) -> (&str, &str, &str) {
     )
 }
 
+/// Direction keyword in an arrow body (`-left->`, `.u.>`), normalized.
+pub(crate) fn arrow_direction(body: &str) -> Option<String> {
+    let mut plain = String::new();
+    let mut in_style = false;
+    for c in body.chars() {
+        match c {
+            '[' => in_style = true,
+            ']' => in_style = false,
+            _ if !in_style => plain.push(c),
+            _ => {}
+        }
+    }
+    let word: String = plain.chars().filter(char::is_ascii_alphabetic).collect();
+    let dir = match word.as_str() {
+        "" => return None,
+        "l" | "le" | "left" => "left",
+        "r" | "ri" | "right" => "right",
+        "u" | "up" => "up",
+        "d" | "do" | "down" => "down",
+        _ => return None,
+    };
+    Some(dir.to_string())
+}
+
+impl Relation {
+    /// `(child, parent)` for generalizations, whichever way the arrow is written.
+    pub fn supertype(&self) -> Option<(&str, &str)> {
+        if !matches!(
+            self.kind,
+            RelationKind::Extension | RelationKind::Implementation
+        ) {
+            return None;
+        }
+        if self.origin == Origin::Clause || self.right_head == Head::Triangle {
+            Some((&self.from, &self.to))
+        } else if self.left_head == Head::Triangle {
+            Some((&self.to, &self.from))
+        } else {
+            None
+        }
+    }
+}
+
 fn body_is_dashed(body: &str) -> bool {
     let mut in_style = false;
     body.chars().any(|c| {
@@ -680,6 +730,8 @@ impl Builder<'_> {
                 declared: true,
                 range,
                 position: None,
+                extends: Vec::new(),
+                implements: Vec::new(),
                 decl: None,
             });
         }
@@ -766,6 +818,11 @@ impl Builder<'_> {
                 alias: child(node, ALIAS).map(|n| n.text_range().into()),
                 generics: token_ranges(GENERICS).next(),
                 stereotypes: token_ranges(STEREOTYPE).collect(),
+                clauses: node
+                    .children()
+                    .filter(|n| n.kind() == CLAUSE)
+                    .map(|n| n.text_range().into())
+                    .collect(),
                 body_open: brace(LBRACE),
                 body_close: brace(RBRACE),
             });
@@ -817,6 +874,7 @@ impl Builder<'_> {
                     arrow: keyword.clone(),
                     editable: false,
                     hidden: false,
+                    direction: None,
                     range: r_range,
                     arrow_range: r_range,
                     origin: Origin::Clause,
@@ -874,6 +932,7 @@ impl Builder<'_> {
                 arrow: "of".into(),
                 editable: false,
                 hidden: false,
+                direction: None,
                 range,
                 arrow_range: range,
                 origin: Origin::NoteOf,
@@ -927,6 +986,7 @@ impl Builder<'_> {
             arrow: arrow.text().to_string(),
             editable: true,
             hidden: arrow.text().contains("[hidden]"),
+            direction: arrow_direction(body),
             range: node.text_range().into(),
             arrow_range: arrow.text_range().into(),
             origin: Origin::Statement,
@@ -973,6 +1033,22 @@ impl Builder<'_> {
     }
 
     fn finish(mut self) -> Model {
+        for r in &self.model.relations {
+            let Some((child, parent)) = r.supertype() else {
+                continue;
+            };
+            if let Some(&i) = self.index.get(child) {
+                let e = &mut self.model.elements[i];
+                let list = if r.kind == RelationKind::Extension {
+                    &mut e.extends
+                } else {
+                    &mut e.implements
+                };
+                if !list.iter().any(|p| p == parent) {
+                    list.push(parent.to_string());
+                }
+            }
+        }
         for (id, p, range) in std::mem::take(&mut self.positions_pending) {
             match self.index.get(&id) {
                 Some(&i) => self.model.elements[i].position = Some(p),

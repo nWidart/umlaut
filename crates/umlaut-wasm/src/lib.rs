@@ -174,3 +174,26 @@ pub fn generic_refs(generics: &str) -> String {
 pub fn member_refs(member: &str, generics: &str) -> String {
     to_json(&umlaut_core::member_refs(member, generics))
 }
+
+/// `extends` / `implements`: JSON arrays of element ids.
+#[wasm_bindgen]
+pub fn set_supertypes(
+    src: &str,
+    id: &str,
+    extends: &str,
+    implements: &str,
+) -> Result<String, JsError> {
+    let extends: Vec<String> = serde_json::from_str(extends)?;
+    let implements: Vec<String> = serde_json::from_str(implements)?;
+    edits(
+        src,
+        umlaut_core::set_supertypes(src, id, &extends, &implements),
+    )
+}
+
+/// `patch`: JSON `{from, to, kind, label, fromCard, toCard, direction}`.
+#[wasm_bindgen]
+pub fn update_relation(src: &str, index: usize, patch: &str) -> Result<String, JsError> {
+    let patch: umlaut_core::RelationPatch = serde_json::from_str(patch)?;
+    edits(src, umlaut_core::update_relation(src, index, &patch))
+}

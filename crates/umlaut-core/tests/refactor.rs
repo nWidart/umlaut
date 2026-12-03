@@ -363,3 +363,164 @@ fn add_element_in_blockless_package_uses_qualified_name() {
         Some("org.example")
     );
 }
+
+#[test]
+fn supertypes_from_clauses_and_statements() {
+    let m = analyze(FIXTURE);
+    assert_eq!(
+        m.element(&format!("{P}.entity.Book")).unwrap().implements,
+        [format!("{P}.entity.LibraryItem")]
+    );
+    let s = analyze(SNIPPETS);
+    let foo = s.element("Foo").unwrap();
+    assert_eq!(
+        (foo.extends.clone(), foo.implements.clone()),
+        (
+            vec!["Base".to_string()],
+            vec!["Comparable".to_string(), "Serializable".to_string()]
+        )
+    );
+    assert_eq!(
+        s.element("G").unwrap().implements,
+        ["H"],
+        "from `G .[#red]up.|> H`"
+    );
+}
+
+#[test]
+fn set_supertypes_writes_clauses() {
+    let ident = format!("{P}.entity.Author");
+    let out = run(
+        FIXTURE,
+        umlaut_core::set_supertypes(FIXTURE, &ident, &[], &[format!("{P}.entity.LibraryItem")]),
+    );
+    assert!(
+        out.contains("            entity Author implements LibraryItem\n"),
+        "{out}"
+    );
+
+    let book = format!("{P}.entity.Book");
+    let out = run(
+        FIXTURE,
+        umlaut_core::set_supertypes(FIXTURE, &book, &[], &[]),
+    );
+    assert!(out.contains("            entity Book\n"));
+
+    // The integration DocumentService is shadowed by the local one and declared later in the
+    // file, so the reference has to be absolute (leading `.`).
+    let svc = format!("{P}.service.BookService");
+    let other = "org.example.library.integration.catalogmanagement.DocumentService".to_string();
+    let out = run(
+        FIXTURE,
+        umlaut_core::set_supertypes(
+            FIXTURE,
+            &svc,
+            std::slice::from_ref(&other),
+            &[format!("{P}.service.DocumentService")],
+        ),
+    );
+    assert!(
+        out.contains(&format!(
+            "class BookService extends .{other} implements DocumentService\n"
+        )),
+        "{out}"
+    );
+    assert!(umlaut_core::set_supertypes(FIXTURE, &svc, std::slice::from_ref(&svc), &[]).is_err());
+}
+
+#[test]
+fn set_supertypes_keeps_or_removes_statements() {
+    let src = "@startuml\nclass A\nclass B\nclass C {\n  +x\n}\nB <|-- A\n@enduml\n";
+    let out = run(
+        src,
+        umlaut_core::set_supertypes(src, "A", &["B".into()], &["C".into()]),
+    );
+    assert_eq!(
+        out,
+        "@startuml\nclass A implements C\nclass B\nclass C {\n  +x\n}\nB <|-- A\n@enduml\n"
+    );
+    let out = run(src, umlaut_core::set_supertypes(src, "A", &[], &[]));
+    assert_eq!(
+        out,
+        "@startuml\nclass A\nclass B\nclass C {\n  +x\n}\n@enduml\n"
+    );
+    let out = run(
+        src,
+        umlaut_core::set_supertypes(src, "C", &["A".into()], &[]),
+    );
+    assert!(out.contains("class C extends A {\n"), "{out}");
+}
+
+fn patch(rel: &umlaut_core::model::Relation) -> umlaut_core::RelationPatch {
+    umlaut_core::RelationPatch {
+        from: rel.from.clone(),
+        to: rel.to.clone(),
+        kind: rel.kind,
+        label: rel.label.clone(),
+        from_card: rel.from_card.clone(),
+        to_card: rel.to_card.clone(),
+        direction: rel.direction.clone(),
+    }
+}
+
+#[test]
+fn update_relation_rewrites_statement() {
+    let m = analyze(FIXTURE);
+    let rel = m
+        .relations
+        .iter()
+        .find(|r| r.arrow == "<--" && r.to.ends_with("BookService"))
+        .unwrap();
+    assert!(
+        umlaut_core::update_relation(FIXTURE, rel.index, &patch(rel))
+            .unwrap()
+            .is_empty(),
+        "no change, no edit"
+    );
+    let mut p = patch(rel);
+    p.kind = RelationKind::Composition;
+    p.label = Some("uses".into());
+    p.from_card = Some("1".into());
+    p.to_card = Some("*".into());
+    p.direction = Some("left".into());
+    let out = run(
+        FIXTURE,
+        umlaut_core::update_relation(FIXTURE, rel.index, &p),
+    );
+    assert!(
+        out.contains("            BookRepository \"1\" *-left- \"*\" BookService : uses\n"),
+        "{out}"
+    );
+    let r = &analyze(&out).relations[rel.index];
+    assert_eq!(
+        (r.kind, r.direction.as_deref(), r.label.as_deref()),
+        (RelationKind::Composition, Some("left"), Some("uses"))
+    );
+
+    // swap endpoints; a shadowed target gets qualified
+    let mut p = patch(rel);
+    std::mem::swap(&mut p.from, &mut p.to);
+    let out = run(
+        FIXTURE,
+        umlaut_core::update_relation(FIXTURE, rel.index, &p),
+    );
+    assert!(
+        out.contains("            BookService <-- BookRepository\n"),
+        "{out}"
+    );
+    let mut p = patch(rel);
+    p.to = "org.example.library.integration.catalogmanagement.DocumentService".into();
+    let out = run(
+        FIXTURE,
+        umlaut_core::update_relation(FIXTURE, rel.index, &p),
+    );
+    assert!(
+        out.contains(
+            "BookRepository <-- .org.example.library.integration.catalogmanagement.DocumentService\n"
+        ),
+        "{out}"
+    );
+
+    let clause = m.relations.iter().find(|r| !r.editable).unwrap();
+    assert!(umlaut_core::update_relation(FIXTURE, clause.index, &patch(clause)).is_err());
+}
