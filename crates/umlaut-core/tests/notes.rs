@@ -1,6 +1,6 @@
 use umlaut_core::{
-    Attach, NoteSpec, RelationKind, RelationRef, add_note, analyze, apply, delete_element,
-    note_spec, set_relation_kind, update_note,
+    Attach, NoteSpec, RelationKind, RelationRef, add_note, add_relation, analyze, apply,
+    delete_element, note_spec, set_relation_kind, update_note,
 };
 
 const SRC: &str = "@startuml\npackage p {\n  class A\n  class B\n}\nclass C\n@enduml\n";
@@ -88,6 +88,24 @@ fn floating_note_in_a_package_with_links() {
         assert!(
             set_relation_kind(&flipped, &RelationRef::from(r), RelationKind::Composition).is_err()
         );
+    }
+}
+
+#[test]
+fn canvas_links_to_notes_are_plain_and_need_a_name() {
+    let (out, _) = add(SRC, None, &floating("t", Some("N"), &[]), None);
+    for (from, to) in [("C", "N"), ("N", "C")] {
+        let linked = apply(
+            &out,
+            &add_relation(&out, from, to, RelationKind::Composition).unwrap(),
+        );
+        assert!(linked.contains(&format!("\n{from} .. {to}\n")), "{linked}");
+    }
+
+    let (out, id) = add(SRC, None, &attached("t", "C", "right"), None);
+    for (from, to) in [("C", id.as_str()), (id.as_str(), "C")] {
+        let e = add_relation(&out, from, to, RelationKind::Association).unwrap_err();
+        assert!(e.0.contains("attached note"), "{e:?}");
     }
 }
 
