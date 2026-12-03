@@ -524,3 +524,12 @@ fn update_relation_rewrites_statement() {
     let clause = m.relations.iter().find(|r| !r.editable).unwrap();
     assert!(umlaut_core::update_relation(FIXTURE, clause.index, &patch(clause)).is_err());
 }
+
+#[test]
+fn refused_moves_say_why() {
+    // `repository` uses Author before `service`, and PlantUML rejects declaring an entity
+    // after its first use.
+    let id = format!("{P}.entity.Author");
+    let e = umlaut_core::move_element(FIXTURE, &id, Some(&format!("{P}.service"))).unwrap_err();
+    assert!(e.0.contains("declare it before its first use"), "{e}");
+}

@@ -27,14 +27,25 @@ interface Props extends MenuState {
   onClose(): void;
   /** Submenus close on ArrowLeft back to their parent. */
   onBack?(): void;
+  /** The pointer entered this (sub)menu. */
+  onPointerInside?(): void;
 }
 
 /** Keyboard-navigable context menu at viewport coordinates, with nested submenus. */
-export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
+export function ContextMenu({ x, y, items, title, onClose, onBack, onPointerInside }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x, y });
   const [active, setActive] = useState(-1);
   const [sub, setSub] = useState<{ index: number; x: number; y: number } | null>(null);
+  // Leaving a submenu's item closes the submenu only after a short delay, so the pointer can
+  // travel diagonally across other items into it; entering the submenu cancels the close.
+  const closeTimer = useRef<number | undefined>(undefined);
+  const cancelClose = () => clearTimeout(closeTimer.current);
+  const closeSubSoon = () => {
+    cancelClose();
+    closeTimer.current = window.setTimeout(() => setSub(null), 300);
+  };
+  useEffect(() => cancelClose, []);
 
   // Keep the menu inside the viewport.
   useLayoutEffect(() => {
@@ -95,6 +106,7 @@ export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
         tabIndex={-1}
         style={{ left: pos.x, top: pos.y }}
         onContextMenu={(e) => e.preventDefault()}
+        onPointerEnter={onPointerInside}
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
@@ -123,8 +135,10 @@ export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
               disabled={item.disabled}
               onPointerEnter={() => {
                 setActive(i);
-                if (item.items && !item.disabled) openSub(i);
-                else setSub(null);
+                if (item.items && !item.disabled) {
+                  cancelClose();
+                  openSub(i);
+                } else if (sub) closeSubSoon();
               }}
               onClick={() => activate(i)}
             >
@@ -145,6 +159,7 @@ export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
           items={subItem.items}
           onClose={onClose}
           onBack={() => setSub(null)}
+          onPointerInside={cancelClose}
         />
       )}
     </>

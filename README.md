@@ -27,8 +27,15 @@ cd web && npm install && npm run dev     # builds wasm first (predev)
 ## Test
 
 ```sh
-cargo test
+cargo test                      # core: parser, model, edits, PlantUML oracle
+cd web && npm run test:e2e      # browser tests of the whole app (Playwright)
 ```
+
+The browser tests start the dev server themselves (building the wasm core first) and use the
+installed Google Chrome. Without Chrome, run `npx playwright install chromium` once and use
+`PW_CHANNEL=chromium npm run test:e2e`. Every test fails on any uncaught error or console error
+in the page, so a crash hidden behind an error message still fails. `npx playwright test --ui`
+opens the interactive runner.
 
 `tests/oracle.rs` is a differential test against the reference PlantUML jar: it renders each
 fixture (and edited fixtures) to SVG and compares PlantUML's `data-qualified-name` entities and

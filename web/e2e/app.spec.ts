@@ -1,0 +1,74 @@
+import { center, drag, expect, expectSource, node, open, P, source, test } from './helpers';
+
+test('renders the sample diagram', async ({ page }) => {
+  await open(page);
+  await expect(page.locator('.react-flow__node-element')).toHaveCount(22);
+  expect(await page.locator('.react-flow__edge').count()).toBeGreaterThan(20);
+  const tabs = page.locator('.uml-package-tab');
+  await expect(tabs.filter({ hasText: /^be\.example\.library$/ })).toHaveCount(1); // dotted chain drawn as one frame
+  await expect(tabs.filter({ hasText: /^integration\.catalogmanagement$/ })).toHaveCount(1);
+  await expect(page.getByText('No problems')).toBeVisible();
+  await expect(node(page, `${P}.repository.BookRepository`)).toContainText('Book'); // generics badge
+});
+
+test('editing the source redraws the canvas', async ({ page }) => {
+  await open(page, '@startuml\nclass A\nclass B\nA --> B\n@enduml\n');
+  await expect(page.locator('.react-flow__node-element')).toHaveCount(2);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(1);
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass A\nclass B\nclass C\nA --> B\nB --> C\n@enduml\n'));
+  await expect(page.locator('.react-flow__node-element')).toHaveCount(3);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+});
+
+test('reports syntax problems and lists them', async ({ page }) => {
+  await open(page, '@startuml\nenum Color { RED }\nclass A\n@enduml\n');
+  const status = page.getByRole('button', { name: /1 error/ });
+  await expect(status).toBeVisible();
+  await expect(page.locator('.diag.error')).toContainText('members on the');
+});
+
+test('moving the editor cursor selects the class on the canvas', async ({ page }) => {
+  await open(page);
+  await page.locator('.cm-line', { hasText: 'class LegacyShelfService {' }).click();
+  await expect(node(page, `${P}.entry.LegacyShelfService`)).toHaveClass(/selected/);
+});
+
+test('clicking a class selects its declaration in the source', async ({ page }) => {
+  await open(page);
+  await node(page, `${P}.entity.Author`).click();
+  await expect(page.locator('.cm-selectionBackground').first()).toBeVisible();
+  expect(await page.evaluate(() => {
+    const sel = window.getSelection()?.toString() ?? '';
+    return sel || document.querySelector('.cm-activeLine')?.textContent || '';
+  })).toContain('Author');
+});
+
+test('the source pane resizes, collapses and remembers it', async ({ page }) => {
+  await open(page);
+  const pane = page.locator('.source-pane');
+  const before = (await pane.boundingBox())!.width;
+  const splitter = page.locator('.splitter');
+  const s = await center(splitter);
+  await drag(page, s, { x: s.x + 120, y: s.y });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 80);
+
+  await drag(page, await center(splitter), { x: 40, y: s.y });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBe(0);
+  await page.reload();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBe(0);
+
+  await page.locator('.splitter-open').click();
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(200);
+  await page.keyboard.press('ControlOrMeta+\\');
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBe(0);
+  await page.keyboard.press('ControlOrMeta+\\');
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(200);
+});
+
+test('auto layout writes a position for every element', async ({ page }) => {
+  await open(page);
+  await page.getByRole('button', { name: 'Auto layout' }).click();
+  await expect.poll(async () => ((await source(page)).match(/^' @pos /gm) ?? []).length).toBe(22);
+  await expectSource(page, `' @pos ${P}.entity.Book `);
+});

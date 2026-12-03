@@ -271,7 +271,11 @@ function Workspace() {
     const p = 'clientX' in event ? event : event.touches[0];
     const others = new Map(nodesRef.current.filter((n) => n.id !== id).map((n) => [n.id, rectOf(n)]));
     const frame = frameAt(packageFrames(m.packages, m.elements, others), screenToFlowPosition({ x: p.clientX, y: p.clientY }));
-    const target = frame && frame.pkg.id !== el.package ? frame.pkg.id : null;
+    // Packages that already contain the class are not targets: frames grow to keep it, so
+    // dragging past the edge of its own package must not silently move it to a parent.
+    const pkg = frame?.pkg.id;
+    const contains = pkg !== undefined && (el.package === pkg || (el.package ?? '').startsWith(`${pkg}.`));
+    const target = pkg !== undefined && !contains ? pkg : null;
     if (target !== dropTargetRef.current) setDropTarget(target);
   }, [screenToFlowPosition]);
 
@@ -332,6 +336,18 @@ function Workspace() {
   }, []);
 
   const getText = useCallback(() => editor.current?.getText() ?? '', []);
+
+  // Browser-test hook, dev server only: read or replace the whole source.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as { __umlaut?: object };
+    w.__umlaut = {
+      getText,
+      setText: (text: string) => editor.current?.applyEdits([[{ start: 0, end: getText().length, insert: text }]]),
+      ready: () => ready && modelRef.current !== null,
+      model: () => modelRef.current,
+    };
+  }, [getText, ready]);
 
   // Relation statements open the relation editor; extends/implements clauses are edited on the class.
   const openRelationEditor = useCallback((index: number) => {

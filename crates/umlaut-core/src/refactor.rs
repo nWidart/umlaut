@@ -224,7 +224,16 @@ fn verify(
             .count()
     };
     if errors(&new) > errors(old) {
-        return err("the edit would introduce a syntax error");
+        // Report the first error the old text did not have.
+        let known: BTreeSet<&str> = old.diagnostics.iter().map(|d| d.message.as_str()).collect();
+        let fresh = new
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == Severity::Error && !known.contains(d.message.as_str()));
+        return err(match fresh {
+            Some(d) => format!("not possible: {}", d.message),
+            None => "the edit would introduce a syntax error".to_string(),
+        });
     }
     let expected: BTreeSet<String> = old
         .elements
