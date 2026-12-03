@@ -1,0 +1,61 @@
+import { expect, open, test } from './helpers';
+
+test('highlights PlantUML keywords, arrows and comments', async ({ page }) => {
+  await open(page, "@startuml\n' a comment\nclass A <<Entity>>\nclass B\nA <|-- B\nA -up-> B\n@enduml\n");
+  const editor = page.locator('.cm-content');
+  await expect(editor.locator('.tok-keyword', { hasText: /^class$/ })).toHaveCount(2);
+  await expect(editor.locator('.tok-operator', { hasText: /^<\|--$/ })).toHaveCount(1);
+  await expect(editor.locator('.tok-operator', { hasText: /^-up->$/ })).toHaveCount(1);
+  await expect(editor.locator('.tok-meta', { hasText: /^@startuml$/ })).toHaveCount(1);
+  await expect(editor.locator('.tok-meta', { hasText: /^<<Entity>>$/ })).toHaveCount(1);
+  await expect(editor.locator('.tok-comment', { hasText: "' a comment" })).toHaveCount(1);
+});
+
+test('dims the layout comments the app writes', async ({ page }) => {
+  await open(page, "@startuml\nclass A\n' @pos A 10 20\n' a comment\n@enduml\n");
+  const posLine = page.locator('.cm-line', { hasText: '@pos A 10 20' });
+  await expect(posLine).toHaveClass(/cm-pos-line/);
+  await expect(posLine).toHaveCSS('opacity', '0.42');
+  await expect(page.locator('.cm-line', { hasText: 'a comment' })).not.toHaveClass(/cm-pos-line/);
+});
+
+test('hides the diagnostics strip when there are none', async ({ page }) => {
+  await open(page, '@startuml\nclass A\n@enduml\n');
+  await expect(page.locator('.diagnostics')).toHaveCount(0);
+  await expect(page.locator('.cm-lintRange-error')).toHaveCount(0);
+});
+
+test('shows diagnostics inline and in a collapsible strip', async ({ page }) => {
+  await open(page, '@startuml\nenum Color { RED }\nclass A\n@enduml\n');
+  // Inline: an underline on the statement and a marker in the gutter.
+  const underline = page.locator('.cm-lintRange-error');
+  await expect(underline).toHaveCount(1);
+  await expect(page.locator('.cm-lint-marker-error')).toHaveCount(1);
+  await underline.hover();
+  await expect(page.locator('.cm-tooltip-lint')).toContainText('members on the');
+
+  // The strip counts them and collapses.
+  const strip = page.locator('.diagnostics');
+  await expect(strip.locator('summary')).toHaveText(/Problems\s*1/);
+  const entry = strip.locator('.diag.error');
+  await expect(entry).toContainText('members on the');
+  await strip.locator('summary').click();
+  await expect(entry).toBeHidden();
+  await strip.locator('summary').click();
+
+  // Clicking an entry selects its statement in the source.
+  await entry.click();
+  await expect(page.locator('.cm-selectionBackground').first()).toBeVisible();
+  expect(await page.evaluate(() => {
+    const sel = window.getSelection()?.toString() ?? '';
+    return sel || document.querySelector('.cm-activeLine')?.textContent || '';
+  })).toContain('enum Color');
+
+  // Typing before the statement keeps the underline on the offending member; fixing the text clears everything.
+  await page.evaluate(() => window.__umlaut.edit(0, 0, "' moved\n"));
+  await expect(underline).toHaveText('RED');
+  const text = await page.evaluate(() => window.__umlaut.getText());
+  await page.evaluate((t) => window.__umlaut.setText(t.replace('enum Color { RED }', 'enum Color')), text);
+  await expect(strip).toHaveCount(0);
+  await expect(underline).toHaveCount(0);
+});

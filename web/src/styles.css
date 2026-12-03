@@ -665,3 +665,47 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 @media (prefers-reduced-motion: no-preference) {
   .card, .folder-tile, .nav-item { transition: border-color 0.12s, background-color 0.12s; }
 }
+
+/* ---- Source editor: PlantUML highlighting, layout comments, diagnostics ---- */
+:root {
+  --syntax-meta: #9333ea;
+  --syntax-keyword: #7c3aed;
+  --syntax-modifier: #c2410c;
+  --syntax-operator: #0e7490;
+  --syntax-stereotype: #be185d;
+  --syntax-type: #2563eb;
+  --syntax-string: #15803d;
+  --syntax-comment: #6b7280;
+  --syntax-brace: #64748b;
+}
+:root[data-theme="dark"] {
+  --syntax-meta: #d8b4fe;
+  --syntax-keyword: #c4b5fd;
+  --syntax-modifier: #fdba74;
+  --syntax-operator: #67e8f9;
+  --syntax-stereotype: #f9a8d4;
+  --syntax-type: #93c5fd;
+  --syntax-string: #86efac;
+  --syntax-comment: #9ca3af;
+  --syntax-brace: #94a3b8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --syntax-meta: #d8b4fe;
+    --syntax-keyword: #c4b5fd;
+    --syntax-modifier: #fdba74;
+    --syntax-operator: #67e8f9;
+    --syntax-stereotype: #f9a8d4;
+    --syntax-type: #93c5fd;
+    --syntax-string: #86efac;
+    --syntax-comment: #9ca3af;
+    --syntax-brace: #94a3b8;
+  }
+}
+/* "' @pos" lines are written by the app; keep them readable but out of the way. */
+.editor .cm-pos-line { opacity: 0.42; }
+
+.diagnostics { display: block; padding: 0; flex: none; }
+.diagnostics > summary { cursor: pointer; padding: 4px 8px; font-size: 12px; font-weight: 600; color: var(--muted); user-select: none; }
+.diagnostics .diag-total { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--border); color: var(--text); font-weight: 500; text-align: center; }
+.diagnostics .diag-list { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 6px; }
