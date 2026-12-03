@@ -42,7 +42,7 @@ test('dropping a class on a package frame moves its declaration there', async ({
   await page.mouse.down();
   await page.mouse.move(target.x + 40, target.y + target.height - 12, { steps: 15 });
   await expect(frame(page, `${P}.repository`).locator('.uml-package')).toHaveClass(/drop-target/);
-  await expect(page.locator('.hint-bar')).toContainText(`Drop to move into ${P}.repository`);
+  await expect(page.locator('.hint-pill')).toContainText(`Drop to move into ${P}.repository`);
   await page.mouse.up();
   await expectSource(page, 'package "repository" {\n            entity Author\n');
   await expect(node(page, `${P}.repository.Author`)).toBeVisible();

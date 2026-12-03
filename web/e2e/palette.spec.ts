@@ -31,7 +31,8 @@ test('fuzzy search ranks word starts first and marks the matched letters', async
   await open(page);
   await openPalette(page);
   await page.keyboard.type('nwint');
-  await expect(options(page).first()).toHaveText('Diagram: New interface');
+  await expect(options(page).first()).toHaveText(/^Diagram: New interface/);
+  await expect(options(page).first().locator('.palette-hint')).toHaveText('I');
   await expect(options(page).first().locator('mark')).toHaveText(['N', 'w', 'int']);
   await page.keyboard.press('Control+a');
   await page.keyboard.type('zzqq');
@@ -46,7 +47,7 @@ test('Enter runs the highlighted action; arrows move the highlight', async ({ pa
   await expect(options(page).nth(0)).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
   await expect(options(page).nth(1)).toHaveAttribute('aria-selected', 'true');
-  await expect(options(page).nth(1)).toHaveText('Diagram: New interface');
+  await expect(options(page).nth(1)).toHaveText(/^Diagram: New interface/);
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
   await expect(page.locator('dialog[open] h1')).toHaveText('New interface');
