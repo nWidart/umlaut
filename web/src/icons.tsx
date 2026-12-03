@@ -76,6 +76,7 @@ export const LibraryIcon = () => <Svg><path d="M2.5 3h4v10h-4zM6.5 3h4v10h-4zM11
 export const GridIcon = () => <Svg>{GLYPHS.struct}</Svg>;
 export const ListIcon = () => <Svg><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" /></Svg>;
 export const PlusIcon = () => <Svg><path d="M8 3v10M3 8h10" /></Svg>;
+export const ImportIcon = () => <Svg><path d="M8 2.5v7.5m-3-3 3 3 3-3M2.5 10.5v2a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-2" /></Svg>;
 export const SearchIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></Svg>;
 export const ZoomInIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3M5 7h4M7 5v4" /></Svg>;
 export const ZoomOutIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3M5 7h4" /></Svg>;

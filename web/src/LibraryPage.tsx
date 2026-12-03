@@ -4,9 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { isTyping } from './actions';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
 import type { Host } from './host';
-import { Chevron, DiagramIcon, FolderIcon, GridIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, StarIcon } from './icons';
+import { Chevron, DiagramIcon, FolderIcon, GridIcon, ImportIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, StarIcon } from './icons';
 import {
-  SORTS, TEMPLATES, baseName, displayName, extensionOf, isInside, joinPath, matches, nameError, parentOf, sortEntries,
+  EXTENSIONS, SORTS, TEMPLATES, baseName, displayName, extensionOf, isDiagramFile, isInside, joinPath, matches, nameError, parentOf, sortEntries,
   type LibraryEntry, type Listing, type SortKey, type Template,
 } from './library';
 import { ThemeToggle } from './ThemeToggle';
@@ -24,6 +24,9 @@ type Dialog =
   | { kind: 'delete'; entry: LibraryEntry };
 
 const DRAG_TYPE = 'application/x-umlaut-path';
+const DOTTED = EXTENSIONS.map((e) => `.${e}`);
+/** Whether a drag carries files from the file manager. */
+export const carriesFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes('Files');
 
 /** A per-viewer setting, kept across visits when the browser allows it. */
 function useStored<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (v: T) => void] {
@@ -77,7 +80,10 @@ export function LibraryPage({ host }: { host: Host }) {
   const [toast, showToast] = useToast();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** Files from the file manager are dragged over the page. */
+  const [fileDrag, setFileDrag] = useState(false);
   const search = useRef<HTMLInputElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
 
   const setScope = (s: Scope) => {
     lastScope = s;
@@ -218,6 +224,36 @@ export function LibraryPage({ host }: { host: Host }) {
   const title = current.kind === 'all' ? 'All diagrams' : current.kind === 'starred' ? 'Starred' : folder === '' ? 'Library' : null;
   const newIn = folder ?? '';
 
+  /** Copies PlantUML files into the current folder; a single one opens in the editor. */
+  const importFiles = async (files: File[]) => {
+    const wanted = files.filter((f) => isDiagramFile(f.name));
+    const skipped = files.length - wanted.length;
+    if (!wanted.length) {
+      showToast(`Only PlantUML files (${DOTTED.join(', ')}) can be imported.`);
+      return;
+    }
+    const imported: string[] = [];
+    let failure: string | null = null;
+    for (const f of wanted) {
+      try {
+        imported.push(await lib.createDiagram(newIn, displayName(f.name), await f.text()));
+      } catch (e) {
+        failure ??= `Could not import “${f.name}”: ${e}`;
+      }
+    }
+    if (imported.length === 1 && !skipped && !failure) {
+      host.openDiagram(imported[0]);
+      return;
+    }
+    const notes = [
+      imported.length && `Imported ${plural(imported.length, 'diagram')}.`,
+      skipped && `Skipped ${plural(skipped, 'file')} that ${skipped === 1 ? 'is' : 'are'} not PlantUML.`,
+      failure,
+    ];
+    showToast(notes.filter(Boolean).join(' '));
+    await reload();
+  };
+
   const tree = (parent: string, depth: number): ReactNode =>
     (children.get(parent) ?? []).map((f) => {
       const hasKids = children.has(f.path);
@@ -290,7 +326,11 @@ export function LibraryPage({ host }: { host: Host }) {
   };
 
   return (
-    <div className="library">
+    <div
+      className="library"
+      // Files dragged in from the file manager: an overlay over the whole page takes the drop.
+      onDragEnter={(ev) => { if (carriesFiles(ev)) setFileDrag(true); }}
+    >
       <nav className="lib-side" aria-label="Library">
         <div className="lib-brand"><LogoMark />umlaut</div>
         <ul className="nav-list">
@@ -359,6 +399,16 @@ export function LibraryPage({ host }: { host: Host }) {
             </p>
           </div>
           <div className="lib-actions">
+            <button className="btn" title="Import PlantUML files into this folder" onClick={() => fileInput.current?.click()}><ImportIcon />Import…</button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={DOTTED.join(',')}
+              multiple
+              hidden
+              aria-label="Import files"
+              onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; if (files.length) void importFiles(files); }}
+            />
             {folder !== null && <button className="btn" onClick={() => setDialog({ kind: 'new-folder', parent: folder })}><FolderIcon />New folder</button>}
             <button className="btn primary" onClick={() => setDialog({ kind: 'new-diagram', folder: newIn })}><PlusIcon />New diagram</button>
           </div>
@@ -494,6 +544,19 @@ export function LibraryPage({ host }: { host: Host }) {
         {toast && <div className="toast" role="status">{toast}</div>}
       </main>
 
+      {fileDrag && (
+        <div
+          className="file-drop"
+          onDragOver={(ev) => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; }}
+          onDragLeave={() => setFileDrag(false)}
+          onDrop={(ev) => { ev.preventDefault(); setFileDrag(false); void importFiles([...ev.dataTransfer.files]); }}
+        >
+          <div className="file-drop-card">
+            <ImportIcon />
+            <span>Drop to import into {newIn ? `“${baseName(newIn)}”` : 'the library'}</span>
+          </div>
+        </div>
+      )}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {dialog && (
         <LibraryDialog
@@ -622,7 +685,7 @@ function EmptyState({ searching, query, scope, onNew, onClear }: { searching: bo
   return (
     <div className="lib-empty">
       <h2>{scope.kind === 'folder' && scope.path ? 'This folder is empty' : 'No diagrams yet'}</h2>
-      <p>Create a class diagram, or drag one here from another folder.</p>
+      <p>Create a class diagram, import a .puml file, or drag one here.</p>
       <div className="lib-empty-actions"><button className="btn primary" onClick={onNew}><PlusIcon />New diagram</button></div>
     </div>
   );
