@@ -154,8 +154,67 @@ pub struct DeclSyntax {
     pub keyword: Range,
     /// The token that defines the element's id: alias if present, else the name.
     pub code: Range,
+    /// The declared name (before any alias).
+    pub name: Range,
+    pub alias: Option<Range>,
+    pub generics: Option<Range>,
+    pub stereotypes: Vec<Range>,
     pub body_open: Option<Range>,
     pub body_close: Option<Range>,
+}
+
+/// Result of resolving a name the way PlantUML would at the end of the diagram.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Lookup {
+    Found { id: String },
+    Ambiguous { ids: Vec<String> },
+    Missing,
+}
+
+/// PlantUML name lookup: current package, then each ancestor, then a unique short name anywhere;
+/// a leading `.` makes the name absolute.
+pub(crate) fn find<'a>(
+    exists: impl Fn(&str) -> bool,
+    ids: impl Iterator<Item = &'a str>,
+    scope: &str,
+    code: &str,
+) -> Lookup {
+    if let Some(abs) = code.strip_prefix('.') {
+        return if exists(abs) {
+            Lookup::Found {
+                id: abs.to_string(),
+            }
+        } else {
+            Lookup::Missing
+        };
+    }
+    let mut s = Some(scope);
+    while let Some(sc) = s {
+        let candidate = join(sc, code);
+        if exists(&candidate) {
+            return Lookup::Found { id: candidate };
+        }
+        s = if sc.is_empty() {
+            None
+        } else {
+            Some(parent_of(sc).unwrap_or(""))
+        };
+    }
+    if code.contains('.') {
+        return Lookup::Missing;
+    }
+    let mut matches: Vec<String> = ids
+        .filter(|id| short_name(id) == code)
+        .map(str::to_string)
+        .collect();
+    match matches.len() {
+        0 => Lookup::Missing,
+        1 => Lookup::Found {
+            id: matches.remove(0),
+        },
+        _ => Lookup::Ambiguous { ids: matches },
+    }
 }
 
 /// Where a relation comes from in the source.
@@ -310,6 +369,16 @@ impl Model {
 
     pub fn package(&self, id: &str) -> Option<&Package> {
         self.packages.iter().find(|p| p.id == id)
+    }
+
+    /// Resolves `name` as written inside `package` (`None` = root), against the whole diagram.
+    pub fn lookup(&self, package: Option<&str>, name: &str) -> Lookup {
+        find(
+            |id| self.element(id).is_some(),
+            self.elements.iter().map(|e| e.id.as_str()),
+            package.unwrap_or(""),
+            name,
+        )
     }
 
     /// Converts every public range from UTF-8 byte offsets to UTF-16 offsets.
@@ -627,43 +696,19 @@ impl Builder<'_> {
     }
 
     fn lookup(&mut self, code: &str, range: Range) -> String {
-        if let Some(abs) = code.strip_prefix('.') {
-            if self.index.contains_key(abs) {
-                return abs.to_string();
+        let index = &self.index;
+        let ids = self.model.elements.iter().map(|e| e.id.as_str());
+        match find(|id| index.contains_key(id), ids, self.current(), code) {
+            Lookup::Found { id } => return id,
+            Lookup::Ambiguous { ids } => {
+                let msg = format!(
+                    "`{code}` is ambiguous here ({}); PlantUML creates a new class in `{}`",
+                    ids.join(", "),
+                    self.current()
+                );
+                self.diag(Severity::Warning, msg, range);
             }
-        } else {
-            let mut scope = Some(self.current().to_string());
-            while let Some(s) = scope {
-                let candidate = join(&s, code);
-                if self.index.contains_key(&candidate) {
-                    return candidate;
-                }
-                scope = if s.is_empty() {
-                    None
-                } else {
-                    Some(parent_of(&s).unwrap_or("").to_string())
-                };
-            }
-            if !code.contains('.') {
-                let matches: Vec<&str> = self
-                    .model
-                    .elements
-                    .iter()
-                    .map(|e| e.id.as_str())
-                    .filter(|id| short_name(id) == code)
-                    .collect();
-                if matches.len() == 1 {
-                    return matches[0].to_string();
-                }
-                if matches.len() > 1 {
-                    let msg = format!(
-                        "`{code}` is ambiguous here ({}); PlantUML creates a new class in `{}`",
-                        matches.join(", "),
-                        self.current()
-                    );
-                    self.diag(Severity::Warning, msg, range);
-                }
-            }
+            Lookup::Missing => {}
         }
         let id = self.declare(code, ElementKind::Class, short_name(code), range);
         self.model.elements[self.index[&id]].declared = false;
@@ -702,6 +747,11 @@ impl Builder<'_> {
             };
             let code_node = child(node, ALIAS).or_else(|| child(node, NAME));
             let body = child(node, BODY);
+            let token_ranges = |kind| {
+                tokens(node)
+                    .filter(move |t| t.kind() == kind)
+                    .map(|t| Range::from(t.text_range()))
+            };
             let brace = |kind| {
                 body.as_ref()
                     .and_then(|b| tokens(b).find(|t| t.kind() == kind))
@@ -710,6 +760,12 @@ impl Builder<'_> {
             self.model.elements[i].decl = Some(DeclSyntax {
                 keyword,
                 code: code_node.map(|n| n.text_range().into()).unwrap_or_default(),
+                name: child(node, NAME)
+                    .map(|n| n.text_range().into())
+                    .unwrap_or_default(),
+                alias: child(node, ALIAS).map(|n| n.text_range().into()),
+                generics: token_ranges(GENERICS).next(),
+                stereotypes: token_ranges(STEREOTYPE).collect(),
                 body_open: brace(LBRACE),
                 body_close: brace(RBRACE),
             });

@@ -238,3 +238,97 @@ fn hidden_relations_are_flagged() {
     assert_eq!(m.relations.iter().filter(|r| r.hidden).count(), 1);
     let _ = RelationKind::Link;
 }
+
+#[test]
+fn generics_set_replace_and_remove() {
+    let repo = format!("{P}.repository.BookRepository");
+    let out = run(
+        FIXTURE,
+        umlaut_core::set_generics(FIXTURE, &repo, "Book, Long"),
+    );
+    assert!(out.contains("class BookRepository<Book, Long>\n"));
+    let out = run(FIXTURE, umlaut_core::set_generics(FIXTURE, &repo, ""));
+    assert!(out.contains("class BookRepository\n"));
+    let svc = format!("{P}.service.BookService");
+    let out = run(FIXTURE, umlaut_core::set_generics(FIXTURE, &svc, "T"));
+    assert!(out.contains("class BookService<T> implements DocumentService\n"));
+    assert!(umlaut_core::set_generics(FIXTURE, &svc, "List<T").is_err());
+    assert!(
+        umlaut_core::set_generics(FIXTURE, &repo, "Book")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn stereotypes_replace_all() {
+    let svc = format!("{P}.service.BookService");
+    let out = run(
+        FIXTURE,
+        umlaut_core::set_stereotypes(FIXTURE, &svc, &["Service".into(), "Legacy".into()]),
+    );
+    assert!(
+        out.contains("class BookService <<Service>> <<Legacy>> implements DocumentService\n"),
+        "{out}"
+    );
+    let m = analyze(&out);
+    assert_eq!(m.element(&svc).unwrap().stereotypes, ["Service", "Legacy"]);
+    let back = run(&out, umlaut_core::set_stereotypes(&out, &svc, &[]));
+    assert_eq!(back, FIXTURE);
+}
+
+#[test]
+fn members_replace_whole_body() {
+    let legacy = format!("{P}.entry.LegacyDocumentService");
+    let m = analyze(FIXTURE);
+    let mut members: Vec<String> = m
+        .element(&legacy)
+        .unwrap()
+        .members
+        .iter()
+        .map(|m| m.text.clone())
+        .collect();
+    assert!(
+        umlaut_core::set_members(FIXTURE, &legacy, &members)
+            .unwrap()
+            .is_empty(),
+        "unchanged => no edit"
+    );
+    members.reverse();
+    members.push("-cache: Map<Long, Document>".into());
+    let edits = umlaut_core::set_members(FIXTURE, &legacy, &members).unwrap();
+    let out = apply(FIXTURE, &edits);
+    assert!(out.contains("class LegacyDocumentService {\n                +getAllDocumentsForPerson(personId): Uni<List<Document>>\n                +getItemsForBranchNumber(memberNumber): Uni<List<Document>>\n                -cache: Map<Long, Document>\n            }\n"), "{out}");
+
+    let ent = format!("{P}.entity.Author");
+    let out = run(
+        FIXTURE,
+        umlaut_core::set_members(FIXTURE, &ent, &["-name: String".into()]),
+    );
+    assert!(out.contains("entity Author {\n                -name: String\n            }\n"));
+    let back = run(&out, umlaut_core::set_members(&out, &ent, &[]));
+    assert_eq!(back, FIXTURE);
+}
+
+#[test]
+fn lookup_matches_plantuml_rules() {
+    use umlaut_core::Lookup;
+    let m = analyze(FIXTURE);
+    let found = |id: &str| Lookup::Found { id: id.into() };
+    assert_eq!(
+        m.lookup(Some(&format!("{P}.repository")), "Book"),
+        found(&format!("{P}.entity.Book"))
+    );
+    assert_eq!(
+        m.lookup(
+            Some("org.example.library.integration.catalogmanagement"),
+            "DocumentService"
+        ),
+        found("org.example.library.integration.catalogmanagement.DocumentService")
+    );
+    assert!(matches!(
+        m.lookup(Some(&format!("{P}.entry")), "DocumentService"),
+        Lookup::Ambiguous { .. }
+    ));
+    assert_eq!(m.lookup(None, "Document"), Lookup::Missing);
+}

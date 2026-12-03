@@ -41,3 +41,22 @@ export const addMember = (text: string, id: string, member: string, after?: numb
   edits(wasm.add_member(text, id, member, after ?? -1));
 
 export const setElementKind = (text: string, id: string, kind: ElementKind) => edits(wasm.set_element_kind(text, id, kind));
+
+/** Empty text removes the type parameters. */
+export const setGenerics = (text: string, id: string, generics: string) => edits(wasm.set_generics(text, id, generics));
+
+export const setStereotypes = (text: string, id: string, stereotypes: string[]) =>
+  edits(wasm.set_stereotypes(text, id, JSON.stringify(stereotypes)));
+
+/** An empty list removes the body. */
+export const setMembers = (text: string, id: string, members: string[]) => edits(wasm.set_members(text, id, JSON.stringify(members)));
+
+export type Lookup = { status: 'found'; id: string } | { status: 'ambiguous'; ids: string[] } | { status: 'missing' };
+
+/** Resolves names as PlantUML would inside `pkg` (null = root), against the whole diagram. */
+export const lookup = (text: string, pkg: string | null, names: string[]): Lookup[] =>
+  JSON.parse(wasm.lookup(text, pkg ?? '', JSON.stringify(names)));
+
+export const genericRefs = (generics: string): string[] => JSON.parse(wasm.generic_refs(generics));
+
+export const memberRefs = (member: string, generics: string): string[] => JSON.parse(wasm.member_refs(member, generics));

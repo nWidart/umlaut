@@ -127,3 +127,50 @@ pub fn set_element_kind(src: &str, id: &str, kind: &str) -> Result<String, JsErr
         umlaut_core::set_element_kind(src, id, element_kind(kind)?),
     )
 }
+
+/// `generics`: text between `<` and `>`; empty removes them.
+#[wasm_bindgen]
+pub fn set_generics(src: &str, id: &str, generics: &str) -> Result<String, JsError> {
+    edits(src, umlaut_core::set_generics(src, id, generics))
+}
+
+/// `stereotypes`: JSON array of names.
+#[wasm_bindgen]
+pub fn set_stereotypes(src: &str, id: &str, stereotypes: &str) -> Result<String, JsError> {
+    let names: Vec<String> = serde_json::from_str(stereotypes)?;
+    edits(src, umlaut_core::set_stereotypes(src, id, &names))
+}
+
+/// `members`: JSON array of member lines.
+#[wasm_bindgen]
+pub fn set_members(src: &str, id: &str, members: &str) -> Result<String, JsError> {
+    let members: Vec<String> = serde_json::from_str(members)?;
+    edits(src, umlaut_core::set_members(src, id, &members))
+}
+
+/// Resolves each name of the JSON array `names` as written in `package` (empty = root).
+/// Returns a JSON array of `{status: "found", id} | {status: "ambiguous", ids} | {status: "missing"}`.
+#[wasm_bindgen]
+pub fn lookup(src: &str, package: &str, names: &str) -> Result<String, JsError> {
+    let names: Vec<String> = serde_json::from_str(names)?;
+    let model = umlaut_core::analyze(src);
+    let package = Some(package).filter(|p| !p.is_empty());
+    Ok(to_json(
+        &names
+            .iter()
+            .map(|n| model.lookup(package, n))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+/// Type names referenced by a type-parameter list (JSON array).
+#[wasm_bindgen]
+pub fn generic_refs(generics: &str) -> String {
+    to_json(&umlaut_core::generic_refs(generics))
+}
+
+/// Type names referenced by a member line, ignoring the class's type variables (JSON array).
+#[wasm_bindgen]
+pub fn member_refs(member: &str, generics: &str) -> String {
+    to_json(&umlaut_core::member_refs(member, generics))
+}

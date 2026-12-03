@@ -5,11 +5,13 @@ pub mod model;
 pub mod parser;
 pub mod refactor;
 pub mod syntax;
+pub mod types;
 
 pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
-pub use model::{ElementKind, Model, RelationKind, analyze};
+pub use model::{ElementKind, Lookup, Model, RelationKind, analyze};
 pub use parser::parse;
 pub use refactor::{
     add_element, add_member, delete_element, delete_relation, move_element, rename_element,
-    set_element_kind, set_member,
+    set_element_kind, set_generics, set_member, set_members, set_stereotypes,
 };
+pub use types::{generic_refs, member_refs};

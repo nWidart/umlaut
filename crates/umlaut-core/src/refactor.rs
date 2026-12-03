@@ -760,3 +760,163 @@ pub fn set_element_kind(
         insert: kind.keyword().into(),
     }])
 }
+
+fn declared<'m>(
+    model: &'m Model,
+    id: &str,
+) -> Result<(&'m crate::model::Element, &'m crate::model::DeclSyntax), EditError> {
+    let el = element(model, id)?;
+    match &el.decl {
+        Some(d) if el.kind != ElementKind::Note => Ok((el, d)),
+        Some(_) => err("notes have no type parameters, stereotypes or members"),
+        None => err(format!("`{id}` is not declared")),
+    }
+}
+
+/// Sets the type parameters (`Foo<...>`); empty text removes them.
+pub fn set_generics(src: &str, id: &str, generics: &str) -> Result<Vec<TextEdit>, EditError> {
+    let generics = generics.trim();
+    let depth = generics.chars().try_fold(0i32, |d, c| match c {
+        '<' => Some(d + 1),
+        '>' if d == 0 => None,
+        '>' => Some(d - 1),
+        '\n' => None,
+        _ => Some(d),
+    });
+    if depth != Some(0) {
+        return err("type parameters must be on one line with balanced `<` and `>`");
+    }
+    let model = analyze(src);
+    let (_, d) = declared(&model, id)?;
+    let text = if generics.is_empty() {
+        String::new()
+    } else {
+        format!("<{generics}>")
+    };
+    let range = d.generics.unwrap_or(Range {
+        start: d.name.end,
+        end: d.name.end,
+    });
+    if range.slice(src) == text {
+        return Ok(Vec::new());
+    }
+    Ok(vec![TextEdit {
+        start: range.start,
+        end: range.end,
+        insert: text,
+    }])
+}
+
+/// Replaces the stereotypes (`<<Entity>>`) of a declaration.
+pub fn set_stereotypes(
+    src: &str,
+    id: &str,
+    stereotypes: &[String],
+) -> Result<Vec<TextEdit>, EditError> {
+    let names: Vec<&str> = stereotypes
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if names.iter().any(|s| s.contains(['<', '>', '\n'])) {
+        return err("a stereotype cannot contain `<`, `>` or line breaks");
+    }
+    let model = analyze(src);
+    let (el, d) = declared(&model, id)?;
+    if el
+        .stereotypes
+        .iter()
+        .map(String::as_str)
+        .eq(names.iter().copied())
+    {
+        return Ok(Vec::new());
+    }
+    let anchor = [Some(d.name), d.generics, d.alias]
+        .into_iter()
+        .flatten()
+        .map(|r| r.end)
+        .max()
+        .unwrap_or(d.name.end);
+    let mut ranges = Vec::new();
+    for r in &d.stereotypes {
+        // take the blanks before each stereotype with it
+        let before = src[..r.start as usize].trim_end_matches([' ', '\t']).len() as u32;
+        ranges.push(Range {
+            start: before.max(anchor),
+            end: r.end,
+        });
+    }
+    let mut edits = removal_edits(ranges);
+    let insert: String = names.iter().map(|s| format!(" <<{s}>>")).collect();
+    if !insert.is_empty() {
+        edits.push(TextEdit {
+            start: anchor,
+            end: anchor,
+            insert,
+        });
+    }
+    edits.sort_by_key(|e| (e.start, e.end));
+    Ok(edits)
+}
+
+/// Replaces all members of a class, keeping the body's indentation. An empty list removes the
+/// body.
+pub fn set_members(src: &str, id: &str, members: &[String]) -> Result<Vec<TextEdit>, EditError> {
+    let members: Vec<&str> = members
+        .iter()
+        .map(|m| m.trim())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if members
+        .iter()
+        .any(|m| m.contains('\n') || m.starts_with('}'))
+    {
+        return err("each member is a single line and cannot start with `}`");
+    }
+    let model = analyze(src);
+    let (el, d) = declared(&model, id)?;
+    if el
+        .members
+        .iter()
+        .map(|m| m.text.as_str())
+        .eq(members.iter().copied())
+    {
+        return Ok(Vec::new());
+    }
+    let ls = line_start(src, el.range.start as usize);
+    let decl_indent = &src[ls..el.range.start as usize];
+    let decl_indent =
+        &decl_indent[..decl_indent.len() - decl_indent.trim_start_matches([' ', '\t']).len()];
+    let member_indent = match el.members.first() {
+        Some(m) if line_start(src, m.range.start as usize) != ls => {
+            let mls = line_start(src, m.range.start as usize);
+            src[mls..m.range.start as usize].to_string()
+        }
+        _ => format!("{decl_indent}    "),
+    };
+    let body = if members.is_empty() {
+        String::new()
+    } else {
+        let lines: String = members
+            .iter()
+            .map(|m| format!("{member_indent}{m}\n"))
+            .collect();
+        format!(" {{\n{lines}{decl_indent}}}")
+    };
+    let (start, end) = match (d.body_open, d.body_close) {
+        (Some(open), Some(close)) => {
+            // replace from the end of the header (blanks before `{` included) to `}`
+            let header_end = src[..open.start as usize]
+                .trim_end_matches([' ', '\t'])
+                .len();
+            (header_end, close.end as usize)
+        }
+        (Some(_), None) => return err("the body has no closing `}`"),
+        (None, _) => {
+            let at = el.range.start as usize + el.range.slice(src).trim_end().len();
+            (at, at)
+        }
+    };
+    let text = format!("{}{body}{}", &src[..start], &src[end..]);
+    Ok(diff(src, &text))
+}
