@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { message, open, save } from '@tauri-apps/plugin-dialog';
 import type { Host, HostDocument, HostWorkspace } from './host';
-import { BLANK, EXTENSIONS, type Library, type Listing } from './library';
+import { BLANK, EXTENSIONS, extensionOf, type Library, type Listing } from './library';
 
 /** A file as the Rust side hands it over (text with LF line endings). */
 interface Loaded {
@@ -45,19 +45,28 @@ export async function createTauriHost(): Promise<Host> {
   const subscribers = new Set<() => void>();
 
   const text = () => workspace?.getText() ?? doc?.text ?? BLANK;
+  const notify = () => subscribers.forEach((f) => f());
+
+  /** Updates the open document in place (same id: the workspace stays). */
+  const update = (change: Partial<HostDocument>) => {
+    if (!doc) return;
+    doc = { ...doc, ...change };
+    notify();
+  };
 
   const setDirty = (d: boolean) => {
     if (d === dirty) return;
     dirty = d;
+    update({ save: d ? 'unsaved' : 'saved' });
     void invoke('set_dirty', { dirty: d });
   };
 
   const load = (file: Loaded | null) => {
     path = file?.path ?? null;
     saved = file?.text ?? BLANK;
-    doc = { id: ++docId, text: saved, name: file?.name ?? 'Untitled' };
+    doc = { id: ++docId, text: saved, name: file?.name ?? 'Untitled', save: 'saved', renamable: !!file };
     dirty = false; // the Rust side resets it with the file
-    subscribers.forEach((f) => f());
+    notify();
   };
 
   const showError = (e: unknown) => message(String(e), { title: 'umlaut', kind: 'error' });
@@ -67,7 +76,7 @@ export async function createTauriHost(): Promise<Host> {
     await invoke('new_file'); // forgets the file and stops watching it
     doc = null;
     dirty = false;
-    subscribers.forEach((f) => f());
+    notify();
   };
 
   /** Saves to the open file, or asks where (always for "Save As"). Returns false when cancelled
@@ -82,10 +91,7 @@ export async function createTauriHost(): Promise<Host> {
       const file = await invoke<Loaded>('save_file', { path: target, text: current });
       path = file.path;
       saved = current;
-      if (file.name !== doc.name) {
-        doc = { ...doc, name: file.name }; // same id: the workspace stays
-        subscribers.forEach((f) => f());
-      }
+      update({ name: file.name, renamable: true });
       setDirty(text() !== saved); // typing may have gone on while saving
       return true;
     } catch (e) {
@@ -157,11 +163,15 @@ export async function createTauriHost(): Promise<Host> {
     setDirty(text() !== saved);
   };
 
-  // One thing at a time: a menu command waits for the dialog of the previous one.
+  // One thing at a time: a menu command waits for the dialog of the previous one. `run` hands
+  // the result to the caller; `serial` shows a failure in a dialog.
   let queue: Promise<unknown> = Promise.resolve();
-  const serial = (task: () => Promise<unknown>) => {
-    queue = queue.then(task).catch(showError);
+  const run = <T>(task: () => Promise<T>): Promise<T> => {
+    const done = queue.then(task);
+    queue = done.catch(() => undefined);
+    return done;
   };
+  const serial = (task: () => Promise<unknown>) => void run(() => task().catch(showError));
 
   await Promise.all([
     listen<string>('menu', (e) => { const act = actions[e.payload]; if (act) serial(act); }),
@@ -194,5 +204,22 @@ export async function createTauriHost(): Promise<Host> {
     textChanged: (t) => setDirty(t !== saved),
     openDiagram: (p) => serial(() => openDiagram(p)),
     showLibrary: () => serial(showLibrary),
+    // Errors go back to the caller, which shows them by the name, not in a dialog.
+    renameDocument: (name) => run(async () => {
+      const file = await invoke<{ path: string; name: string }>('rename_file', { name });
+      path = file.path;
+      update({ name: file.name });
+    }),
+    saveExport: async (name, data) => {
+      const ext = extensionOf(name).slice(1);
+      const target = await save({
+        // Beside the diagram's file (Windows paths use backslashes).
+        defaultPath: path ? path.replace(/[^/\\]*$/, name) : name,
+        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+      });
+      if (!target) return false;
+      await invoke('write_export', new Uint8Array(await data.arrayBuffer()), { headers: { path: encodeURIComponent(target) } });
+      return true;
+    },
   };
 }

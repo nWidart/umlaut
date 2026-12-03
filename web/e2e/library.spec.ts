@@ -45,7 +45,14 @@ test('new diagrams open in the editor and save themselves', async ({ page }) => 
   await create(page, 'New diagram', 'Orders');
   await page.waitForFunction(() => window.__umlaut?.ready());
   expect(await source(page)).toBe('@startuml\n\n@enduml\n');
-  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass Order\nclass LineItem\n@enduml\n'));
+  // The toolbar says when the change is stored: saving while the save waits, then saved.
+  const shown = await page.evaluate(async () => {
+    window.__umlaut.setText('@startuml\nclass Order\nclass LineItem\n@enduml\n');
+    await new Promise(requestAnimationFrame);
+    return document.querySelector('.doc-save')?.textContent;
+  });
+  expect(shown).toBe('Saving…');
+  await expect(page.locator('.doc-save')).toHaveText('Saved');
 
   await page.getByRole('button', { name: 'Library' }).click();
   await expect(page.locator('h1')).toHaveText('Library/shop'); // back where it was
@@ -58,6 +65,32 @@ test('new diagrams open in the editor and save themselves', async ({ page }) => 
   expect(await source(page)).toContain('class LineItem');
   await page.goBack();
   await expect(cards(page).first()).toBeVisible();
+});
+
+test('the open diagram renames from the toolbar; the library and address follow, a taken name is refused', async ({ page }) => {
+  await openLibrary(page);
+  await page.getByRole('button', { name: 'Open Vertical farm' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  const name = page.getByRole('textbox', { name: 'Diagram name' });
+
+  await page.locator('.doc-name').click();
+  await name.fill('Visitor pattern');
+  await name.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('A folder or diagram with that name already exists.');
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await name.press('Escape');
+  await expect(page.locator('.doc-name')).toHaveText('Vertical farm.puml');
+
+  await page.locator('.doc-name').click();
+  await name.fill('Greenhouse');
+  await name.press('Enter');
+  await expect(page.locator('.doc-name')).toHaveText('Greenhouse.puml');
+  await expect(page).toHaveURL(/#\/edit\/Examples%2FGreenhouse\.puml$/);
+  await page.reload();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expect(page.locator('.doc-name')).toHaveText('Greenhouse.puml');
+  await page.getByRole('button', { name: 'Library' }).click();
+  await expect(cards(page)).toHaveText(['Greenhouse', 'Visitor pattern', 'State pattern', 'Decorator pattern']);
 });
 
 test('search looks in names and text; stars and sorting', async ({ page }) => {

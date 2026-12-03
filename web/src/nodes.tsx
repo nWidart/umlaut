@@ -34,13 +34,13 @@ export function labelSegments(pkg: Package, label: string): { text: string; id: 
 export const segmentAt = (target: EventTarget | null, fallback: string) =>
   (target instanceof HTMLElement && target.closest<HTMLElement>('[data-pkg]')?.dataset.pkg) || fallback;
 
-const SEPARATOR = /^(--|\.\.|==|__)(.*?)(--|\.\.|==|__)?$/;
+/** A separator member line: its style, label and closing style. */
+export const SEPARATOR = /^(--|\.\.|==|__)(.*?)(--|\.\.|==|__)?$/;
 
-const VISIBILITY: Record<string, string> = { '+': 'public', '-': 'private', '#': 'protected', '~': 'package' };
+export const VISIBILITY: Record<string, string> = { '+': 'public', '-': 'private', '#': 'protected', '~': 'package' };
 
-/** A member line split into visibility, name and `: Type`, each tinted; the characters are
- *  exactly the member's text, so its measured width holds. */
-function MemberText({ text }: { text: string }) {
+/** A member line split into visibility, name and `: Type`; together exactly the line's text. */
+export function memberParts(text: string): { vis: string; name: string; type: string } {
   const vis = VISIBILITY[text[0]] ? text[0] : '';
   const rest = text.slice(vis.length);
   // The type follows the parameter list of a method, or the first colon of a field.
@@ -48,11 +48,18 @@ function MemberText({ text }: { text: string }) {
   const from = paren >= 0 && (first < 0 || paren < first) ? Math.max(0, rest.lastIndexOf(')')) : 0;
   const colon = rest.indexOf(':', from);
   const at = colon < 0 ? rest.length : colon;
+  return { vis, name: rest.slice(0, at), type: rest.slice(at) };
+}
+
+/** A member line with its visibility and type tinted; the characters are exactly the member's
+ *  text, so its measured width holds. */
+function MemberText({ text }: { text: string }) {
+  const { vis, name, type } = memberParts(text);
   return (
     <>
       {vis && <span className={`vis-${VISIBILITY[vis]}`}>{vis}</span>}
-      {rest.slice(0, at)}
-      {at < rest.length && <span className="uml-type">{rest.slice(at)}</span>}
+      {name}
+      {type && <span className="uml-type">{type}</span>}
     </>
   );
 }

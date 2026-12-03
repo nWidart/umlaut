@@ -12,6 +12,10 @@ interface Fake {
   /** Answers of the next native dialogs (message, open, save), in order. */
   answers: unknown[];
   files: Record<string, string>;
+  /** Path of the open file: the last one loaded or saved. */
+  current: string;
+  /** Exported files written: the path header and the bytes. */
+  exports: { path: string; bytes: number[] }[];
   emit(event: string, payload?: unknown): void;
 }
 declare global {
@@ -27,11 +31,16 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
     const callbacks = new Map<number, (e: unknown) => void>();
     const listeners = new Map<string, number[]>();
     let next = 1;
-    const loaded = (path: string) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), text: fake.files[path] });
+    const loaded = (path: string) => {
+      fake.current = path;
+      return { path, name: path.slice(path.lastIndexOf('/') + 1), text: fake.files[path] };
+    };
     const fake: Fake = {
       calls: [],
       answers: [],
       files,
+      current: '',
+      exports: [],
       emit(event, payload) {
         for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
       },
@@ -53,6 +62,16 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
         fake.files[a.path as string] = a.text as string;
         return loaded(a.path as string);
       },
+      // The open file is the last one loaded or saved.
+      rename_file: (a) => {
+        const path = fake.current.replace(/[^/]*$/, a.name as string);
+        if (path in fake.files) throw 'A folder or file with that name already exists.';
+        fake.files[path] = fake.files[fake.current];
+        delete fake.files[fake.current];
+        fake.current = path;
+        return { path, name: a.name };
+      },
+      write_export: () => undefined,
       // The library folder is /lib: every file under it is listed.
       library_list: () => ({
         root: '/lib',
@@ -76,7 +95,11 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
         unregisterCallback(id: number) {
           callbacks.delete(id);
         },
-        async invoke(cmd: string, args: Record<string, unknown> = {}) {
+        async invoke(cmd: string, args: Record<string, unknown> | Uint8Array = {}, options?: { headers: Record<string, string> }) {
+          if (args instanceof Uint8Array) {
+            fake.exports.push({ path: decodeURIComponent(options!.headers.path), bytes: [...args] });
+            args = {};
+          }
           fake.calls.push([cmd, args]);
           return commands[cmd]?.(args) ?? null;
         },
@@ -114,8 +137,10 @@ test('opens the file given at startup, tracks unsaved changes and saves the exac
   const edited = "@startuml\n' a comment\nclass Alpha\nclass Delta\n@enduml\n";
   await setText(page, edited);
   await expect.poll(() => lastDirty(page)).toBe(true);
+  await expect(page.locator('.doc-save')).toHaveText('Unsaved');
   await setText(page, A);
   await expect.poll(() => lastDirty(page)).toBe(false); // back to what is on disk
+  await expect(page.locator('.doc-save')).toHaveText('Saved');
 
   await setText(page, edited);
   await emit(page, 'menu', 'save');
@@ -126,6 +151,8 @@ test('opens the file given at startup, tracks unsaved changes and saves the exac
 test('Save As on a new file asks where, then saves there', async ({ page }) => {
   await openDesktop(page, {}, null);
   expect(await source(page)).toBe('@startuml\n\n@enduml\n');
+  // Named by saving: until then the name cannot be renamed.
+  await expect(page.getByRole('button', { name: 'Untitled' })).toHaveCount(0);
   await setText(page, A);
   await answer(page, null); // cancelled
   await emit(page, 'menu', 'save');
@@ -136,6 +163,47 @@ test('Save As on a new file asks where, then saves there', async ({ page }) => {
   await emit(page, 'menu', 'save');
   await expect.poll(() => page.evaluate(() => window.__fake.files['/d/new.puml'])).toBe(A);
   await expect.poll(() => lastDirty(page)).toBe(false);
+  await expect(page.getByRole('button', { name: 'new.puml' })).toBeVisible();
+});
+
+test('renames the open file from the toolbar, refusing a taken name; Save writes the new file', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A, '/d/taken.puml': B }, '/d/a.puml');
+  const name = page.getByRole('textbox', { name: 'Diagram name' });
+  await page.locator('.doc-name').click();
+  await name.fill('taken');
+  await name.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('A folder or file with that name already exists.');
+  expect(await calls(page, 'plugin:dialog|message')).toEqual([]); // shown by the name, not in a dialog
+
+  await name.fill('b');
+  await name.press('Enter');
+  await expect(page.locator('.doc-name')).toHaveText('b.puml');
+  expect(await calls(page, 'rename_file')).toEqual([{ name: 'taken.puml' }, { name: 'b.puml' }]);
+
+  await setText(page, B);
+  await emit(page, 'menu', 'save');
+  await expect.poll(() => page.evaluate(() => window.__fake.files['/d/b.puml'])).toBe(B);
+});
+
+test('exports go where the save dialog says, beside the diagram by default', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  for (const [item, file] of [['Download SVG', '/d/out é.svg'], ['Download .puml', '/d/copy.puml']]) {
+    await answer(page, file);
+    await page.getByRole('button', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+    await expect(page.getByRole('status')).toHaveText(`Exported “a.${file.split('.').pop()}”.`);
+  }
+  await answer(page, null); // cancelled: nothing written
+  await page.getByRole('button', { name: 'Export' }).click();
+  await page.getByRole('menuitem', { name: 'Download PNG' }).click();
+  await expect.poll(() => calls(page, 'plugin:dialog|save')).toHaveLength(3);
+
+  expect((await calls(page, 'plugin:dialog|save')).map((a) => (a.options as { defaultPath: string }).defaultPath))
+    .toEqual(['/d/a.svg', '/d/a.puml', '/d/a.png']);
+  const exports = await page.evaluate(() => window.__fake.exports.map((e) => ({ path: e.path, text: new TextDecoder().decode(new Uint8Array(e.bytes)) })));
+  expect(exports.map((e) => e.path)).toEqual(['/d/out é.svg', '/d/copy.puml']);
+  expect(exports[0].text).toMatch(/^<\?xml[\s\S]*Alpha/);
+  expect(exports[1].text).toBe(A);
 });
 
 test('a clean file changed on disk reloads as an undoable edit', async ({ page }) => {

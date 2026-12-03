@@ -7,6 +7,7 @@ import type { MenuItem } from './ContextMenu';
 import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
+import { BACKGROUNDS, type Background } from './exportImage';
 import { FOCUS_STEPS } from './focus';
 import type { Direction } from './geometry';
 import type { IconKind } from './icons';
@@ -72,7 +73,12 @@ export interface AppCommands extends Interaction {
   editPackage(id: string): void;
   movePackage(id: string, target: string | null): void;
   deletePackage(id: string): void;
+  /** Copies or saves the diagram as a picture or as its source; never edits the text. */
+  exportDiagram(format: ExportFormat): void;
+  setExportBackground(background: Background): void;
 }
+
+export type ExportFormat = 'copy-svg' | 'svg' | 'png' | 'copy-puml' | 'puml';
 
 /** A point on the canvas (flow coordinates) and the package frame under it. */
 export interface CanvasPoint {
@@ -100,6 +106,8 @@ export interface ActionContext {
   history: { undo: boolean; redo: boolean };
   /** Element ids copied with ⌘C. */
   clipboard: string[];
+  /** What exported pictures are drawn on. */
+  exportBackground: Background;
   app: AppCommands;
 }
 
@@ -438,6 +446,19 @@ export const ACTIONS: ActionSource[] = [
     id: 'edit.redo', group: 'Edit', label: 'Redo', keys: isMac ? ['Shift+Mod+Z', 'Mod+Y'] : ['Mod+Y', 'Shift+Mod+Z'],
     enabled: (c) => c.history.redo, run: (c) => c.app.redo(),
   },
+  ...([
+    ['copy-svg', 'Copy as SVG'], ['svg', 'Download SVG'], ['png', 'Download PNG'], ['copy-puml', 'Copy PlantUML'], ['puml', 'Download .puml'],
+  ] as const).map(([format, label]): Action => ({
+    id: `export.${format}`, group: 'Export', label,
+    // A picture of nothing is no use; the source always is.
+    enabled: (c) => !!c.model && (format.endsWith('puml') || c.model.elements.length + c.model.packages.length > 0),
+    run: (c) => c.app.exportDiagram(format),
+  })),
+  ...BACKGROUNDS.map(([background, name]): Action => ({
+    id: `export.background.${background}`, group: 'Export', label: `${name} background`, menuLabel: name,
+    checked: (c) => c.exportBackground === background,
+    run: (c) => c.app.setExportBackground(background),
+  })),
   { id: 'palette.open', group: 'View', label: 'Command palette', keys: ['Mod+K'], whileTyping: true, run: (c) => c.app.openPalette() },
 ];
 
@@ -528,6 +549,11 @@ export const MENUS = {
     'package.showInSource',
     '-',
     'package.delete',
+  ],
+  /** The toolbar's Export button. */
+  export: [
+    'export.copy-svg', 'export.svg', 'export.png', '-', 'export.copy-puml', 'export.puml', '-',
+    { label: 'Background', items: BACKGROUNDS.map(([b]) => `export.background.${b}`) },
   ],
   relation: [
     'relation.edit', '-', ...EDITABLE_KINDS.map((k) => `relation.kind.${k}`), '-', 'relation.swap', 'relation.showInSource', 'relation.delete',

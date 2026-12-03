@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
@@ -226,14 +226,22 @@ impl Library {
         if to.starts_with(&format!("{from}/")) {
             return Err(invalid("A folder cannot move into itself."));
         }
-        let (src, dst) = (self.resolve(from)?, self.resolve(to)?);
-        // Case-only renames on case-insensitive disks see the source as the target.
-        let same_file = to.eq_ignore_ascii_case(from);
-        if !same_file && fs::symlink_metadata(&dst).is_ok() {
-            return Err(invalid("A folder or file with that name already exists."));
-        }
-        fs::rename(&src, &dst)?;
+        rename_new(&self.resolve(from)?, &self.resolve(to)?)?;
         self.move_stars(from, Some(to))
+    }
+
+    /// The library path of `file`, when it is inside the library folder.
+    pub fn relative(&self, file: &Path) -> Option<String> {
+        let names = file
+            .strip_prefix(self.root())
+            .ok()?
+            .components()
+            .map(|c| match c {
+                Component::Normal(name) => name.to_str(),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(names.join("/"))
     }
 
     /// Moves a folder or diagram to the system trash, where it can be restored.
@@ -282,6 +290,30 @@ impl Library {
         }
         Ok(())
     }
+}
+
+/// Renames the file `from` to `name` in its folder, never replacing another file. A file in the
+/// library is renamed through `library`, so its star follows. Returns the new path.
+pub fn rename_file(library: Option<&mut Library>, from: &Path, name: &str) -> io::Result<PathBuf> {
+    check_name(name)?;
+    let to = from.with_file_name(name);
+    match library.and_then(|l| Some((l.relative(from)?, l.relative(&to)?, l))) {
+        Some((rel_from, rel_to, l)) => l.rename(&rel_from, &rel_to)?,
+        None => rename_new(from, &to)?,
+    }
+    Ok(to)
+}
+
+/// Renames `src` to `dst`, never replacing another file or folder.
+fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
+    // Case-only renames on case-insensitive disks see the source as the target.
+    let same_file = src
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&dst.to_string_lossy());
+    if !same_file && fs::symlink_metadata(dst).is_ok() {
+        return Err(invalid("A folder or file with that name already exists."));
+    }
+    fs::rename(src, dst)
 }
 
 fn join(folder: &str, name: &str) -> String {
@@ -460,6 +492,36 @@ mod tests {
         // Persisted.
         let mut again = Library::load(lib.config_file.clone(), lib.default_root.clone());
         assert_eq!(again.list().unwrap().starred, ["b/one.puml", "b/two.puml"]);
+    }
+
+    #[test]
+    fn renames_files_in_their_folder_through_the_library_when_inside_it() {
+        let (dir, mut lib) = library();
+        lib.list().unwrap();
+        let rel = lib.create_diagram("", "a", "x").unwrap();
+        lib.create_diagram("", "taken", "y").unwrap();
+        lib.set_starred(&rel, true).unwrap();
+        let file = lib.resolve(&rel).unwrap();
+
+        assert!(rename_file(Some(&mut lib), &file, "taken.puml").is_err());
+        assert!(rename_file(Some(&mut lib), &file, "../b.puml").is_err());
+        let renamed = rename_file(Some(&mut lib), &file, "b.puml").unwrap();
+        assert_eq!(renamed, lib.root().join("b.puml"));
+        assert_eq!(fs::read_to_string(&renamed).unwrap(), "x");
+        assert_eq!(lib.list().unwrap().starred, ["b.puml"]);
+
+        // Outside the library: a plain rename, never replacing either.
+        let outside = dir.path().join("out.puml");
+        fs::write(&outside, "o").unwrap();
+        fs::write(dir.path().join("other.puml"), "p").unwrap();
+        assert!(rename_file(Some(&mut lib), &outside, "other.puml").is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("other.puml")).unwrap(),
+            "p"
+        );
+        let moved = rename_file(Some(&mut lib), &outside, "new.puml").unwrap();
+        assert_eq!(fs::read_to_string(moved).unwrap(), "o");
+        assert!(!outside.exists());
     }
 
     #[test]

@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, NodeToolbar, Position, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow, useStore,
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import { MENUS, actionForKey, actionById, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { MENUS, actionForKey, actionById, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat } from './actions';
 import { CanvasDock } from './CanvasDock';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
+import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NoteDialog, type NoteRequest } from './NoteDialog';
@@ -26,10 +27,12 @@ import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Place, type Rect, type Size,
 } from './geometry';
-import { BackIcon, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import { BackIcon, Chevron, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
+import { renderSvg, svgToPng, type Background as ExportBackground, type Scene } from './exportImage';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
+import { displayName } from './library';
 import { elkLayout } from './layout';
 import type { Element, ElementKind, Model, Package, Range, RelationKind } from './model';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
@@ -123,12 +126,13 @@ export function App({ host }: { host: Host }) {
   if (!doc) return <LibraryPage host={host} />;
   return (
     <ReactFlowProvider key={doc.id}>
-      <Workspace host={host} initial={doc.text} name={doc.name} />
+      <Workspace host={host} initial={doc.text} />
     </ReactFlowProvider>
   );
 }
 
-function Workspace({ host, initial, name }: { host: Host; initial: string; name: string }) {
+// Memoised: the document's name and save state change while it is open, and only DocName shows them.
+const Workspace = memo(function Workspace({ host, initial }: { host: Host; initial: string }) {
   const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState<Model | null>(null);
@@ -167,6 +171,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const far = useStore((s) => s.transform[2] < FAR_ZOOM);
   const { pane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane();
   const { theme } = useTheme();
+  const [exportBackground, setExportBackground] = useState<ExportBackground>(theme);
 
   const modelRef = useRef(model);
   modelRef.current = model;
@@ -465,6 +470,40 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       };
     });
   }, [visibleRelations, routes, hovered, selectedEdge, focused, focus]);
+
+  /** What an export draws: the canvas as laid out now. */
+  const scene = useCallback((): Scene => ({
+    elements: (model?.elements ?? []).flatMap((el) => {
+      const rect = rects.get(el.id);
+      return rect ? [{ el, rect }] : [];
+    }),
+    frames: frames.map((f) => ({ ...f, empty: placeholders.has(placeholderKey(f.pkg.id)) })),
+    relations: visibleRelations.map((rel) => ({ rel, route: routes.get(rel.key) ?? [] })),
+  }), [model, rects, frames, placeholders, visibleRelations, routes]);
+
+  const exportDiagram = useCallback(async (format: ExportFormat) => {
+    const name = displayName(host.document()?.name ?? 'diagram');
+    const text = editor.current?.getText() ?? '';
+    const save = async (file: string, data: Blob) => {
+      if (await host.saveExport(file, data)) showToast(`Exported “${file}”.`);
+    };
+    try {
+      if (format === 'copy-puml') {
+        await navigator.clipboard.writeText(text);
+        return showToast('Copied the PlantUML source.');
+      }
+      if (format === 'puml') return await save(`${name}.puml`, new Blob([text], { type: 'text/plain' }));
+      const svg = renderSvg(scene(), exportBackground);
+      if (format === 'copy-svg') {
+        await navigator.clipboard.writeText(svg);
+        return showToast('Copied the diagram as SVG.');
+      }
+      if (format === 'svg') return await save(`${name}.svg`, new Blob([svg], { type: 'image/svg+xml' }));
+      await save(`${name}.png`, await svgToPng(svg));
+    } catch (e) {
+      showToast(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [host, scene, exportBackground, showToast]);
 
   const selectNode = useCallback((id: string | null) => {
     setElementNodes((nds) => nds.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })));
@@ -1217,6 +1256,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     toggleMinimap,
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
+    exportDiagram: (format) => void exportDiagram(format),
+    setExportBackground,
   };
   contextFor.current = (target) => ({
     model,
@@ -1230,6 +1271,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     minimap,
     history,
     clipboard,
+    exportBackground,
     app: commands,
     ...target,
   });
@@ -1308,7 +1350,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           <BackIcon />
           <span className="label">Library</span>
         </button>
-        <strong className="doc-name" title={name}>{name}</strong>
+        <DocName host={host} />
         <span className="toolbar-sep" />
         {narrow ? (
           <ViewTabs shown={view} onSelect={setTab} />
@@ -1323,6 +1365,18 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         <span className="toolbar-sep" />
         <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
+        <button
+          className="export-btn"
+          aria-haspopup="menu"
+          aria-expanded={menu?.title === 'Export'}
+          title="Copy or download the diagram"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.left, y: r.bottom + 4, title: 'Export', items: buildMenu(MENUS.export, contextFor.current()) });
+          }}
+        >
+          Export<Chevron open />
+        </button>
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
             {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
@@ -1535,4 +1589,4 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       </ErrorBoundary>
     </div>
   );
-}
+});
