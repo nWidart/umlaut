@@ -61,6 +61,7 @@ export interface Relation {
   toCard: string | null;
   arrow: string; // raw arrow text, e.g. "<--", "*-", "..|>"
   editable: boolean; // false for `implements` / `extends` clauses
+  hidden: boolean; // `-[hidden]-`: layout-only, not drawn
   range: Range;
 }
 

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::model::{RelationKind, Utf16Map, analyze, split_arrow};
+use crate::model::{Model, RelationKind, Utf16Map, analyze, split_arrow};
 use crate::parser::{is_word_char, line_end};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -63,12 +63,12 @@ pub fn apply(src: &str, edits: &[TextEdit]) -> String {
     out
 }
 
-fn line_start(src: &str, i: usize) -> usize {
+pub(crate) fn line_start(src: &str, i: usize) -> usize {
     src[..i].rfind('\n').map_or(0, |n| n + 1)
 }
 
 /// Offset just past the line containing `i`, including its newline.
-fn next_line(src: &str, i: usize) -> usize {
+pub(crate) fn next_line(src: &str, i: usize) -> usize {
     let eol = line_end(src, i);
     if src[eol..].starts_with("\r\n") {
         eol + 2
@@ -79,7 +79,7 @@ fn next_line(src: &str, i: usize) -> usize {
     }
 }
 
-fn quote_if_needed(id: &str) -> String {
+pub(crate) fn quote_if_needed(id: &str) -> String {
     if id.chars().all(|c| is_word_char(c) || c == '.') {
         id.to_string()
     } else {
@@ -87,7 +87,7 @@ fn quote_if_needed(id: &str) -> String {
     }
 }
 
-fn format_pos(id: &str, [x, y]: [f64; 2]) -> String {
+pub(crate) fn format_pos(id: &str, [x, y]: [f64; 2]) -> String {
     format!(
         "' @pos {} {} {}",
         quote_if_needed(id),
@@ -223,6 +223,40 @@ fn canonical_arrow(kind: RelationKind) -> Result<String, EditError> {
     rewrite_arrow("--", kind)
 }
 
+/// Where a new statement goes in `package` (or at the diagram root), with its indentation:
+/// after the last non-blank line before the package's `}` (which must be on its own line), or
+/// before the layout lines / `@enduml` at the root.
+pub(crate) fn insert_point(
+    src: &str,
+    model: &Model,
+    package: Option<&str>,
+) -> Option<(usize, String)> {
+    let Some(package) = package else {
+        let at = model
+            .pos_lines
+            .iter()
+            .map(|l| l.range.start)
+            .min()
+            .or(model.enduml)
+            .map_or(src.len(), |o| line_start(src, o as usize));
+        return Some((at, String::new()));
+    };
+    let brace = model.package(package)?.close?.start as usize;
+    let ls = line_start(src, brace);
+    if !src[ls..brace].trim().is_empty() {
+        return None;
+    }
+    let mut at = ls;
+    while at > 0 {
+        let prev = line_start(src, at - 1);
+        if !src[prev..at].trim().is_empty() {
+            break;
+        }
+        at = prev;
+    }
+    Some((at, format!("{}    ", &src[ls..brace])))
+}
+
 /// Adds `from <arrow> to`, preferring the package of `from` and short names. Each candidate is
 /// verified by re-analysis: it must resolve to exactly these two elements and create nothing.
 pub fn add_relation(
@@ -238,35 +272,14 @@ pub fn add_relation(
     let arrow = canonical_arrow(kind)?;
 
     let mut points: Vec<(usize, String)> = Vec::new();
-    if let Some(close) = f
+    if let Some(p) = f
         .package
         .as_deref()
-        .and_then(|p| model.package(p))
-        .and_then(|p| p.close)
+        .and_then(|p| insert_point(src, &model, Some(p)))
     {
-        let brace = close.start as usize;
-        let ls = line_start(src, brace);
-        if src[ls..brace].trim().is_empty() {
-            // insert after the last non-blank line before `}`
-            let mut at = ls;
-            while at > 0 {
-                let prev = line_start(src, at - 1);
-                if !src[prev..at].trim().is_empty() {
-                    break;
-                }
-                at = prev;
-            }
-            points.push((at, format!("{}    ", &src[ls..brace])));
-        }
+        points.push(p);
     }
-    let root = model
-        .pos_lines
-        .iter()
-        .map(|l| l.range.start)
-        .min()
-        .or(model.enduml)
-        .map_or(src.len(), |o| line_start(src, o as usize));
-    points.push((root, String::new()));
+    points.extend(insert_point(src, &model, None));
 
     let short = |id: &str| id.rsplit('.').next().unwrap_or(id).to_string();
     let mut names = vec![

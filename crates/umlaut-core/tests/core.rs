@@ -166,7 +166,8 @@ fn relation_kind_rewrites_only_the_arrow() {
         .iter()
         .find(|r| r.arrow == "<--" && r.to.ends_with("BookService"))
         .unwrap();
-    let edits = umlaut_core::set_relation_kind(FIXTURE, r.index, RelationKind::Composition).unwrap();
+    let edits =
+        umlaut_core::set_relation_kind(FIXTURE, r.index, RelationKind::Composition).unwrap();
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].insert, "*--");
     let after = analyze(&apply(FIXTURE, &edits));
@@ -178,7 +179,8 @@ fn relation_kind_rewrites_only_the_arrow() {
 
     let implements = m.relations.iter().find(|r| !r.editable).unwrap();
     assert!(
-        umlaut_core::set_relation_kind(FIXTURE, implements.index, RelationKind::Composition).is_err()
+        umlaut_core::set_relation_kind(FIXTURE, implements.index, RelationKind::Composition)
+            .is_err()
     );
 }
 

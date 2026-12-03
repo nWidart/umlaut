@@ -9,3 +9,4 @@ description = "Lossless PlantUML parser, semantic model and text edits"
 rowan = "0.16"
 serde.workspace = true
 serde_json.workspace = true
+similar = "3.2.1"

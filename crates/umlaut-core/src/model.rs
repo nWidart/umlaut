@@ -39,7 +39,7 @@ impl Range {
     }
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ElementKind {
     Class,
@@ -59,7 +59,50 @@ pub enum ElementKind {
     Note,
 }
 
+impl std::str::FromStr for ElementKind {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        serde_json::from_value(serde_json::Value::String(s.into()))
+            .map_err(|_| format!("unknown element kind `{s}`"))
+    }
+}
+
 impl ElementKind {
+    /// Declaration keyword(s) for this kind.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Class => "class",
+            Self::AbstractClass => "abstract class",
+            Self::Interface => "interface",
+            Self::Enum => "enum",
+            Self::Annotation => "annotation",
+            Self::Entity => "entity",
+            Self::Exception => "exception",
+            Self::Struct => "struct",
+            Self::Record => "record",
+            Self::Protocol => "protocol",
+            Self::Metaclass => "metaclass",
+            Self::Stereotype => "stereotype",
+            Self::Circle => "circle",
+            Self::Diamond => "diamond",
+            Self::Note => "note",
+        }
+    }
+
+    /// Whether PlantUML accepts this declaration for a name already used (implicit class).
+    fn redeclares_implicit(self) -> bool {
+        matches!(
+            self,
+            Self::Class
+                | Self::AbstractClass
+                | Self::Interface
+                | Self::Enum
+                | Self::Annotation
+                | Self::Record
+                | Self::Note
+        )
+    }
+
     fn from_keyword(kw: &str) -> Self {
         match kw {
             "abstract" => Self::AbstractClass,
@@ -99,6 +142,38 @@ pub struct Element {
     pub declared: bool,
     pub range: Range,
     pub position: Option<[f64; 2]>,
+    /// Syntax of the first declaration; `None` for implicit elements.
+    #[serde(skip)]
+    pub decl: Option<DeclSyntax>,
+}
+
+/// Locations inside an element's declaration statement, used by edits.
+#[derive(Clone, Debug, Default)]
+pub struct DeclSyntax {
+    /// Keyword(s): `class`, `abstract class`, `note`.
+    pub keyword: Range,
+    /// The token that defines the element's id: alias if present, else the name.
+    pub code: Range,
+    pub body_open: Option<Range>,
+    pub body_close: Option<Range>,
+}
+
+/// Where a relation comes from in the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Origin {
+    #[default]
+    Statement,
+    /// `extends` / `implements` clause of a class declaration.
+    Clause,
+    /// `note ... of X`.
+    NoteOf,
+}
+
+/// A resolved name reference.
+#[derive(Clone, Debug)]
+pub struct Ref {
+    pub range: Range,
+    pub target: String,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -110,6 +185,9 @@ pub struct Package {
     /// `}` of the last package statement that ends in this package (insertion point).
     #[serde(skip)]
     pub close: Option<Range>,
+    /// `{` of that same statement.
+    #[serde(skip)]
+    pub open: Option<Range>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,9 +259,12 @@ pub struct Relation {
     pub to_card: Option<String>,
     pub arrow: String,
     pub editable: bool,
+    pub hidden: bool,
     pub range: Range,
     #[serde(skip)]
     pub arrow_range: Range,
+    #[serde(skip)]
+    pub origin: Origin,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +299,8 @@ pub struct Model {
     /// Start of the `@enduml` line.
     #[serde(skip)]
     pub enduml: Option<u32>,
+    #[serde(skip)]
+    pub refs: Vec<Ref>,
 }
 
 impl Model {
@@ -298,7 +381,7 @@ struct Builder<'a> {
     positions_pending: Vec<(String, [f64; 2], Range)>,
 }
 
-fn join(scope: &str, name: &str) -> String {
+pub(crate) fn join(scope: &str, name: &str) -> String {
     if scope.is_empty() {
         name.to_string()
     } else {
@@ -306,11 +389,11 @@ fn join(scope: &str, name: &str) -> String {
     }
 }
 
-fn parent_of(id: &str) -> Option<&str> {
+pub(crate) fn parent_of(id: &str) -> Option<&str> {
     id.rfind('.').map(|i| &id[..i])
 }
 
-fn short_name(id: &str) -> &str {
+pub(crate) fn short_name(id: &str) -> &str {
     id.rsplit('.').next().unwrap_or(id)
 }
 
@@ -463,6 +546,7 @@ impl Builder<'_> {
             parent: parent.map(str::to_string),
             range,
             close: None,
+            open: None,
         });
     }
 
@@ -478,6 +562,9 @@ impl Builder<'_> {
             && let Some(p) = self.model.packages.iter_mut().find(|p| p.id == id)
         {
             p.close = Some(close.text_range().into());
+            p.open = tokens(node)
+                .find(|t| t.kind() == LBRACE)
+                .map(|t| t.text_range().into());
         }
         self.scope.push(id);
         self.walk(node);
@@ -495,6 +582,14 @@ impl Builder<'_> {
             self.ensure_package(p, range);
         }
         if let Some(&i) = self.index.get(&id) {
+            if !self.model.elements[i].declared && !kind.redeclares_implicit() {
+                let msg = format!(
+                    "PlantUML rejects declaring `{}` as {} after it was used; declare it before its first use",
+                    short_name(&id),
+                    kind.keyword()
+                );
+                self.diag(Severity::Error, msg, range);
+            }
             let e = &mut self.model.elements[i];
             if !e.declared {
                 e.range = range;
@@ -516,12 +611,22 @@ impl Builder<'_> {
                 declared: true,
                 range,
                 position: None,
+                decl: None,
             });
         }
         id
     }
 
     fn resolve(&mut self, code: &str, range: Range) -> String {
+        let target = self.lookup(code, range);
+        self.model.refs.push(Ref {
+            range,
+            target: target.clone(),
+        });
+        target
+    }
+
+    fn lookup(&mut self, code: &str, range: Range) -> String {
         if let Some(abs) = code.strip_prefix('.') {
             if self.index.contains_key(abs) {
                 return abs.to_string();
@@ -584,6 +689,31 @@ impl Builder<'_> {
         };
         let id = self.declare(&code, ElementKind::from_keyword(&kw), &display, range);
         let i = self.index[&id];
+        if self.model.elements[i].decl.is_none() {
+            let words: Vec<_> = tokens(node)
+                .take_while(|t| matches!(t.kind(), WORD | WHITESPACE))
+                .filter(|t| t.kind() == WORD)
+                .collect();
+            let keyword = match (words.first(), words.last()) {
+                (Some(a), Some(b)) => {
+                    TextRange::new(a.text_range().start(), b.text_range().end()).into()
+                }
+                _ => Range::default(),
+            };
+            let code_node = child(node, ALIAS).or_else(|| child(node, NAME));
+            let body = child(node, BODY);
+            let brace = |kind| {
+                body.as_ref()
+                    .and_then(|b| tokens(b).find(|t| t.kind() == kind))
+                    .map(|t| t.text_range().into())
+            };
+            self.model.elements[i].decl = Some(DeclSyntax {
+                keyword,
+                code: code_node.map(|n| n.text_range().into()).unwrap_or_default(),
+                body_open: brace(LBRACE),
+                body_close: brace(RBRACE),
+            });
+        }
         for t in tokens(node) {
             let e = &mut self.model.elements[i];
             match t.kind() {
@@ -630,8 +760,10 @@ impl Builder<'_> {
                     to_card: None,
                     arrow: keyword.clone(),
                     editable: false,
+                    hidden: false,
                     range: r_range,
                     arrow_range: r_range,
+                    origin: Origin::Clause,
                 });
             }
         }
@@ -656,8 +788,22 @@ impl Builder<'_> {
         let id = self.declare(&code, ElementKind::Note, &code, range);
         let i = self.index[&id];
         self.model.elements[i].text = Some(text);
+        if self.model.elements[i].decl.is_none() {
+            let keyword = tokens(node)
+                .next()
+                .map(|t| t.text_range().into())
+                .unwrap_or_default();
+            let code = child(node, ALIAS)
+                .map(|n| n.text_range().into())
+                .unwrap_or_default();
+            self.model.elements[i].decl = Some(DeclSyntax {
+                keyword,
+                code,
+                ..Default::default()
+            });
+        }
         if let Some(target) = child(node, NAME_REF) {
-            let target = self.resolve(&name_text(&target), range);
+            let target = self.resolve(&name_text(&target), target.text_range().into());
             self.push_relation(Relation {
                 index: 0,
                 from: id,
@@ -671,8 +817,10 @@ impl Builder<'_> {
                 to_card: None,
                 arrow: "of".into(),
                 editable: false,
+                hidden: false,
                 range,
                 arrow_range: range,
+                origin: Origin::NoteOf,
             });
         }
     }
@@ -722,8 +870,10 @@ impl Builder<'_> {
             to_card,
             arrow: arrow.text().to_string(),
             editable: true,
+            hidden: arrow.text().contains("[hidden]"),
             range: node.text_range().into(),
             arrow_range: arrow.text_range().into(),
+            origin: Origin::Statement,
         });
     }
 

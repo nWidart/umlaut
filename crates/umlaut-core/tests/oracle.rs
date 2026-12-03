@@ -162,3 +162,54 @@ fn edits_match_plantuml() {
         }
     }
 }
+
+#[test]
+fn refactors_match_plantuml() {
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
+    let p = "org.example.library.lending";
+    let integration = "org.example.library.integration.catalogmanagement";
+    let cases: Vec<(
+        &str,
+        Result<Vec<umlaut_core::TextEdit>, umlaut_core::EditError>,
+    )> = vec![
+        (
+            "move forward",
+            umlaut_core::move_element(
+                &src,
+                &format!("{p}.entry.LegacyShelfService"),
+                Some(integration),
+            ),
+        ),
+        (
+            "move sibling",
+            umlaut_core::move_element(
+                &src,
+                &format!("{p}.entity.Author"),
+                Some(&format!("{p}.repository")),
+            ),
+        ),
+        (
+            "move root",
+            umlaut_core::move_element(&src, &format!("{p}.service.AuthorService"), None),
+        ),
+        (
+            "rename",
+            umlaut_core::rename_element(
+                &src,
+                &format!("{integration}.DocumentService"),
+                "LoanDocuments",
+            ),
+        ),
+        (
+            "delete",
+            umlaut_core::delete_element(&src, &format!("{p}.entity.LibraryItem")),
+        ),
+    ];
+    for (label, edits) in cases {
+        let edited = apply(&src, &edits.unwrap());
+        if !check(label, &edited) {
+            eprintln!("skipped: .tools/plantuml.jar or java not available");
+            return;
+        }
+    }
+}

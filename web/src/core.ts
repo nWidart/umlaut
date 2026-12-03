@@ -1,6 +1,6 @@
 // Thin typed wrapper over the wasm core. The generated package lives in ./wasm (built by scripts/build-wasm.sh).
 import init, * as wasm from './wasm/umlaut_wasm.js';
-import type { Model, RelationKind, TextEdit } from './model';
+import type { ElementKind, Model, RelationKind, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -18,3 +18,26 @@ export const setRelationKind = (text: string, index: number, kind: RelationKind)
 
 export const addRelation = (text: string, from: string, to: string, kind: RelationKind): TextEdit[] =>
   JSON.parse(wasm.add_relation(text, from, to, kind));
+
+const edits = (json: string): TextEdit[] => JSON.parse(json);
+
+/** `pkg` null = diagram root. */
+export const moveElement = (text: string, id: string, pkg: string | null) => edits(wasm.move_element(text, id, pkg ?? ''));
+
+export const renameElement = (text: string, id: string, name: string) => edits(wasm.rename_element(text, id, name));
+
+export const addElement = (text: string, pkg: string | null, kind: ElementKind, name: string, position?: [number, number]) =>
+  edits(wasm.add_element(text, pkg ?? '', kind, name, position?.[0] ?? NaN, position?.[1] ?? NaN));
+
+export const deleteElement = (text: string, id: string) => edits(wasm.delete_element(text, id));
+
+export const deleteRelation = (text: string, index: number) => edits(wasm.delete_relation(text, index));
+
+/** Empty text deletes the member. */
+export const setMember = (text: string, id: string, index: number, member: string) => edits(wasm.set_member(text, id, index, member));
+
+/** Inserts after member `after` (default: at the end). */
+export const addMember = (text: string, id: string, member: string, after?: number) =>
+  edits(wasm.add_member(text, id, member, after ?? -1));
+
+export const setElementKind = (text: string, id: string, kind: ElementKind) => edits(wasm.set_element_kind(text, id, kind));
