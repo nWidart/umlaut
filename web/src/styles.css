@@ -450,12 +450,12 @@ input:user-invalid + .field-error, input[aria-invalid='true'] + .field-error,
 .relation-dialog .swap:hover { border-color: var(--accent); color: var(--accent); }
 .edge-arrow { font-family: var(--mono); font-size: 12px; min-width: 38px; color: var(--edge); white-space: pre; }
 .field.direction { border: 0; padding: 0; margin: 0; }
-.segmented { display: flex; border: 1px solid var(--border-node); border-radius: 6px; overflow: hidden; height: 30px; }
-.segmented label { display: flex; align-items: center; padding: 0 8px; font-weight: 500 !important; cursor: pointer; border-left: 1px solid var(--border-node); white-space: nowrap; }
-.segmented label:first-child { border-left: 0; }
-.segmented label.checked { background: var(--accent-soft); color: var(--accent-text); }
-.segmented input { position: absolute; opacity: 0; width: 0; height: 0; }
-.segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.editor-dialog .segmented { display: flex; border: 1px solid var(--border-node); border-radius: 6px; overflow: hidden; height: 30px; }
+.editor-dialog .segmented label { display: flex; align-items: center; padding: 0 8px; font-weight: 500 !important; cursor: pointer; border-left: 1px solid var(--border-node); white-space: nowrap; }
+.editor-dialog .segmented label:first-child { border-left: 0; }
+.editor-dialog .segmented label.checked { background: var(--accent-soft); color: var(--accent-text); }
+.editor-dialog .segmented input { position: absolute; opacity: 0; width: 0; height: 0; }
+.editor-dialog .segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Progressive disclosure in the editors */
 .name-row { display: flex; gap: 6px; }
@@ -609,9 +609,9 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .search:focus-within kbd { display: none; }
 .sort { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .sort select { font: inherit; height: 32px; padding: 0 6px; border: 1px solid var(--border-node); border-radius: 7px; background: var(--bg-chrome); color: var(--text-primary); }
-.segmented { display: inline-flex; padding: 2px; border: 1px solid var(--border-node); border-radius: 8px; background: var(--surface-sunken); }
-.segmented button { width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: none; color: var(--text-secondary); }
-.segmented button[aria-pressed='true'] { background: var(--bg-chrome); color: var(--text-primary); box-shadow: var(--shadow-node); }
+.view-toggle { display: inline-flex; padding: 2px; border: 1px solid var(--border-node); border-radius: 8px; background: var(--surface-sunken); }
+.view-toggle button { width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: none; color: var(--text-secondary); }
+.view-toggle button[aria-pressed='true'] { background: var(--bg-chrome); color: var(--text-primary); box-shadow: var(--shadow-node); }
 
 .lib-content { flex: 1; overflow: auto; padding: 20px 28px 40px; display: flex; flex-direction: column; gap: 24px; }
 
@@ -644,11 +644,13 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .thumb-box text { font: 600 13px var(--sans); text-anchor: middle; fill: var(--text-primary); }
 .thumb-note > rect:first-child { fill: var(--note-bg); stroke: var(--note-border); stroke-width: 1; }
 .thumb-member { fill: var(--border-node); }
-.card-body { display: flex; align-items: center; gap: 2px; padding: 10px 6px 10px 12px; }
+.card-body { display: flex; align-items: center; gap: 2px; padding: 10px 6px 10px 12px; cursor: pointer; }
 .card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .card-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-meta { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 12px; min-width: 0; white-space: nowrap; }
-.card-folder { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Wraps rather than squeeze the folder name away when the card is narrow. */
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; color: var(--text-secondary); font-size: 12px; min-width: 0; white-space: nowrap; }
+.card-folder { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.card-folder > span { overflow: hidden; text-overflow: ellipsis; }
 .card-folder svg { width: 13px; height: 13px; flex: none; }
 .card .icon-btn.star:not(.on), .card .icon-btn.more { opacity: 0; }
 .card:hover .icon-btn, .card:focus-within .icon-btn { opacity: 1; }

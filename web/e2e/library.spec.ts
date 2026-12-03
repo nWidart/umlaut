@@ -20,12 +20,16 @@ async function create(page: Page, button: 'New diagram' | 'New folder', name: st
 test('a fresh library holds the examples, which open in the editor', async ({ page }) => {
   await openLibrary(page);
   await expect(cards(page)).toHaveText(EXAMPLES);
-  await expect(page.locator('.card-folder').first()).toHaveText('Examples');
+  const folder = page.locator('.card-folder').first();
+  await expect(folder).toHaveText('Examples');
+  // Readable, not squeezed by the card's other details.
+  expect(await folder.evaluate((e) => e.scrollWidth - e.clientWidth)).toBe(0);
   // Its preview is drawn; the class count sits with the card's details, not on the thumbnail.
   const card = page.locator('.card').first();
   await expect(card.locator('.card-meta .card-badge')).toHaveText('25 classes');
   await expect(card.locator('.thumb .card-badge')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Open Vertical farm' }).click();
+  // The card's name opens it too, not only the preview.
+  await card.locator('.card-name').click();
   await expect(page).toHaveURL(/#\/edit\/Examples%2FVertical%20farm\.puml$/);
   await page.waitForFunction(() => window.__umlaut?.ready());
   await expect(page.locator('.doc-name')).toHaveText('Vertical farm.puml');
