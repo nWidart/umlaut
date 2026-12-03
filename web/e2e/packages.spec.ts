@@ -93,6 +93,8 @@ test('a click selects a package; Enter edits it and Backspace deletes it when em
   await expect(dialog(page).locator('h1')).toHaveText('Edit package empty');
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toHaveCount(0);
+  await expect(frame(page, 'empty').locator('.uml-package')).toHaveClass(/selected/); // still selected
+  await page.evaluate(() => new Promise(requestAnimationFrame)); // the app has seen the dialog close
   await page.keyboard.press('Backspace');
   await expectNotInSource(page, 'package empty');
   await expectNotInSource(page, '@pos empty');
