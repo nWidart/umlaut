@@ -10,6 +10,7 @@ so comments, formatting and ordering survive.
 crates/umlaut-core   lossless parser (rowan CST), semantic model + name resolution, edits
 crates/umlaut-wasm   wasm-bindgen bindings (JSON in/out, UTF-16 offsets)
 web/               Vite + React + xyflow canvas, elkjs auto-layout, CodeMirror source pane
+desktop/           Tauri 2 desktop app: the web app in a native window, editing files on disk
 fixtures/          sample diagrams, also used by the conformance tests
 scripts/           build-wasm.sh
 ```
@@ -24,6 +25,38 @@ cargo install wasm-bindgen-cli --version 0.2.130
 cd web && npm install && npm run dev     # builds wasm first (predev)
 ```
 
+## Desktop app
+
+The desktop app (`desktop/`) shows the same web app in a native window and edits `.puml` files
+on disk. Prerequisites: everything above, plus the
+[Tauri system prerequisites](https://v2.tauri.app/start/prerequisites/) (on macOS, the Xcode
+command line tools; on Linux, WebKitGTK and friends).
+
+```sh
+cd web && npm install && cd ../desktop && npm install
+npm run dev                            # tauri dev: starts the web dev server, opens the app
+npx tauri dev -- -- path/to/diagram.puml # with a file
+npm run build                          # release bundle in desktop/src-tauri/target/release/bundle
+npx tauri build --debug --bundles app  # quicker debug .app (macOS)
+```
+
+The Tauri crate is its own Cargo workspace, so the root `cargo test` stays free of Tauri and its
+system libraries. Its tests (file handling, recent files, the file watcher) run with
+`cd desktop/src-tauri && cargo test`.
+
+| Do | How |
+| --- | --- |
+| New / open / save / save as | ⌘N / ⌘O / ⌘S / ⇧⌘S (File menu), recent files under File → Open Recent |
+| Open a file from the OS | Pass it on the command line, or use Open With / double-click once the app is installed |
+
+Saving writes exactly the editor's text (keeping the file's CRLF line endings, if it had them).
+The window title shows the file name, with a dot while there are unsaved changes; closing,
+quitting with ⌘Q, opening another file or New asks first. When another program changes the open
+file, the app reloads it as an undoable edit, or asks first if there are unsaved changes.
+
+In the browser, the web app opens the sample diagram and has no file commands; `web/src/host.ts`
+picks the desktop behaviour (`web/src/tauriHost.ts`) only inside the app.
+
 ## Test
 
 ```sh
@@ -34,7 +67,8 @@ cd web && npm run test:e2e      # browser tests of the whole app (Playwright)
 The browser tests start the dev server themselves (building the wasm core first) and use the
 installed Google Chrome. Without Chrome, run `npx playwright install chromium` once and use
 `PW_CHANNEL=chromium npm run test:e2e`. Every test fails on any uncaught error or console error
-in the page, so a crash hidden behind an error message still fails. `npx playwright test --ui`
+in the page, so a crash hidden behind an error message still fails. They use port 5299; set
+`PORT` to use another one (for example when another checkout's dev server holds it). `npx playwright test --ui`
 opens the interactive runner.
 
 `tests/oracle.rs` is a differential test against the reference PlantUML jar: it renders each
