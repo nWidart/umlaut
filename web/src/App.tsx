@@ -6,6 +6,7 @@ import {
 import fixture from '../../fixtures/library.puml?raw';
 import { MENUS, actionForKey, buildMenu, hintOf, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
+import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
 import { ErrorBoundary } from './ErrorBoundary';
 import { RelationDialog } from './RelationDialog';
@@ -59,6 +60,7 @@ function Workspace() {
   const [relationDialog, setRelationDialog] = useState<number | null>(null);
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [palette, setPalette] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
   const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
@@ -431,6 +433,7 @@ function Workspace() {
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
     clearSelection: () => { selectEdge(null); selectNode(null); },
+    openPalette: () => { setMenu(null); setPalette(true); },
   };
   contextFor.current = (target) => ({
     model,
@@ -444,10 +447,10 @@ function Workspace() {
   });
 
   // Global shortcuts, from the action registry. Typing in the editor or an inline field is left
-  // alone, except for actions marked `whileTyping` (⌘\).
+  // alone, except for actions marked `whileTyping` (⌘\, ⌘K).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (menu || dialog || relationDialog !== null) return;
+    if (menu || dialog || relationDialog !== null || palette) return;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
     if (!action) return;
@@ -470,7 +473,7 @@ function Workspace() {
 
   const diagnostics = model?.diagnostics ?? [];
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
-  const more = 'right-click for more';
+  const more = `right-click or ${hintOf('palette.open')} for more`;
   const hint = dropTarget
       ? `Drop to move into ${dropTarget}`
       : selectedRel
@@ -497,6 +500,8 @@ function Workspace() {
         <button onClick={() => newElement('class', null)} disabled={!model} title="New class (or double-click empty canvas)">+ Class</button>
         <button onClick={autoLayout} disabled={!model}>Auto layout</button>
         <button onClick={fit}>Fit</button>
+        <span className="toolbar-sep" />
+        <button onClick={commands.openPalette} title="All actions">{hintOf('palette.open')}</button>
         <span className="spacer" />
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
@@ -580,6 +585,7 @@ function Workspace() {
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {palette && <CommandPalette context={contextFor.current()} onClose={() => setPalette(false)} />}
       <ErrorBoundary
         key={`${dialog ? 'c' : ''}${relationDialog ?? ''}`}
         onError={(e) => {

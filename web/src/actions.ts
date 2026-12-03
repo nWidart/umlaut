@@ -1,5 +1,6 @@
-// The app's action registry. The global keyboard shortcuts dispatch to these and the right-click
-// menus are built from them, so a label or shortcut is written once. To add a feature: add its actions to ACTIONS (and the commands they need to
+// The app's action registry. The command palette lists these, the global keyboard shortcuts
+// dispatch to them and the right-click menus are built from them, so a label or shortcut is
+// written once. To add a feature: add its actions to ACTIONS (and the commands they need to
 // AppCommands, implemented in App.tsx), then put their ids in MENUS where they belong.
 import type { XYPosition } from '@xyflow/react';
 import type { MenuItem } from './ContextMenu';
@@ -27,6 +28,7 @@ export interface AppCommands extends Interaction {
   undo(): void;
   redo(): void;
   clearSelection(): void;
+  openPalette(): void;
 }
 
 /** A point on the canvas (flow coordinates) and the package frame under it. */
@@ -50,6 +52,7 @@ export interface ActionContext {
 
 export interface Action {
   id: string;
+  /** Shown before the label in the palette ("Class: Delete"). */
   group: string;
   label: string | ((c: ActionContext) => string);
   /** Shorter label inside a submenu that already names the subject ("Interface" under "Kind"). */
@@ -62,7 +65,7 @@ export interface Action {
   whileTyping?: boolean;
   danger?: boolean;
   checked?(c: ActionContext): boolean;
-  /** Whether the action applies now: menus disable it otherwise. */
+  /** Whether the action applies now: the palette hides it and menus disable it otherwise. */
   enabled?(c: ActionContext): boolean;
   run(c: ActionContext): void;
 }
@@ -193,6 +196,7 @@ export const ACTIONS: ActionSource[] = [
     id: 'edit.redo', group: 'Edit', label: 'Redo', keys: isMac ? ['Shift+Mod+Z', 'Mod+Y'] : ['Mod+Y', 'Shift+Mod+Z'],
     enabled: (c) => c.history.redo, run: (c) => c.app.redo(),
   },
+  { id: 'palette.open', group: 'View', label: 'Command palette', keys: ['Mod+K'], whileTyping: true, run: (c) => c.app.openPalette() },
 ];
 
 /** Every action, with generated families expanded for this context. */
