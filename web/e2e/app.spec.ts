@@ -72,3 +72,10 @@ test('auto layout writes a position for every element', async ({ page }) => {
   await expect.poll(async () => ((await source(page)).match(/^' @pos /gm) ?? []).length).toBe(22);
   await expectSource(page, `' @pos ${P}.entity.Book `);
 });
+
+test('the browser loads no desktop code', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', (r) => requests.push(r.url()));
+  await open(page);
+  expect(requests.filter((url) => /tauri/i.test(url))).toEqual([]);
+});

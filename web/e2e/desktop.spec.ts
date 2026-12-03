@@ -1,0 +1,203 @@
+// The desktop app's file handling (src/tauriHost.ts), run in the browser against a fake of the
+// Tauri IPC: the Rust side's commands and the native dialogs are answered by the test. The Rust
+// side itself is tested in desktop/src-tauri.
+import type { Page } from '@playwright/test';
+import { expect, expectSource, open, source, test } from './helpers';
+
+const A = '@startuml\nclass Alpha\n@enduml\n';
+const B = '@startuml\nclass Beta\nclass Gamma\n@enduml\n';
+
+interface Fake {
+  calls: [string, Record<string, unknown>][];
+  /** Answers of the next native dialogs (message, open, save), in order. */
+  answers: unknown[];
+  files: Record<string, string>;
+  emit(event: string, payload?: unknown): void;
+}
+declare global {
+  interface Window {
+    __fake: Fake;
+  }
+}
+
+/** Installs the fake before the app loads; `startup` hands over `initial` (a path in `files`). */
+async function openDesktop(page: Page, files: Record<string, string>, initial: string | null) {
+  await page.addInitScript(([files, initial]) => {
+    const callbacks = new Map<number, (e: unknown) => void>();
+    const listeners = new Map<string, number[]>();
+    let next = 1;
+    const loaded = (path: string) => ({ path, name: path.slice(path.lastIndexOf('/') + 1), text: fake.files[path] });
+    const fake: Fake = {
+      calls: [],
+      answers: [],
+      files,
+      emit(event, payload) {
+        for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
+      },
+    };
+    const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
+      'plugin:event|listen': (a) => {
+        listeners.set(a.event as string, [...(listeners.get(a.event as string) ?? []), a.handler as number]);
+        return next++;
+      },
+      'plugin:dialog|message': () => fake.answers.shift(),
+      'plugin:dialog|open': () => fake.answers.shift(),
+      'plugin:dialog|save': () => fake.answers.shift(),
+      startup: () => (initial ? loaded(initial) : null),
+      open_file: (a) => {
+        if (!(a.path as string in fake.files)) throw new Error(`Could not open ${a.path}`);
+        return loaded(a.path as string);
+      },
+      save_file: (a) => {
+        fake.files[a.path as string] = a.text as string;
+        return loaded(a.path as string);
+      },
+    };
+    Object.assign(window, {
+      __fake: fake,
+      __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      __TAURI_INTERNALS__: {
+        metadata: { currentWindow: { label: 'main' }, currentWebview: { windowLabel: 'main', label: 'main' } },
+        transformCallback(cb: (e: unknown) => void) {
+          const id = next++;
+          callbacks.set(id, cb);
+          return id;
+        },
+        unregisterCallback(id: number) {
+          callbacks.delete(id);
+        },
+        async invoke(cmd: string, args: Record<string, unknown> = {}) {
+          fake.calls.push([cmd, args]);
+          return commands[cmd]?.(args) ?? null;
+        },
+      },
+    });
+  }, [files, initial] as const);
+  if (initial) {
+    await open(page);
+  } else {
+    await page.goto('/');
+    await page.waitForFunction(() => window.__umlaut?.ready());
+  }
+}
+
+const calls = (page: Page, cmd: string) =>
+  page.evaluate((c) => window.__fake.calls.filter(([name]) => name === c).map(([, args]) => args), cmd);
+const lastDirty = async (page: Page) => (await calls(page, 'set_dirty')).at(-1)?.dirty ?? false;
+const emit = (page: Page, event: string, payload?: unknown) =>
+  page.evaluate(([e, p]) => window.__fake.emit(e, p), [event, payload] as const);
+const answer = (page: Page, ...answers: unknown[]) =>
+  page.evaluate((a) => window.__fake.answers.push(...a), answers);
+const setText = (page: Page, text: string) => page.evaluate((t) => window.__umlaut.setText(t), text);
+const classes = (page: Page) => page.locator('.react-flow__node-element');
+
+test('opens the file given at startup, tracks unsaved changes and saves the exact text', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  expect(await source(page)).toBe(A);
+  await expect(classes(page)).toHaveCount(1);
+
+  const edited = "@startuml\n' a comment\nclass Alpha\nclass Delta\n@enduml\n";
+  await setText(page, edited);
+  await expect.poll(() => lastDirty(page)).toBe(true);
+  await setText(page, A);
+  await expect.poll(() => lastDirty(page)).toBe(false); // back to what is on disk
+
+  await setText(page, edited);
+  await emit(page, 'menu', 'save');
+  await expect.poll(() => lastDirty(page)).toBe(false);
+  expect(await calls(page, 'save_file')).toEqual([{ path: '/d/a.puml', text: edited }]);
+});
+
+test('Save As on a new file asks where, then saves there', async ({ page }) => {
+  await openDesktop(page, {}, null);
+  expect(await source(page)).toBe('@startuml\n\n@enduml\n');
+  await setText(page, A);
+  await answer(page, null); // cancelled
+  await emit(page, 'menu', 'save');
+  await expect.poll(() => calls(page, 'plugin:dialog|save')).toHaveLength(1);
+  expect(await lastDirty(page)).toBe(true);
+
+  await answer(page, '/d/new.puml');
+  await emit(page, 'menu', 'save');
+  await expect.poll(() => page.evaluate(() => window.__fake.files['/d/new.puml'])).toBe(A);
+  await expect.poll(() => lastDirty(page)).toBe(false);
+});
+
+test('a clean file changed on disk reloads as an undoable edit', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  await emit(page, 'file-changed', B);
+  await expectSource(page, 'class Gamma');
+  await expect(classes(page)).toHaveCount(2);
+  expect(await calls(page, 'plugin:dialog|message')).toEqual([]);
+  expect(await lastDirty(page)).toBe(false);
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => source(page)).toBe(A);
+  await expect.poll(() => lastDirty(page)).toBe(true); // differs from the disk now
+});
+
+test('a dirty file changed on disk asks: keep mine or reload', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  const mine = '@startuml\nclass Mine\n@enduml\n';
+  await setText(page, mine);
+  await expect.poll(() => lastDirty(page)).toBe(true);
+
+  await answer(page, 'Keep Mine');
+  await emit(page, 'file-changed', B);
+  await expect.poll(() => calls(page, 'plugin:dialog|message')).toHaveLength(1);
+  expect(await source(page)).toBe(mine);
+  expect(await lastDirty(page)).toBe(true);
+
+  await answer(page, 'Reload');
+  await emit(page, 'file-changed', B);
+  await expect.poll(() => source(page)).toBe(B);
+  await expect.poll(() => lastDirty(page)).toBe(false);
+});
+
+test('opening another file asks about unsaved changes and starts a fresh history', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A, '/d/b.puml': B }, '/d/a.puml');
+  await setText(page, '@startuml\nclass Changed\n@enduml\n');
+  await expect.poll(() => lastDirty(page)).toBe(true);
+
+  await answer(page, 'Cancel');
+  await emit(page, 'open-path', '/d/b.puml');
+  await expect.poll(() => calls(page, 'plugin:dialog|message')).toHaveLength(1);
+  expect(await calls(page, 'open_file')).toEqual([]);
+
+  await answer(page, '/d/b.puml', 'Don’t Save');
+  await emit(page, 'menu', 'open');
+  await expect.poll(() => source(page)).toBe(B);
+  await expect(classes(page)).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  expect(await calls(page, 'save_file')).toEqual([]);
+});
+
+test('a file that cannot be opened is reported and the document stays', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  await answer(page, undefined); // the error message's OK
+  await emit(page, 'open-path', '/d/gone.puml');
+  await expect.poll(() => calls(page, 'plugin:dialog|message')).toHaveLength(1);
+  expect((await calls(page, 'plugin:dialog|message'))[0]).toMatchObject({ kind: 'error' });
+  expect(await source(page)).toBe(A);
+});
+
+test('closing with unsaved changes offers to save first', async ({ page }) => {
+  await openDesktop(page, {}, null);
+  await setText(page, A);
+  await expect.poll(() => lastDirty(page)).toBe(true);
+
+  await answer(page, 'Save', '/d/kept.puml');
+  await emit(page, 'close-requested');
+  await expect.poll(() => calls(page, 'close_window')).toHaveLength(1);
+  expect(await page.evaluate(() => window.__fake.files['/d/kept.puml'])).toBe(A);
+});
+
+test('New asks about unsaved changes, then shows an empty diagram', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  await setText(page, B);
+  await answer(page, 'Don’t Save');
+  await emit(page, 'menu', 'new');
+  await expect.poll(() => source(page)).toBe('@startuml\n\n@enduml\n');
+  expect(await calls(page, 'new_file')).toHaveLength(1);
+  await expect(classes(page)).toHaveCount(0);
+});
