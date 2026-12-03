@@ -11,11 +11,7 @@ async function save(page: Page, label = 'Save') {
 test('the canvas menu creates a floating note where it was opened', async ({ page }) => {
   await open(page, '@startuml\nclass A\n@enduml\n');
   const at = await emptyCanvas(page);
-  // The first right-click can land while the canvas is still settling; retry until the menu shows.
-  await expect(async () => {
-    await page.mouse.click(at.x, at.y, { button: 'right' });
-    await expect(page.locator('.ctx-item', { hasText: 'New note' })).toBeVisible({ timeout: 1000 });
-  }).toPass();
+  await page.mouse.click(at.x, at.y, { button: 'right' });
   await page.locator('.ctx-item', { hasText: 'New note' }).click();
   await expect(dialog(page).locator('h1')).toHaveText('New note');
   await expect(dialog(page).getByRole('button', { name: 'Create', exact: true })).toBeDisabled(); // no text yet

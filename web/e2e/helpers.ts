@@ -40,8 +40,24 @@ export async function open(page: Page, source?: string) {
   await page.goto('/');
   await page.waitForFunction(() => window.__umlaut?.ready());
   if (source !== undefined) {
-    await page.evaluate((s) => window.__umlaut.setText(s), source);
-    await expect.poll(() => page.evaluate(() => window.__umlaut.model()?.elements.length ?? 0)).toBeGreaterThan(0);
+    // The app re-parses the text after a short pause, so until then the sample's model (and its
+    // drawing) is still current: remember it to tell them apart.
+    await page.evaluate((s) => {
+      (window as unknown as { __before: unknown }).__before = window.__umlaut.model();
+      window.__umlaut.setText(s);
+    }, source);
+    // Wait until the new diagram is parsed and every element of it is drawn (laid out, if it has
+    // no position).
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const m = window.__umlaut.model();
+          if (!m || m === (window as unknown as { __before: unknown }).__before) return false;
+          const drawn = new Set([...document.querySelectorAll('.react-flow__node-element')].map((n) => n.getAttribute('data-id')));
+          return m.elements.length > 0 && m.elements.every((el) => drawn.has(el.id));
+        }),
+      )
+      .toBe(true);
   }
   await expect(page.locator('.react-flow__node-element').first()).toBeVisible();
   // The view was fitted to whichever diagram drew first (the sample may still be laying out
