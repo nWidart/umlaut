@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::edit::{EditError, TextEdit, apply, insert_point, line_start, next_line, set_positions};
-use crate::model::{ElementKind, Model, Origin, Range, analyze, join, parent_of, short_name};
+use crate::model::{
+    ElementKind, Model, Origin, Range, analyze, error_count, join, parent_of, short_name,
+};
 use crate::refactor::{
     check_name, diff, element, ref_candidates, removal_edits, rename_element, whole_lines,
 };
@@ -297,7 +299,7 @@ fn add_links(mut text: String, start: usize, links: &[String]) -> Result<String,
                 == 1
                 && link_relations(m, &id).len() == count + 1
                 && m.elements.len() == model.elements.len()
-                && errors(m) == errors(&model)
+                && error_count(m) == error_count(&model)
         };
         let before = text.len();
         let found = ref_candidates(&id).into_iter().find_map(|note_ref| {
@@ -321,13 +323,6 @@ fn add_links(mut text: String, start: usize, links: &[String]) -> Result<String,
         }
     }
     Ok(text)
-}
-
-fn errors(m: &Model) -> usize {
-    m.diagnostics
-        .iter()
-        .filter(|d| d.severity == crate::model::Severity::Error)
-        .count()
 }
 
 /// Inserts an attached note right after its target's declaration (PlantUML only attaches to an
@@ -567,7 +562,7 @@ pub fn update_note(src: &str, id: &str, spec: &NoteSpec) -> Result<NoteEdit, Edi
 
 /// The edited text holds the note `id` as `spec` describes it, with no new syntax errors.
 fn check(old: &Model, model: &Model, id: &str, spec: &NoteSpec) -> Result<(), EditError> {
-    if errors(model) > errors(old) {
+    if error_count(model) > error_count(old) {
         return err("PlantUML would reject the edited note");
     }
     let el = note(model, id)?;

@@ -15,8 +15,8 @@ use crate::edit::{
     rewrite_arrow,
 };
 use crate::model::{
-    ElementKind, Model, Origin, Range, RelationKind, RelationRef, Severity, analyze, join,
-    parent_of, short_name, split_arrow,
+    ElementKind, Model, Origin, Range, RelationKind, RelationRef, Severity, analyze, error_count,
+    join, parent_of, short_name, split_arrow,
 };
 use crate::parser::{is_word_char, line_end};
 use crate::syntax::SyntaxKind::{CLAUSE, COMMA, NAME_REF, WHITESPACE};
@@ -76,6 +76,10 @@ impl<'a> Rebuilder<'a> {
         self.out.push_str(text);
     }
 
+    pub(crate) fn into_text(self) -> String {
+        self.out
+    }
+
     /// New offset of an old offset, `None` when it was dropped.
     fn map(&self, old: usize) -> Option<usize> {
         self.segments.iter().find_map(|&(start, end, new, copied)| {
@@ -119,7 +123,7 @@ pub(crate) fn diff(old: &str, new: &str) -> Vec<TextEdit> {
 }
 
 /// Range of the last name segment inside a name token (`"a.B"` -> `B`).
-fn last_segment(src: &str, r: Range) -> Range {
+pub(crate) fn last_segment(src: &str, r: Range) -> Range {
     let text = r.slice(src);
     let (mut start, mut end) = (r.start, r.end);
     if text.len() >= 2 && text.starts_with('"') && text.ends_with('"') {
@@ -209,6 +213,13 @@ fn normalize(id: &str) -> String {
     }
 }
 
+/// What an edit adds to the diagram's meaning: element ids, and relations as `(from, to, kind)`.
+#[derive(Default)]
+pub(crate) struct Added {
+    pub elements: Vec<String>,
+    pub relations: Vec<(String, String, RelationKind)>,
+}
+
 /// Checks that `text` means what `old` meant after mapping ids and dropping `removed` ids.
 pub(crate) fn verify(
     old: &Model,
@@ -216,14 +227,19 @@ pub(crate) fn verify(
     id_map: &dyn Fn(&str) -> String,
     removed: &dyn Fn(&str) -> bool,
 ) -> Result<Model, EditError> {
+    verify_adding(old, text, id_map, removed, &Added::default())
+}
+
+/// `verify`, for an edit that also adds `added`.
+pub(crate) fn verify_adding(
+    old: &Model,
+    text: &str,
+    id_map: &dyn Fn(&str) -> String,
+    removed: &dyn Fn(&str) -> bool,
+    added: &Added,
+) -> Result<Model, EditError> {
     let new = analyze(text);
-    let errors = |m: &Model| {
-        m.diagnostics
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .count()
-    };
-    if errors(&new) > errors(old) {
+    if error_count(&new) > error_count(old) {
         // Report the first error the old text did not have.
         let known: BTreeSet<&str> = old.diagnostics.iter().map(|d| d.message.as_str()).collect();
         let fresh = new
@@ -240,6 +256,7 @@ pub(crate) fn verify(
         .iter()
         .filter(|e| !removed(&e.id))
         .map(|e| normalize(&id_map(&e.id)))
+        .chain(added.elements.iter().map(|id| normalize(id)))
         .collect();
     let actual: BTreeSet<String> = new.elements.iter().map(|e| normalize(&e.id)).collect();
     if expected != actual {
@@ -265,7 +282,15 @@ pub(crate) fn verify(
         v.sort();
         v
     };
-    if rels(old, id_map, &|id| !removed(id)) != rels(&new, &|id| id.to_string(), &|_| true) {
+    let mut expected = rels(old, id_map, &|id| !removed(id));
+    expected.extend(
+        added
+            .relations
+            .iter()
+            .map(|(from, to, kind)| (normalize(from), normalize(to), *kind as u8)),
+    );
+    expected.sort();
+    if expected != rels(&new, &|id| id.to_string(), &|_| true) {
         return err("the edit would change what some relations point to");
     }
     Ok(new)

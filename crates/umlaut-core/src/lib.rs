@@ -1,5 +1,6 @@
 //! PlantUML class-diagram core: lossless parsing, semantic model, and canvas edits as text edits.
 
+pub mod duplicate;
 pub mod edit;
 pub mod model;
 pub mod notes;
@@ -9,6 +10,7 @@ pub mod refactor;
 pub mod syntax;
 pub mod types;
 
+pub use duplicate::{Duplicate, duplicate_elements};
 pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
 pub use model::{ElementKind, Lookup, Model, RelationKind, RelationRef, analyze};
 pub use notes::{Attach, NoteEdit, NoteSpec, add_note, note_spec, update_note};

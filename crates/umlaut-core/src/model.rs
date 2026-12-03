@@ -520,6 +520,14 @@ struct Builder<'a> {
     positions_pending: Vec<(String, [f64; 2], Range)>,
 }
 
+/// Number of errors among the diagnostics.
+pub(crate) fn error_count(m: &Model) -> usize {
+    m.diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .count()
+}
+
 pub(crate) fn join(scope: &str, name: &str) -> String {
     if scope.is_empty() {
         name.to_string()
