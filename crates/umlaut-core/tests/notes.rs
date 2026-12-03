@@ -1,5 +1,6 @@
 use umlaut_core::{
-    Attach, NoteSpec, add_note, analyze, apply, delete_element, note_spec, update_note,
+    Attach, NoteSpec, RelationKind, RelationRef, add_note, analyze, apply, delete_element,
+    note_spec, set_relation_kind, update_note,
 };
 
 const SRC: &str = "@startuml\npackage p {\n  class A\n  class B\n}\nclass C\n@enduml\n";
@@ -72,6 +73,22 @@ fn floating_note_in_a_package_with_links() {
         .collect();
     linked.sort();
     assert_eq!(linked, ["C", "p.A"]);
+
+    // A link belongs to the note: its kind is not the canvas's to change, from either side.
+    let flipped = format!("{out}C .. Hint\n");
+    let m = analyze(&flipped);
+    let links: Vec<_> = m
+        .relations
+        .iter()
+        .filter(|r| r.from == "p.Hint" || r.to == "p.Hint")
+        .collect();
+    assert_eq!(links.len(), 3);
+    for r in links {
+        assert!(!r.editable, "{r:?}");
+        assert!(
+            set_relation_kind(&flipped, &RelationRef::from(r), RelationKind::Composition).is_err()
+        );
+    }
 }
 
 #[test]

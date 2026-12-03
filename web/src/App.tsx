@@ -18,7 +18,7 @@ import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
-import { MarkerDefs, connectionLine, edgeTypes, kindLabel, type RelationEdge } from './edges';
+import { MarkerDefs, RELATION_NAMES, connectionLine, edgeTypes, isClause, isNoteLink, type RelationEdge } from './edges';
 import { EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, elementSize, emptyPackages, freeSlot, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect, type Size } from './geometry';
 import { BackIcon, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
@@ -654,8 +654,12 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     if (!rel) return;
     setMenu(null);
     if (rel.editable) setRelationDialog(key);
-    else if (rel.arrow === 'extends' || rel.arrow === 'implements') openEditor(rel.from);
-    else openEditor(rel.from); // a note's `of` attachment: edit the note
+    else if (isClause(rel)) openEditor(rel.from);
+    else {
+      // An attached note or a note link: edit the note, whichever end it is on.
+      const isNote = (id: string) => modelRef.current?.elements.some((e) => e.id === id && e.kind === 'note');
+      openEditor(isNote(rel.to) && !isNote(rel.from) ? rel.to : rel.from);
+    }
   }, [openEditor, relationByKey]);
 
   const saveDialog = useCallback((steps: Step[], selectId: string) => {
@@ -830,12 +834,14 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const hint = drop
       ? drop.refused ? `Can't move into ${drop.pkg}: ${drop.refused}` : `Drop to move into ${drop.pkg}`
       : connecting
-        ? `Release on a class to connect (${kindLabel(lastKind)}), or on empty canvas to create one`
+        ? `Release on a class to connect (${RELATION_NAMES[lastKind].toLowerCase()}), or on empty canvas to create one`
       : selectedRel
         ? selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
           : selectedRel.arrow === 'of'
             ? 'Attached note: Enter or double-click edits the note'
+          : isNoteLink(selectedRel)
+            ? 'Note link: Enter or double-click edits the note · ⌫ delete'
             : `Declared on the class: Enter or double-click edits ${selectedRel.from.slice(selectedRel.from.lastIndexOf('.') + 1)} · ⌫ removes it`
         : selectedPackage
           ? `Package ${selectedPackage.id}: Enter or double-click to edit · drag the tab to move it, onto another package to move it there · ⌫ delete (empty only) · ${more}`

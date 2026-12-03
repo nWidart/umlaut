@@ -85,6 +85,8 @@ export const LayoutIcon = () => <Svg><rect x="5.5" y="2" width="5" height="3.5" 
 export const MoreIcon = () => <Svg><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></Svg>;
 export const DiagramIcon = () => <Svg><rect x="2" y="2.5" width="6" height="4.5" rx=".8" /><rect x="8" y="9" width="6" height="4.5" rx=".8" /><path d="M5 7v4h3" /></Svg>;
 export const Chevron = ({ open }: { open: boolean }) => <Svg size={12}><path d={open ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></Svg>;
+/** Points up: for a control whose menu opens above it. */
+export const ChevronUpIcon = () => <Svg size={12}><path d="m4 10 4-4 4 4" /></Svg>;
 export const ChevronRightIcon = ({ size = 12 }: { size?: number }) => <Svg size={size}><path d="m6 3.5 4.5 4.5L6 12.5" /></Svg>;
 export const BackIcon = () => <Svg size={14}><path d="m10 3-5 5 5 5" /></Svg>;
 export const StarIcon = ({ filled }: { filled: boolean }) => (

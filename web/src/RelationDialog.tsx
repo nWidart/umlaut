@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import * as core from './core';
-import { kindLabel } from './edges';
+import { RELATION_NAMES } from './edges';
 import { SwapIcon } from './icons';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import { EDITABLE_KINDS, type Model, type Relation, type RelationKind } from './model';
@@ -134,7 +134,7 @@ export function RelationDialog({ relationKey, model: liveModel, getText, getRef,
         <label htmlFor={`${id}-kind`}>Type</label>
         <select id={`${id}-kind`} ref={first} className="mono" value={draft.kind} onChange={(e) => update({ kind: e.target.value as RelationKind })}>
           {EDITABLE_KINDS.map((k) => (
-            <option key={k} value={k}>{`${core.rewriteArrow(rel.arrow, k).padEnd(6, '\u2007')} ${kindLabel(k)}`}</option>
+            <option key={k} value={k}>{`${core.rewriteArrow(rel.arrow, k).padEnd(6, '\u2007')} ${RELATION_NAMES[k]}`}</option>
           ))}
         </select>
       </div>
