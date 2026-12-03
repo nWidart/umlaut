@@ -4,7 +4,7 @@ import {
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
 import fixture from '../../fixtures/library.puml?raw';
-import { MENUS, actionForKey, buildMenu, hintOf, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { MENUS, actionForKey, buildMenu, hintOf, isMac, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
@@ -558,9 +558,10 @@ function Workspace() {
               onNodesChange={onNodesChange}
               onNodeDrag={onNodeDrag}
               onNodeDragStop={onNodeDragStop}
-              onNodeClick={(_, n) => {
+              onNodeClick={(e, n) => {
                 setSelectedEdge(null);
-                if (n.type === 'element') select((n as ElementNode).data.el.range);
+                // ⌘/Ctrl-click adds to the selection; moving the editor cursor would collapse it.
+                if (n.type === 'element' && !(e.metaKey || e.ctrlKey)) select((n as ElementNode).data.el.range);
               }}
               onNodeMouseEnter={(_, n) => { if (n.type === 'element') setHovered(n.id); }}
               onNodeMouseLeave={() => setHovered(null)}
@@ -596,6 +597,8 @@ function Workspace() {
               connectionMode={ConnectionMode.Loose}
               zoomOnDoubleClick={false}
               deleteKeyCode={null}
+              // Same platform test as the shortcuts (xyflow's own reads the user agent).
+              multiSelectionKeyCode={isMac ? 'Meta' : 'Control'}
               minZoom={0.1}
               proOptions={{ hideAttribution: false }}
             >
