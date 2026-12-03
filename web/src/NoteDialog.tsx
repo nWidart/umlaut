@@ -3,6 +3,7 @@ import * as core from './core';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import type { Model } from './model';
 import { sequence, type Step } from './textEdits';
+import { TextArea, TextInput } from './TextInput';
 
 export type NoteRequest =
   | { mode: 'edit'; id: string }
@@ -88,7 +89,7 @@ export function NoteDialog({ request, model: liveModel, getText, onSave, onClose
     >
       <div className="field">
         <label htmlFor={`${id}-text`}>Text</label>
-        <textarea
+        <TextArea
           id={`${id}-text`}
           ref={textArea}
           rows={4}
@@ -124,7 +125,7 @@ export function NoteDialog({ request, model: liveModel, getText, onSave, onClose
       )}
       {!attached && sections.has('alias') && (
         <Section name="alias" label="Alias" htmlFor={`${id}-alias`} onRemove={() => { update({ alias: initial.attach ? null : initial.alias }); sections.hide('alias'); }}>
-          <input
+          <TextInput
             id={`${id}-alias`}
             className="mono"
             value={draft.alias ?? ''}

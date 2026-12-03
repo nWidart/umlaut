@@ -3,6 +3,7 @@ import * as core from './core';
 import { EditorDialog, PackageOptions, join, shortName, useSections } from './EditorDialog';
 import type { Model } from './model';
 import { sequence, type Step } from './textEdits';
+import { TextInput } from './TextInput';
 
 export type PackageDialogRequest =
   /** `classes`: declared elements to move into the new package. `anchor` places an empty one. */
@@ -131,7 +132,7 @@ export function PackageDialog({ request, model: liveModel, getText, onSave, onCl
     >
       <div className="field">
         <label htmlFor={`${fieldId}-name`}>Name</label>
-        <input
+        <TextInput
           id={`${fieldId}-name`}
           ref={nameInput}
           className="mono"
