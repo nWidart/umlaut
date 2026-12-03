@@ -35,9 +35,12 @@ declare global {
   }
 }
 
+/** The sample diagram, which a fresh browser finds in its library (src/browserLibrary.ts). */
+export const SAMPLE_URL = '/#/edit/Library%20example.puml';
+
 /** Opens the app on the sample diagram, or on `source` when given. */
 export async function open(page: Page, source?: string) {
-  await page.goto('/');
+  await page.goto(SAMPLE_URL);
   await page.waitForFunction(() => window.__umlaut?.ready());
   if (source !== undefined) {
     // The app re-parses the text after a short pause, so until then the sample's model (and its

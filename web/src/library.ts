@@ -1,0 +1,100 @@
+// The diagram library: folders and diagrams, addressed by paths relative to the library with `/`
+// between names. The desktop app keeps it in a folder on disk (desktop/src-tauri/src/library.rs);
+// the browser keeps it in IndexedDB (browserLibrary.ts). Both behave the same as seen from here.
+
+export interface LibraryEntry {
+  path: string;
+  kind: 'folder' | 'diagram';
+  /** Milliseconds since the epoch. */
+  modified: number;
+  created: number;
+  /** Diagrams only; null when too large to load with the list. */
+  text: string | null;
+}
+
+export interface Listing {
+  /** Where the library lives, for display (a folder on disk), or null in the browser. */
+  root: string | null;
+  entries: LibraryEntry[];
+  starred: string[];
+}
+
+/** Every method rejects with a message for the user when it fails. */
+export interface Library {
+  list(): Promise<Listing>;
+  createFolder(path: string): Promise<void>;
+  /** Creates an empty diagram named after `name` (numbered if taken); returns its path. */
+  createDiagram(folder: string, name: string): Promise<string>;
+  /** Renames or moves; never replaces an existing entry. */
+  rename(from: string, to: string): Promise<void>;
+  remove(path: string): Promise<void>;
+  setStarred(path: string, starred: boolean): Promise<void>;
+  /** Removing moves to the system trash (desktop) rather than deleting for good (browser). */
+  readonly trash: boolean;
+  /** Lets the user pick another library folder; resolves true when it changed. Desktop only. */
+  changeLocation?(): Promise<boolean>;
+}
+
+export const BLANK = '@startuml\n\n@enduml\n';
+export const EXTENSIONS = ['puml', 'plantuml', 'pu', 'iuml', 'wsd'];
+
+export const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+export const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+export const isInside = (path: string, folder: string) => !folder || path.startsWith(`${folder}/`);
+
+/** File name without its PlantUML extension: what the library shows as a diagram's name. */
+export function displayName(path: string): string {
+  const name = baseName(path);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && EXTENSIONS.includes(name.slice(dot + 1).toLowerCase()) ? name.slice(0, dot) : name;
+}
+
+/** The extension (with its dot) a renamed diagram keeps. */
+export function extensionOf(path: string): string {
+  const name = baseName(path);
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(dot) : '';
+}
+
+/** Why `name` cannot name a folder or diagram, or null. Mirrors library.rs. */
+export function nameError(name: string): string | null {
+  if (!name.trim()) return 'Enter a name.';
+  if (name.startsWith('.')) return 'A name cannot start with a dot.';
+  if (/[/\\:\0]/.test(name)) return 'A name cannot contain / \\ or :';
+  return null;
+}
+
+/** Why `path` cannot name a folder or diagram (the first bad name in it), or null. */
+export const pathError = (path: string) => path.split('/').map(nameError).find(Boolean) ?? null;
+
+export type SortKey = 'modified' | 'name' | 'created';
+export const SORTS: { key: SortKey; label: string }[] = [
+  { key: 'modified', label: 'Last modified' },
+  { key: 'name', label: 'Name' },
+  { key: 'created', label: 'Date created' },
+];
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** Names A to Z, dates newest first. */
+export function sortEntries<T extends LibraryEntry>(entries: T[], key: SortKey): T[] {
+  const byName = (a: T, b: T) => collator.compare(displayName(a.path), displayName(b.path));
+  return [...entries].sort((a, b) => (key === 'name' ? byName(a, b) : b[key] - a[key] || byName(a, b)));
+}
+
+/** Whether a diagram's name or text contains every word of `query`, ignoring case. */
+export function matches(entry: LibraryEntry, query: string): boolean {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = `${displayName(entry.path)}\n${entry.text ?? ''}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+}
+
+/** A path for a copy of `name` in `folder` that no entry uses: "name", "name 2", … */
+export function freeName(taken: Iterable<string>, folder: string, name: string, ext = ''): string {
+  const used = new Set([...taken].map((p) => p.toLowerCase()));
+  for (let n = 1; ; n++) {
+    const path = joinPath(folder, `${n === 1 ? name : `${name} ${n}`}${ext}`);
+    if (!used.has(path.toLowerCase())) return path;
+  }
+}

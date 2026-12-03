@@ -13,6 +13,10 @@ import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
 
+/** Whether keys typed at `t` go into a text field. */
+export const isTyping = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+
 /** What the app can do, implemented in App.tsx. Actions call these; they never edit text themselves. */
 export interface AppCommands extends Interaction {
   /** Runs core edits as one undoable step (a refusal is shown as a toast). */

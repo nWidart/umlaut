@@ -1,0 +1,742 @@
+// The library: every saved diagram, by folder, with search, stars and sorting. Opening a diagram
+// hands it to the host, which shows it in the editor.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { isTyping } from './actions';
+import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
+import type { Host } from './host';
+import {
+  SORTS, baseName, displayName, extensionOf, isInside, joinPath, matches, nameError, parentOf, sortEntries,
+  type LibraryEntry, type Listing, type SortKey,
+} from './library';
+import { Thumbnail, usePreview, type Preview } from './Thumbnail';
+import { useToast } from './toast';
+
+type Scope = { kind: 'all' } | { kind: 'starred' } | { kind: 'folder'; path: string };
+type View = 'grid' | 'list';
+type Dialog =
+  | { kind: 'new-diagram'; folder: string }
+  | { kind: 'new-folder'; parent: string }
+  | { kind: 'rename'; entry: LibraryEntry }
+  | { kind: 'move'; entry: LibraryEntry }
+  | { kind: 'delete'; entry: LibraryEntry };
+
+const DRAG_TYPE = 'application/x-umlaut-path';
+
+/** A per-viewer setting, kept across visits when the browser allows it. */
+function useStored<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const v = localStorage.getItem(`umlaut.library.${key}`);
+      return allowed.includes(v as T) ? (v as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const set = useCallback((v: T) => {
+    setValue(v);
+    try { localStorage.setItem(`umlaut.library.${key}`, v); } catch { /* not kept */ }
+  }, [key]);
+  return [value, set];
+}
+
+/** Where the library was left, so coming back from a diagram returns there. */
+let lastScope: Scope = { kind: 'all' };
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
+
+/** "just now", "5 minutes ago", "yesterday", then a date. */
+function when(ms: number, now = Date.now()): string {
+  const s = Math.round((ms - now) / 1000);
+  if (s > -45) return 'just now';
+  if (s > -3600) return relative.format(Math.round(s / 60), 'minute');
+  if (s > -86400) return relative.format(Math.round(s / 3600), 'hour');
+  if (s > -7 * 86400) return relative.format(Math.round(s / 86400), 'day');
+  return dateFormat.format(ms);
+}
+const exactly = (ms: number) => `${dateFormat.format(ms)}, ${timeFormat.format(ms)}`;
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const movedMessage = (path: string, target: string) =>
+  `Moved “${displayName(path)}” to ${target ? `“${baseName(target)}”` : 'the top level'}.`;
+
+export function LibraryPage({ host }: { host: Host }) {
+  const lib = host.library;
+  const [listing, setListing] = useState<Listing | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [scope, setScopeState] = useState<Scope>(lastScope);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useStored<SortKey>('sort', SORTS.map((s) => s.key), 'modified');
+  const [view, setView] = useStored<View>('view', ['grid', 'list'], 'grid');
+  const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [toast, showToast] = useToast();
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+
+  const setScope = (s: Scope) => {
+    lastScope = s;
+    setScopeState(s);
+    setQuery('');
+  };
+
+  const reload = useCallback(async () => {
+    try {
+      setListing(await lib.list());
+      setLoadError(null);
+    } catch (e) {
+      setLoadError(String(e));
+    }
+  }, [lib]);
+
+  useEffect(() => {
+    void reload();
+    // Other programs may change the folder while the app is in the background.
+    const onFocus = () => void reload();
+    addEventListener('focus', onFocus);
+    return () => removeEventListener('focus', onFocus);
+  }, [reload]);
+
+  /** Runs a change to the library, then shows the library as it is now. */
+  const change = useCallback(async (task: () => Promise<unknown>, done?: string) => {
+    try {
+      await task();
+      if (done) showToast(done);
+    } catch (e) {
+      showToast(String(e));
+    }
+    await reload();
+  }, [reload, showToast]);
+
+  const entries = useMemo(() => listing?.entries ?? [], [listing]);
+  const starred = useMemo(() => new Set(listing?.starred ?? []), [listing]);
+  const folders = useMemo(() => sortEntries(entries.filter((e) => e.kind === 'folder'), 'name'), [entries]);
+  const diagrams = useMemo(() => entries.filter((e) => e.kind === 'diagram'), [entries]);
+  /** Subfolders by parent, and how many diagrams each folder holds (with its subfolders). */
+  const { children, counts } = useMemo(() => {
+    const children = new Map<string, LibraryEntry[]>();
+    for (const f of folders) children.set(parentOf(f.path), [...(children.get(parentOf(f.path)) ?? []), f]);
+    const counts = new Map<string, number>();
+    for (const d of diagrams) {
+      for (let p = parentOf(d.path); p; p = parentOf(p)) counts.set(p, (counts.get(p) ?? 0) + 1);
+    }
+    return { children, counts };
+  }, [folders, diagrams]);
+  const countIn = (p: string) => counts.get(p) ?? 0;
+
+  // A folder deleted or renamed elsewhere: back to everything.
+  const current: Scope = scope.kind === 'folder' && scope.path && listing && !folders.some((f) => f.path === scope.path) ? { kind: 'all' } : scope;
+  const folder = current.kind === 'folder' ? current.path : null;
+  const searching = query.trim() !== '';
+
+  const shownDiagrams = useMemo(() => {
+    const inScope = (e: LibraryEntry) => {
+      switch (current.kind) {
+        case 'all': return true;
+        case 'starred': return starred.has(e.path);
+        // A search looks in subfolders too.
+        case 'folder': return searching ? isInside(e.path, folder!) : parentOf(e.path) === folder;
+      }
+    };
+    return sortEntries(diagrams.filter((e) => inScope(e) && (!searching || matches(e, query))), sort);
+  }, [diagrams, current.kind, folder, starred, searching, query, sort]);
+  const shownFolders = folder !== null && !searching ? children.get(folder) ?? [] : [];
+
+  const open = (e: LibraryEntry) => (e.kind === 'folder' ? setScope({ kind: 'folder', path: e.path }) : host.openDiagram(e.path));
+  /** Shows the star at once; only a failure re-reads the library. */
+  const toggleStar = (e: LibraryEntry) => {
+    const on = !starred.has(e.path);
+    setListing((l) => l && { ...l, starred: on ? [...l.starred, e.path] : l.starred.filter((s) => s !== e.path) });
+    lib.setStarred(e.path, on).catch((err) => { showToast(String(err)); void reload(); });
+  };
+  const remove = (e: LibraryEntry) =>
+    lib.trash
+      ? change(() => lib.remove(e.path), `Moved “${displayName(e.path)}” to the Trash.`)
+      : setDialog({ kind: 'delete', entry: e });
+  const moveTo = (e: LibraryEntry, target: string) => {
+    if (parentOf(e.path) !== target) void change(() => lib.rename(e.path, joinPath(target, baseName(e.path))), movedMessage(e.path, target));
+  };
+
+  const menuFor = (e: LibraryEntry): MenuItem[] => [
+    { label: 'Open', action: () => open(e) },
+    ...(e.kind === 'diagram' ? [{ label: starred.has(e.path) ? 'Remove star' : 'Star', action: () => toggleStar(e) }] : []),
+    { separator: true },
+    { label: 'Rename…', action: () => setDialog({ kind: 'rename', entry: e }) },
+    { label: 'Move to…', action: () => setDialog({ kind: 'move', entry: e }), disabled: !folders.length && !parentOf(e.path) },
+    { separator: true },
+    { label: lib.trash ? 'Move to Trash' : 'Delete…', danger: true, action: () => void remove(e) },
+  ];
+  const showMenu = (e: LibraryEntry, x: number, y: number) => setMenu({ x, y, title: displayName(e.path), items: menuFor(e) });
+  const menuProps = (e: LibraryEntry) => ({
+    onContextMenu: (ev: MouseEvent) => { ev.preventDefault(); showMenu(e, ev.clientX, ev.clientY); },
+  });
+
+  // "/" or ⌘F focuses the search field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key === '/' && !isTyping(e.target)) || (e.key === 'f' && (e.metaKey || e.ctrlKey))) {
+        if (dialog || menu) return;
+        e.preventDefault();
+        search.current?.focus();
+        search.current?.select();
+      }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [dialog, menu]);
+
+  // Drag a diagram or folder onto a folder to move it there.
+  const dragProps = (e: LibraryEntry) => ({
+    draggable: true,
+    onDragStart: (ev: DragEvent) => {
+      ev.dataTransfer.setData(DRAG_TYPE, e.path);
+      ev.dataTransfer.effectAllowed = 'move';
+    },
+  });
+  const dropProps = (target: string) => ({
+    onDragOver: (ev: DragEvent) => {
+      if (!ev.dataTransfer.types.includes(DRAG_TYPE)) return;
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = 'move';
+      setDropTarget(target);
+    },
+    onDragLeave: () => setDropTarget((t) => (t === target ? null : t)),
+    onDrop: (ev: DragEvent) => {
+      ev.preventDefault();
+      setDropTarget(null);
+      const e = entries.find((x) => x.path === ev.dataTransfer.getData(DRAG_TYPE));
+      if (e) moveTo(e, target);
+    },
+    'data-drop': dropTarget === target ? '' : undefined,
+  });
+
+  const title = current.kind === 'all' ? 'All diagrams' : current.kind === 'starred' ? 'Starred' : folder === '' ? 'Library' : null;
+  const newIn = folder ?? '';
+
+  const tree = (parent: string, depth: number): ReactNode =>
+    (children.get(parent) ?? []).map((f) => {
+      const hasKids = children.has(f.path);
+      const isOpen = !collapsed.has(f.path);
+      return (
+        <li key={f.path} role="treeitem" aria-expanded={hasKids ? isOpen : undefined} aria-selected={folder === f.path}>
+          <div className="nav-row" style={{ paddingLeft: 8 + depth * 14 }}>
+            {hasKids ? (
+              <button
+                className="twisty"
+                aria-label={isOpen ? `Collapse ${baseName(f.path)}` : `Expand ${baseName(f.path)}`}
+                onClick={() => setCollapsed((c) => { const n = new Set(c); if (isOpen) n.add(f.path); else n.delete(f.path); return n; })}
+              >
+                <Chevron open={isOpen} />
+              </button>
+            ) : <span className="twisty" />}
+            <button
+              className={`nav-item${folder === f.path ? ' current' : ''}`}
+              onClick={() => setScope({ kind: 'folder', path: f.path })}
+              {...menuProps(f)}
+              {...dragProps(f)}
+              {...dropProps(f.path)}
+            >
+              <FolderIcon />
+              <span className="nav-label">{baseName(f.path)}</span>
+              <span className="nav-count">{countIn(f.path) || ''}</span>
+            </button>
+          </div>
+          {hasKids && isOpen && <ul role="group">{tree(f.path, depth + 1)}</ul>}
+        </li>
+      );
+    });
+
+  const empty = !shownDiagrams.length && !shownFolders.length;
+
+  /** Does what a dialog asks; resolves with the error to show in it, or null once it closes. */
+  const submitDialog = async (d: Dialog, value: string): Promise<string | null> => {
+    try {
+      switch (d.kind) {
+        case 'new-diagram':
+          host.openDiagram(await lib.createDiagram(d.folder, value));
+          return null; // the editor replaces the library
+        case 'new-folder':
+          await lib.createFolder(joinPath(d.parent, value));
+          setCollapsed((c) => { const n = new Set(c); n.delete(d.parent); return n; });
+          break;
+        case 'rename': {
+          const from = d.entry.path;
+          const to = joinPath(parentOf(from), d.entry.kind === 'diagram' ? value + extensionOf(from) : value);
+          await lib.rename(from, to);
+          // Inside the renamed folder: follow it.
+          if (folder !== null && (folder === from || isInside(folder, from))) setScope({ kind: 'folder', path: to + folder.slice(from.length) });
+          break;
+        }
+        case 'move':
+          await lib.rename(d.entry.path, joinPath(value, baseName(d.entry.path)));
+          showToast(movedMessage(d.entry.path, value));
+          break;
+        case 'delete':
+          await lib.remove(d.entry.path);
+          showToast(`Deleted “${displayName(d.entry.path)}”.`);
+          break;
+      }
+    } catch (e) {
+      return String(e);
+    }
+    setDialog(null);
+    void reload();
+    return null;
+  };
+
+  return (
+    <div className="library">
+      <nav className="lib-side" aria-label="Library">
+        <div className="lib-brand">umlaut</div>
+        <ul className="nav-list">
+          <li>
+            <button className={`nav-item${current.kind === 'all' ? ' current' : ''}`} onClick={() => setScope({ kind: 'all' })}>
+              <GridIcon /><span className="nav-label">All diagrams</span><span className="nav-count">{diagrams.length || ''}</span>
+            </button>
+          </li>
+          <li>
+            <button className={`nav-item${current.kind === 'starred' ? ' current' : ''}`} onClick={() => setScope({ kind: 'starred' })}>
+              <StarIcon filled={false} /><span className="nav-label">Starred</span><span className="nav-count">{starred.size || ''}</span>
+            </button>
+          </li>
+        </ul>
+        <div className="nav-head">
+          <span>Folders</span>
+          <button className="icon-btn" aria-label="New folder" title="New folder" onClick={() => setDialog({ kind: 'new-folder', parent: newIn })}>
+            <PlusIcon />
+          </button>
+        </div>
+        <ul className="nav-list nav-tree" role="tree" aria-label="Folders">
+          <li role="treeitem" aria-selected={folder === ''}>
+            <div className="nav-row" style={{ paddingLeft: 8 }}>
+              <span className="twisty" />
+              <button className={`nav-item${folder === '' ? ' current' : ''}`} onClick={() => setScope({ kind: 'folder', path: '' })} {...dropProps('')}>
+                <LibraryIcon /><span className="nav-label">Library</span>
+              </button>
+            </div>
+            <ul role="group">{tree('', 1)}</ul>
+          </li>
+        </ul>
+        <div className="lib-location">
+          {listing?.root ? (
+            <>
+              <span className="loc-path" title={listing.root}>{listing.root}</span>
+              {lib.changeLocation && <button className="link-btn" onClick={() => void change(async () => { if (await lib.changeLocation!()) setScope({ kind: 'all' }); })}>Change…</button>}
+            </>
+          ) : (
+            <span>Saved in this browser</span>
+          )}
+        </div>
+      </nav>
+
+      <main className="lib-main">
+        <header className="lib-head">
+          <div className="lib-title">
+            {title ? <h1>{title}</h1> : (
+              <h1 className="crumbs">
+                <button className="crumb" onClick={() => setScope({ kind: 'folder', path: '' })} {...dropProps('')}>Library</button>
+                {folder!.split('/').filter(Boolean).map((name, i, all) => {
+                  const p = all.slice(0, i + 1).join('/');
+                  return (
+                    <span key={p} className="crumb-part">
+                      <span className="crumb-sep" aria-hidden="true">/</span>
+                      {i === all.length - 1 ? <span aria-current="page">{name}</span> : <button className="crumb" onClick={() => setScope({ kind: 'folder', path: p })} {...dropProps(p)}>{name}</button>}
+                    </span>
+                  );
+                })}
+              </h1>
+            )}
+            <p className="lib-sub">
+              {listing && (searching
+                ? `${plural(shownDiagrams.length, 'result')} for “${query.trim()}”`
+                : [shownFolders.length && plural(shownFolders.length, 'folder'), plural(shownDiagrams.length, 'diagram')].filter(Boolean).join(', '))}
+            </p>
+          </div>
+          <div className="lib-actions">
+            {folder !== null && <button className="btn" onClick={() => setDialog({ kind: 'new-folder', parent: folder })}><FolderIcon />New folder</button>}
+            <button className="btn primary" onClick={() => setDialog({ kind: 'new-diagram', folder: newIn })}><PlusIcon />New diagram</button>
+          </div>
+        </header>
+
+        <div className="lib-bar">
+          <label className="search">
+            <SearchIcon />
+            <input
+              ref={search}
+              type="search"
+              placeholder={current.kind === 'folder' && folder ? `Search in ${baseName(folder)}` : current.kind === 'starred' ? 'Search starred' : 'Search diagrams and classes'}
+              aria-label="Search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); } }}
+            />
+            <kbd>/</kbd>
+          </label>
+          <span className="spacer" />
+          <label className="sort">
+            <span>Sort by</span>
+            <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+              {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
+          </label>
+          <div className="segmented" role="group" aria-label="View">
+            <button aria-pressed={view === 'grid'} aria-label="Grid" title="Grid" onClick={() => setView('grid')}><GridIcon /></button>
+            <button aria-pressed={view === 'list'} aria-label="List" title="List" onClick={() => setView('list')}><ListIcon /></button>
+          </div>
+        </div>
+
+        <div className="lib-content">
+          {loadError ? (
+            <div className="lib-empty">
+              <h2>The library could not be opened</h2>
+              <p>{loadError}</p>
+              <div className="lib-empty-actions">
+                <button className="btn" onClick={() => void reload()}>Try again</button>
+                {lib.changeLocation && <button className="btn" onClick={() => void change(() => lib.changeLocation!())}>Choose another folder…</button>}
+              </div>
+            </div>
+          ) : !listing ? null : empty ? (
+            <EmptyState
+              searching={searching}
+              query={query}
+              scope={current}
+              onNew={() => setDialog({ kind: 'new-diagram', folder: newIn })}
+              onClear={() => setQuery('')}
+            />
+          ) : view === 'grid' ? (
+            <>
+              {shownFolders.length > 0 && (
+                <section aria-label="Folders">
+                  <ul className="folder-grid">
+                    {shownFolders.map((f) => (
+                      <li key={f.path}>
+                        <button
+                          className="folder-tile"
+                          onClick={() => open(f)}
+                          {...menuProps(f)}
+                          {...dragProps(f)}
+                          {...dropProps(f.path)}
+                        >
+                          <FolderIcon />
+                          <span className="folder-name">{baseName(f.path)}</span>
+                          <span className="folder-count">{plural(countIn(f.path), 'diagram')}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {shownDiagrams.length > 0 && (
+                <section aria-label="Diagrams">
+                  <ul className="card-grid">
+                    {shownDiagrams.map((d) => (
+                      <DiagramCard
+                        key={d.path}
+                        entry={d}
+                        starred={starred.has(d.path)}
+                        showFolder={folder === null || searching}
+                        sort={sort}
+                        onOpen={() => open(d)}
+                        onStar={() => toggleStar(d)}
+                        onMenu={(x, y) => showMenu(d, x, y)}
+                        drag={dragProps(d)}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </>
+          ) : (
+            <table className="lib-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="col-name">Name</th>
+                  <th scope="col">Folder</th>
+                  <th scope="col" className="col-num">Classes</th>
+                  <th scope="col">{sort === 'created' ? 'Created' : 'Modified'}</th>
+                  <th scope="col"><span className="visually-hidden">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {shownFolders.map((f) => (
+                  <tr key={f.path} {...dropProps(f.path)} {...menuProps(f)}>
+                    <td className="col-name">
+                      <button className="row-open" onClick={() => open(f)} {...dragProps(f)}><FolderIcon /><span>{baseName(f.path)}</span></button>
+                    </td>
+                    <td className="muted-cell">{parentOf(f.path) || '—'}</td>
+                    <td className="col-num muted-cell">{plural(countIn(f.path), 'diagram')}</td>
+                    <td className="muted-cell" title={exactly(f.modified)}>{when(f.modified)}</td>
+                    <td className="col-actions"><MoreButton name={baseName(f.path)} onMenu={(x, y) => showMenu(f, x, y)} /></td>
+                  </tr>
+                ))}
+                {shownDiagrams.map((d) => (
+                  <DiagramRow
+                    key={d.path}
+                    entry={d}
+                    starred={starred.has(d.path)}
+                    sort={sort}
+                    onOpen={() => open(d)}
+                    onStar={() => toggleStar(d)}
+                    onMenu={(x, y) => showMenu(d, x, y)}
+                    drag={dragProps(d)}
+                  />
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+        {toast && <div className="toast" role="status">{toast}</div>}
+      </main>
+
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {dialog && (
+        <LibraryDialog
+          dialog={dialog}
+          folders={folders}
+          onClose={() => setDialog(null)}
+          onSubmit={(value) => submitDialog(dialog, value)}
+        />
+      )}
+    </div>
+  );
+}
+
+interface ItemProps {
+  entry: LibraryEntry;
+  starred: boolean;
+  sort: SortKey;
+  onOpen(): void;
+  onStar(): void;
+  onMenu(x: number, y: number): void;
+  drag: { draggable: boolean; onDragStart(e: DragEvent): void };
+}
+
+/** What a card and a row both show: the preview (drawn once on screen), name and time. */
+function useItem<T extends HTMLElement>({ entry, sort, onMenu }: ItemProps) {
+  const ref = useRef<T>(null);
+  return {
+    ref,
+    preview: usePreview(entry.path, entry.text, ref),
+    time: sort === 'created' ? entry.created : entry.modified,
+    name: displayName(entry.path),
+    onContextMenu: (e: MouseEvent) => { e.preventDefault(); onMenu(e.clientX, e.clientY); },
+  };
+}
+
+/** "3 errors" or "12 classes"; null while the preview is not drawn or for an empty diagram. */
+function summary(preview: Preview | null | undefined): string | null {
+  if (!preview) return null;
+  if (preview.errors) return plural(preview.errors, 'error');
+  return preview.count ? plural(preview.count, 'class', 'classes') : null;
+}
+
+function DiagramCard(props: ItemProps & { showFolder: boolean }) {
+  const { entry, starred, showFolder, sort, onOpen, onStar, onMenu, drag } = props;
+  const { ref, preview, time, name, onContextMenu } = useItem<HTMLLIElement>(props);
+  const badge = summary(preview);
+  return (
+    <li ref={ref} className="card" onContextMenu={onContextMenu} {...drag}>
+      <button className="card-open" onClick={onOpen} aria-label={`Open ${name}`}>
+        <Thumbnail preview={preview} />
+      </button>
+      <div className="card-body">
+        <div className="card-text">
+          <span className="card-name" title={entry.path}>{name}</span>
+          <span className="card-meta">
+            {showFolder && parentOf(entry.path) && <span className="card-folder"><FolderIcon />{baseName(parentOf(entry.path))}</span>}
+            <span title={exactly(time)}>{sort === 'created' ? `Created ${when(time)}` : `Edited ${when(time)}`}</span>
+          </span>
+        </div>
+        <StarButton name={name} starred={starred} onClick={onStar} />
+        <MoreButton name={name} onMenu={onMenu} />
+      </div>
+      {badge && <span className={`card-badge${preview?.errors ? ' error' : ''}`}>{badge}</span>}
+    </li>
+  );
+}
+
+function DiagramRow(props: ItemProps) {
+  const { entry, starred, onOpen, onStar, onMenu, drag } = props;
+  const { ref, preview, time, name, onContextMenu } = useItem<HTMLTableRowElement>(props);
+  return (
+    <tr ref={ref} onContextMenu={onContextMenu}>
+      <td className="col-name">
+        <button className="row-open" onClick={onOpen} {...drag}><DiagramIcon /><span>{name}</span></button>
+      </td>
+      <td className="muted-cell">{parentOf(entry.path) || '—'}</td>
+      <td className="col-num">{preview?.errors ? <span className="error-text">{summary(preview)}</span> : preview ? preview.count : '—'}</td>
+      <td className="muted-cell" title={exactly(time)}>{when(time)}</td>
+      <td className="col-actions">
+        <StarButton name={name} starred={starred} onClick={onStar} />
+        <MoreButton name={name} onMenu={onMenu} />
+      </td>
+    </tr>
+  );
+}
+
+function StarButton({ name, starred, onClick }: { name: string; starred: boolean; onClick(): void }) {
+  return (
+    <button className={`icon-btn star${starred ? ' on' : ''}`} aria-pressed={starred} aria-label={`Star ${name}`} title={starred ? 'Remove star' : 'Star'} onClick={onClick}>
+      <StarIcon filled={starred} />
+    </button>
+  );
+}
+
+function MoreButton({ name, onMenu }: { name: string; onMenu(x: number, y: number): void }) {
+  return (
+    <button
+      className="icon-btn more"
+      aria-label={`More actions for ${name}`}
+      aria-haspopup="menu"
+      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onMenu(r.right - 200, r.bottom + 4); }}
+    >
+      <MoreIcon />
+    </button>
+  );
+}
+
+function EmptyState({ searching, query, scope, onNew, onClear }: { searching: boolean; query: string; scope: Scope; onNew(): void; onClear(): void }) {
+  if (searching) {
+    return (
+      <div className="lib-empty">
+        <h2>No diagrams match “{query.trim()}”</h2>
+        <p>Search looks at diagram names and their text, such as class and package names.</p>
+        <div className="lib-empty-actions"><button className="btn" onClick={onClear}>Clear search</button></div>
+      </div>
+    );
+  }
+  if (scope.kind === 'starred') {
+    return (
+      <div className="lib-empty">
+        <h2>No starred diagrams</h2>
+        <p>Star the diagrams you work on most to find them here.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="lib-empty">
+      <h2>{scope.kind === 'folder' && scope.path ? 'This folder is empty' : 'No diagrams yet'}</h2>
+      <p>Create a class diagram, or drag one here from another folder.</p>
+      <div className="lib-empty-actions"><button className="btn primary" onClick={onNew}><PlusIcon />New diagram</button></div>
+    </div>
+  );
+}
+
+/** The small dialogs: name a new diagram or folder, rename, move, confirm a deletion. */
+function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
+  dialog: Dialog;
+  folders: LibraryEntry[];
+  onClose(): void;
+  /** Resolves with an error to show, or null when done. */
+  onSubmit(value: string): Promise<string | null>;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const initial =
+    dialog.kind === 'new-diagram' ? 'Untitled'
+    : dialog.kind === 'rename' ? displayName(dialog.entry.path)
+    : dialog.kind === 'move' ? parentOf(dialog.entry.path)
+    : '';
+  const [value, setValue] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useLayoutEffect(() => {
+    ref.current?.showModal();
+    input.current?.select();
+  }, []);
+
+  const named = dialog.kind !== 'move' && dialog.kind !== 'delete';
+  const problem = named ? nameError(value) : null;
+  const unchanged = (dialog.kind === 'rename' || dialog.kind === 'move') && value === initial;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || problem || unchanged) return;
+    setBusy(true);
+    const err = await onSubmit(value.trim() === value ? value : value.trim());
+    setBusy(false);
+    if (err) setError(err);
+  };
+
+  const entry = 'entry' in dialog ? dialog.entry : null;
+  const heading = {
+    'new-diagram': 'New diagram',
+    'new-folder': 'New folder',
+    rename: `Rename ${entry?.kind}`,
+    move: `Move “${entry && displayName(entry.path)}”`,
+    delete: `Delete “${entry && displayName(entry.path)}”?`,
+  }[dialog.kind];
+  const confirm = { 'new-diagram': 'Create', 'new-folder': 'Create', rename: 'Rename', move: 'Move', delete: 'Delete' }[dialog.kind];
+
+  // Where an entry may move: the top level or any folder but itself and its own subfolders.
+  const targets = dialog.kind === 'move'
+    ? ['', ...folders.map((f) => f.path)].filter((p) => dialog.entry.kind !== 'folder' || (p !== dialog.entry.path && !isInside(p, dialog.entry.path)))
+    : [];
+
+  return (
+    <dialog ref={ref} className="editor-dialog lib-dialog" onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}>
+      <form onSubmit={submit}>
+        <div className="dialog-head"><h1>{heading}</h1></div>
+        {named && (
+          <div className="field">
+            <label htmlFor="lib-name">Name</label>
+            <input
+              id="lib-name"
+              ref={input}
+              value={value}
+              autoComplete="off"
+              spellCheck={false}
+              aria-invalid={!!(error || (problem && value !== initial))}
+              onChange={(e) => { setValue(e.target.value); setError(null); }}
+            />
+            {dialog.kind === 'rename' && dialog.entry.kind === 'diagram' && <p className="field-note">The file keeps its {extensionOf(dialog.entry.path)} extension.</p>}
+          </div>
+        )}
+        {dialog.kind === 'move' && (
+          <div className="field">
+            <label htmlFor="lib-target">Folder</label>
+            <select id="lib-target" value={value} onChange={(e) => { setValue(e.target.value); setError(null); }}>
+              {targets.map((p) => <option key={p} value={p}>{p ? p.split('/').join(' / ') : 'Library (top level)'}</option>)}
+            </select>
+          </div>
+        )}
+        {dialog.kind === 'delete' && (
+          <p className="dialog-text">
+            {dialog.entry.kind === 'folder'
+              ? 'The folder and every diagram in it will be deleted from this browser. This cannot be undone.'
+              : 'The diagram will be deleted from this browser. This cannot be undone.'}
+          </p>
+        )}
+        <p className="dialog-error" role="alert">{error ?? (problem && value !== initial ? problem : '')}</p>
+        <div className="dialog-foot">
+          <button type="button" onClick={onClose}>Cancel</button>
+          <button type="submit" className={dialog.kind === 'delete' ? 'danger-solid' : 'primary'} disabled={busy || !!problem || unchanged}>{confirm}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+// Icons: 16px, drawn with the current text colour.
+const Svg = ({ children, size = 16 }: { children: ReactNode; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {children}
+  </svg>
+);
+const FolderIcon = () => <Svg><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" /></Svg>;
+const LibraryIcon = () => <Svg><path d="M2.5 3h4v10h-4zM6.5 3h4v10h-4zM11 3.6l2.6-.6 1.9 9.5-2.6.6z" /></Svg>;
+const GridIcon = () => <Svg><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></Svg>;
+const ListIcon = () => <Svg><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" /></Svg>;
+const PlusIcon = () => <Svg><path d="M8 3v10M3 8h10" /></Svg>;
+const SearchIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></Svg>;
+const MoreIcon = () => <Svg><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></Svg>;
+const DiagramIcon = () => <Svg><rect x="2" y="2.5" width="6" height="4.5" rx=".8" /><rect x="8" y="9" width="6" height="4.5" rx=".8" /><path d="M5 7v4h3" /></Svg>;
+const Chevron = ({ open }: { open: boolean }) => <Svg size={12}><path d={open ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></Svg>;
+const StarIcon = ({ filled }: { filled: boolean }) => (
+  <Svg>
+    <path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z" fill={filled ? 'currentColor' : 'none'} />
+  </Svg>
+);

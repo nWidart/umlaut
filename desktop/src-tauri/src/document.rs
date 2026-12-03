@@ -109,7 +109,7 @@ pub fn display_name(path: &Path) -> String {
 }
 
 /// Editor text (LF) and whether the file uses CRLF, judged by its first line ending.
-fn to_editor(raw: &str) -> (String, bool) {
+pub fn to_editor(raw: &str) -> (String, bool) {
     match raw.find('\n') {
         Some(i) if i > 0 && raw.as_bytes()[i - 1] == b'\r' => (raw.replace("\r\n", "\n"), true),
         _ => (raw.to_owned(), false),
