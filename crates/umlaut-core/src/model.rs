@@ -387,7 +387,35 @@ pub struct Model {
     pub decl_names: Vec<Ref>,
 }
 
+/// How editors address a relation across edits: where its text starts (byte offset; an editor
+/// maps it through its own changes) and its two ends, which check that the text there is still
+/// the same relation. Indexes into `Model::relations` shift whenever a relation is added or
+/// removed before it.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct RelationRef {
+    pub at: u32,
+    pub from: String,
+    pub to: String,
+}
+
+impl From<&Relation> for RelationRef {
+    fn from(r: &Relation) -> Self {
+        RelationRef {
+            at: r.range.start,
+            from: r.from.clone(),
+            to: r.to.clone(),
+        }
+    }
+}
+
 impl Model {
+    /// The relation `r` refers to, if the text still has it.
+    pub fn relation(&self, r: &RelationRef) -> Option<&Relation> {
+        self.relations
+            .iter()
+            .find(|x| x.range.start == r.at && x.from == r.from && x.to == r.to)
+    }
+
     pub fn element(&self, id: &str) -> Option<&Element> {
         self.elements.iter().find(|e| e.id == id)
     }
@@ -437,6 +465,18 @@ impl<'a> Utf16Map<'a> {
         } else {
             prefix.encode_utf16().count() as u32
         }
+    }
+
+    /// Byte offset of a UTF-16 offset (clamped to the text).
+    pub fn byte(&self, utf16: u32) -> u32 {
+        let mut units = 0u32;
+        for (i, c) in self.src.char_indices() {
+            if units >= utf16 {
+                return i as u32;
+            }
+            units += c.len_utf16() as u32;
+        }
+        self.src.len() as u32
     }
 
     pub fn range(&self, r: Range) -> Range {

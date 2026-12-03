@@ -47,9 +47,17 @@ pub fn set_positions(src: &str, positions: &str) -> Result<String, JsError> {
     Ok(edits_json(src, umlaut_core::set_positions(src, &positions)))
 }
 
+/// `rel`: JSON `{ at, from, to }`, `at` a UTF-16 offset where the relation's text starts.
+fn relation_ref(src: &str, rel: &str) -> Result<umlaut_core::RelationRef, JsError> {
+    let mut r: umlaut_core::RelationRef = serde_json::from_str(rel)?;
+    r.at = Utf16Map::new(src).byte(r.at);
+    Ok(r)
+}
+
 #[wasm_bindgen]
-pub fn set_relation_kind(src: &str, index: usize, relation_kind: &str) -> Result<String, JsError> {
-    let edits = umlaut_core::set_relation_kind(src, index, kind(relation_kind)?)?;
+pub fn set_relation_kind(src: &str, rel: &str, relation_kind: &str) -> Result<String, JsError> {
+    let edits =
+        umlaut_core::set_relation_kind(src, &relation_ref(src, rel)?, kind(relation_kind)?)?;
     Ok(edits_json(src, edits))
 }
 
@@ -102,8 +110,11 @@ pub fn delete_element(src: &str, id: &str) -> Result<String, JsError> {
 }
 
 #[wasm_bindgen]
-pub fn delete_relation(src: &str, index: usize) -> Result<String, JsError> {
-    edits(src, umlaut_core::delete_relation(src, index))
+pub fn delete_relation(src: &str, rel: &str) -> Result<String, JsError> {
+    edits(
+        src,
+        umlaut_core::delete_relation(src, &relation_ref(src, rel)?),
+    )
 }
 
 #[wasm_bindgen]
@@ -193,9 +204,12 @@ pub fn set_supertypes(
 
 /// `patch`: JSON `{from, to, kind, label, fromCard, toCard, direction}`.
 #[wasm_bindgen]
-pub fn update_relation(src: &str, index: usize, patch: &str) -> Result<String, JsError> {
+pub fn update_relation(src: &str, rel: &str, patch: &str) -> Result<String, JsError> {
     let patch: umlaut_core::RelationPatch = serde_json::from_str(patch)?;
-    edits(src, umlaut_core::update_relation(src, index, &patch))
+    edits(
+        src,
+        umlaut_core::update_relation(src, &relation_ref(src, rel)?, &patch),
+    )
 }
 
 /// The arrow a relation would be written with for `kind`, keeping its head side, length,

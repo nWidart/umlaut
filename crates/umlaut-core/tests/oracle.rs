@@ -269,7 +269,7 @@ fn refactors_match_plantuml() {
                 to_card: Some("*".into()),
                 direction: Some("left".into()),
             };
-            umlaut_core::update_relation(&src, rel.index, &patch)
+            umlaut_core::update_relation(&src, &umlaut_core::RelationRef::from(rel), &patch)
         }),
         (
             "blockless add",
@@ -423,17 +423,12 @@ package a {
         );
         let s = apply(
             &s,
-            &umlaut_core::move_element(&s, &format!("{p}.entity.Author"), Some(&target))
-                .unwrap(),
+            &umlaut_core::move_element(&s, &format!("{p}.entity.Author"), Some(&target)).unwrap(),
         );
         apply(
             &s,
-            &umlaut_core::move_element(
-                &s,
-                &format!("{p}.service.AuthorService"),
-                Some(&target),
-            )
-            .unwrap(),
+            &umlaut_core::move_element(&s, &format!("{p}.service.AuthorService"), Some(&target))
+                .unwrap(),
         )
     };
     let cases: Vec<(&str, String)> = vec![

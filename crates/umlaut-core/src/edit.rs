@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::model::{Model, RelationKind, Utf16Map, analyze, split_arrow};
+use crate::model::{Model, Relation, RelationKind, RelationRef, Utf16Map, analyze, split_arrow};
 use crate::parser::{is_word_char, line_end};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -194,13 +194,11 @@ pub fn rewrite_arrow(arrow: &str, kind: RelationKind) -> Result<String, EditErro
 
 pub fn set_relation_kind(
     src: &str,
-    index: usize,
+    rel: &RelationRef,
     kind: RelationKind,
 ) -> Result<Vec<TextEdit>, EditError> {
     let model = analyze(src);
-    let Some(rel) = model.relations.get(index) else {
-        return err(format!("no relation #{index}"));
-    };
+    let rel = relation(&model, rel)?;
     if !rel.editable {
         return err(format!(
             "relation is declared by `{}`; edit it in the text",
@@ -216,6 +214,17 @@ pub fn set_relation_kind(
             end: rel.arrow_range.end,
             insert: new,
         }]
+    })
+}
+
+/// The relation `r` refers to, or an error saying it is gone.
+pub(crate) fn relation<'m>(model: &'m Model, r: &RelationRef) -> Result<&'m Relation, EditError> {
+    model.relation(r).ok_or_else(|| {
+        EditError(format!(
+            "the relation between `{}` and `{}` is no longer there",
+            crate::model::short_name(&r.from),
+            crate::model::short_name(&r.to)
+        ))
     })
 }
 

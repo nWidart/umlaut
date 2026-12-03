@@ -97,11 +97,7 @@ fn new_package_can_receive_classes() {
     );
     let src = run(
         &src,
-        umlaut_core::move_element(
-            &src,
-            &format!("{P}.service.AuthorService"),
-            Some(&target),
-        ),
+        umlaut_core::move_element(&src, &format!("{P}.service.AuthorService"), Some(&target)),
     );
     assert!(
         src.contains("        package \"billing\" {\n            class AuthorService\n            entity Author\n        }\n"),
@@ -115,10 +111,7 @@ fn new_package_can_receive_classes() {
 fn rename_package_rewrites_its_name_everywhere() {
     let src = apply(
         FIXTURE,
-        &umlaut_core::set_positions(
-            FIXTURE,
-            &[(format!("{P}.entity.Book"), [1.0, 2.0])].into(),
-        ),
+        &umlaut_core::set_positions(FIXTURE, &[(format!("{P}.entity.Book"), [1.0, 2.0])].into()),
     );
     let out = run(
         &src,

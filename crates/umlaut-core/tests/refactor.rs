@@ -72,9 +72,7 @@ fn move_requalifies_forward_references() {
         umlaut_core::move_element(FIXTURE, &id, Some(target)),
     );
     assert!(
-        out.contains(&format!(
-            ".{target}.LegacyShelfService --> JournalService"
-        )),
+        out.contains(&format!(".{target}.LegacyShelfService --> JournalService")),
         "{out}"
     );
     assert!(out.contains("        class LegacyShelfService {\n            +getShelfWithBooks(branchNumber): Uni<Shelf>\n        }\n"));
@@ -121,14 +119,8 @@ fn add_element_with_position() {
     ));
     assert!(out.contains(&format!("' @pos {pkg}.Auditable 5 6\n@enduml")));
     assert!(
-        umlaut_core::add_element(
-            FIXTURE,
-            Some(&pkg),
-            ElementKind::Class,
-            "BookService",
-            None
-        )
-        .is_err()
+        umlaut_core::add_element(FIXTURE, Some(&pkg), ElementKind::Class, "BookService", None)
+            .is_err()
     );
 }
 
@@ -152,18 +144,27 @@ fn delete_element_removes_relations_and_clauses() {
 fn delete_relation_statement_and_clause_reference() {
     let m = analyze(FIXTURE);
     let r = m.relations.iter().find(|r| r.arrow == "<--").unwrap();
-    let out = run(FIXTURE, umlaut_core::delete_relation(FIXTURE, r.index));
+    let out = run(
+        FIXTURE,
+        umlaut_core::delete_relation(FIXTURE, &umlaut_core::RelationRef::from(r)),
+    );
     assert!(!out.contains("BookRepository <-- BookService"));
 
     let m = analyze(SNIPPETS);
     let r = m.relations.iter().find(|r| r.to == "Comparable").unwrap();
-    let out = run(SNIPPETS, umlaut_core::delete_relation(SNIPPETS, r.index));
+    let out = run(
+        SNIPPETS,
+        umlaut_core::delete_relation(SNIPPETS, &umlaut_core::RelationRef::from(r)),
+    );
     assert!(
         out.contains("class Foo<T> extends Base implements Serializable\n"),
         "{out}"
     );
     let r = m.relations.iter().find(|r| r.to == "Base").unwrap();
-    let out = run(SNIPPETS, umlaut_core::delete_relation(SNIPPETS, r.index));
+    let out = run(
+        SNIPPETS,
+        umlaut_core::delete_relation(SNIPPETS, &umlaut_core::RelationRef::from(r)),
+    );
     assert!(
         out.contains("class Foo<T> implements Comparable, Serializable\n"),
         "{out}"
@@ -183,7 +184,9 @@ fn members_edit_add_and_create_body() {
         FIXTURE,
         umlaut_core::add_member(FIXTURE, &legacy, "-cache: Map", Some(0)),
     );
-    assert!(out.contains("+getShelfWithBooks(branchNumber): Uni<Shelf>\n                -cache: Map\n            }"));
+    assert!(out.contains(
+        "+getShelfWithBooks(branchNumber): Uni<Shelf>\n                -cache: Map\n            }"
+    ));
 
     let out = run(
         FIXTURE,
@@ -354,9 +357,18 @@ fn add_element_in_blockless_package_uses_qualified_name() {
     // `package "org.example.library"` creates `be` and `org.example` without blocks of their own.
     let out = run(
         FIXTURE,
-        umlaut_core::add_element(FIXTURE, Some("org.example"), ElementKind::Class, "Shared", None),
+        umlaut_core::add_element(
+            FIXTURE,
+            Some("org.example"),
+            ElementKind::Class,
+            "Shared",
+            None,
+        ),
     );
-    assert!(out.ends_with("}\nclass org.example.Shared\n@enduml\n"), "{out}");
+    assert!(
+        out.ends_with("}\nclass org.example.Shared\n@enduml\n"),
+        "{out}"
+    );
     let m = analyze(&out);
     assert_eq!(
         m.element("org.example.Shared").unwrap().package.as_deref(),
@@ -472,7 +484,7 @@ fn update_relation_rewrites_statement() {
         .find(|r| r.arrow == "<--" && r.to.ends_with("BookService"))
         .unwrap();
     assert!(
-        umlaut_core::update_relation(FIXTURE, rel.index, &patch(rel))
+        umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &patch(rel))
             .unwrap()
             .is_empty(),
         "no change, no edit"
@@ -485,7 +497,7 @@ fn update_relation_rewrites_statement() {
     p.direction = Some("left".into());
     let out = run(
         FIXTURE,
-        umlaut_core::update_relation(FIXTURE, rel.index, &p),
+        umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &p),
     );
     assert!(
         out.contains("            BookRepository \"1\" *-left- \"*\" BookService : uses\n"),
@@ -502,7 +514,7 @@ fn update_relation_rewrites_statement() {
     std::mem::swap(&mut p.from, &mut p.to);
     let out = run(
         FIXTURE,
-        umlaut_core::update_relation(FIXTURE, rel.index, &p),
+        umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &p),
     );
     assert!(
         out.contains("            BookService <-- BookRepository\n"),
@@ -512,7 +524,7 @@ fn update_relation_rewrites_statement() {
     p.to = "org.example.library.integration.catalogmanagement.DocumentService".into();
     let out = run(
         FIXTURE,
-        umlaut_core::update_relation(FIXTURE, rel.index, &p),
+        umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &p),
     );
     assert!(
         out.contains(
@@ -522,7 +534,14 @@ fn update_relation_rewrites_statement() {
     );
 
     let clause = m.relations.iter().find(|r| !r.editable).unwrap();
-    assert!(umlaut_core::update_relation(FIXTURE, clause.index, &patch(clause)).is_err());
+    assert!(
+        umlaut_core::update_relation(
+            FIXTURE,
+            &umlaut_core::RelationRef::from(clause),
+            &patch(clause)
+        )
+        .is_err()
+    );
 }
 
 #[test]

@@ -10,7 +10,7 @@ pub mod syntax;
 pub mod types;
 
 pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
-pub use model::{ElementKind, Lookup, Model, RelationKind, analyze};
+pub use model::{ElementKind, Lookup, Model, RelationKind, RelationRef, analyze};
 pub use notes::{Attach, NoteEdit, NoteSpec, add_note, note_spec, update_note};
 pub use package::{add_package, delete_package, move_package, rename_package};
 pub use parser::parse;

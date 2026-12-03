@@ -58,7 +58,9 @@ fn fixture_model() {
         .element("org.example.library.lending.repository.BookRepository")
         .unwrap();
     assert_eq!(repo.generics.as_deref(), Some("Book"));
-    let book = m.element("org.example.library.lending.entity.Book").unwrap();
+    let book = m
+        .element("org.example.library.lending.entity.Book")
+        .unwrap();
     assert_eq!(book.kind, ElementKind::Entity);
     let legacy = m
         .element("org.example.library.lending.entry.LegacyDocumentService")
@@ -166,21 +168,34 @@ fn relation_kind_rewrites_only_the_arrow() {
         .iter()
         .find(|r| r.arrow == "<--" && r.to.ends_with("BookService"))
         .unwrap();
-    let edits =
-        umlaut_core::set_relation_kind(FIXTURE, r.index, RelationKind::Composition).unwrap();
+    let edits = umlaut_core::set_relation_kind(
+        FIXTURE,
+        &umlaut_core::RelationRef::from(r),
+        RelationKind::Composition,
+    )
+    .unwrap();
     assert_eq!(edits.len(), 1);
     assert_eq!(edits[0].insert, "*--");
     let after = analyze(&apply(FIXTURE, &edits));
     assert_eq!(after.relations[r.index].kind, RelationKind::Composition);
 
     let short = m.relations.iter().find(|r| r.arrow == "*-").unwrap();
-    let e = umlaut_core::set_relation_kind(FIXTURE, short.index, RelationKind::Dependency).unwrap();
+    let e = umlaut_core::set_relation_kind(
+        FIXTURE,
+        &umlaut_core::RelationRef::from(short),
+        RelationKind::Dependency,
+    )
+    .unwrap();
     assert_eq!(e[0].insert, "<.", "keeps length and head side");
 
     let implements = m.relations.iter().find(|r| !r.editable).unwrap();
     assert!(
-        umlaut_core::set_relation_kind(FIXTURE, implements.index, RelationKind::Composition)
-            .is_err()
+        umlaut_core::set_relation_kind(
+            FIXTURE,
+            &umlaut_core::RelationRef::from(implements),
+            RelationKind::Composition
+        )
+        .is_err()
     );
 }
 
@@ -242,4 +257,32 @@ fn add_relation_falls_back_to_root_for_forward_references() {
     assert_eq!(edits[0].start as usize, FIXTURE.len() - "@enduml\n".len());
     let after = analyze(&apply(FIXTURE, &edits));
     assert!(after.relations.iter().any(|r| r.from == from && r.to == to));
+}
+
+#[test]
+fn relations_are_addressed_by_their_place_in_the_text_and_their_ends() {
+    let src = "@startuml\nclass A\nclass B\nA --> B\nB --> A\n@enduml\n";
+    let m = analyze(src);
+    let second = umlaut_core::RelationRef::from(&m.relations[1]);
+    // A relation added before it shifts every index, but the reference, mapped through the
+    // edit like an editor maps a position, still finds the same statement.
+    let inserted = "A ..> B\n";
+    let src2 = src.replacen("A --> B\n", &format!("{inserted}A --> B\n"), 1);
+    let moved = umlaut_core::RelationRef {
+        at: second.at + inserted.len() as u32,
+        ..second.clone()
+    };
+    let m2 = analyze(&src2);
+    assert_eq!(m2.relations[1].from, "A"); // index 1 is now another relation
+    let edits = umlaut_core::set_relation_kind(&src2, &moved, RelationKind::Dependency).unwrap();
+    assert!(apply(&src2, &edits).contains("A ..> B\nA --> B\nB ..> A\n"));
+    // A stale reference (unmapped, or to a relation whose ends changed) is refused, not misapplied.
+    let err = umlaut_core::set_relation_kind(&src2, &second, RelationKind::Dependency).unwrap_err();
+    assert!(err.0.contains("no longer there"), "{}", err.0);
+    let wrong = umlaut_core::RelationRef {
+        from: "B".into(),
+        to: "B".into(),
+        ..moved
+    };
+    assert!(umlaut_core::delete_relation(&src2, &wrong).is_err());
 }

@@ -15,8 +15,8 @@ use crate::edit::{
     rewrite_arrow,
 };
 use crate::model::{
-    ElementKind, Model, Origin, Range, RelationKind, Severity, analyze, join, parent_of,
-    short_name, split_arrow,
+    ElementKind, Model, Origin, Range, RelationKind, RelationRef, Severity, analyze, join,
+    parent_of, short_name, split_arrow,
 };
 use crate::parser::{is_word_char, line_end};
 use crate::syntax::SyntaxKind::{CLAUSE, COMMA, NAME_REF, WHITESPACE};
@@ -629,11 +629,9 @@ pub fn delete_element(src: &str, id: &str) -> Result<Vec<TextEdit>, EditError> {
 }
 
 /// Deletes a relation statement or one reference of an `extends`/`implements` clause.
-pub fn delete_relation(src: &str, index: usize) -> Result<Vec<TextEdit>, EditError> {
+pub fn delete_relation(src: &str, rel: &RelationRef) -> Result<Vec<TextEdit>, EditError> {
     let model = analyze(src);
-    let Some(rel) = model.relations.get(index) else {
-        return err(format!("no relation #{index}"));
-    };
+    let rel = crate::edit::relation(&model, rel)?;
     let range = match rel.origin {
         Origin::Statement => whole_lines(src, rel.range),
         Origin::Clause => clause_ref_removal(src, rel.range)
@@ -1171,13 +1169,12 @@ fn with_direction(body: &str, direction: Option<&str>) -> String {
 /// The arrow keeps its length, style and head side; unchanged endpoints keep their spelling.
 pub fn update_relation(
     src: &str,
-    index: usize,
+    rel: &RelationRef,
     patch: &RelationPatch,
 ) -> Result<Vec<TextEdit>, EditError> {
     let model = analyze(src);
-    let Some(rel) = model.relations.get(index) else {
-        return err(format!("no relation #{index}"));
-    };
+    let rel = crate::edit::relation(&model, rel)?;
+    let index = rel.index;
     if rel.origin != Origin::Statement {
         return err(
             "this relation is declared by a clause or a note; edit the class or note instead",
