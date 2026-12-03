@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { BaseEdge, EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from '@xyflow/react';
 import * as core from './core';
 import { CloseIcon, MoreIcon, SwapIcon } from './icons';
@@ -22,6 +23,43 @@ export const KIND_ARROWS: Record<RelationKind, string> = {
 
 export const kindLabel = (k: RelationKind) => k.replace('_', ' ');
 
+/** UML names for the toolbar, where PlantUML's kind names mean little. */
+const RELATION_NAMES: Record<RelationKind, string> = {
+  extension: 'Inheritance', implementation: 'Implementation', composition: 'Composition', aggregation: 'Aggregation',
+  dependency: 'Dependency', association: 'Association', directed_association: 'Directed association', link: 'Link', other: 'Other',
+};
+
+/** Decoration and line style of each kind, as the core parses its arrow. */
+const KIND_STYLE: Record<RelationKind, { head: Head; dashed: boolean }> = {
+  extension: { head: 'triangle', dashed: false }, implementation: { head: 'triangle', dashed: true },
+  composition: { head: 'diamond_filled', dashed: false }, aggregation: { head: 'diamond_hollow', dashed: false },
+  dependency: { head: 'arrow', dashed: true }, association: { head: 'none', dashed: false },
+  directed_association: { head: 'arrow', dashed: false }, link: { head: 'none', dashed: true }, other: { head: 'none', dashed: false },
+};
+
+/** Canvas dash pattern; round caps lengthen each dash by the stroke width. */
+const DASH = '5 5';
+
+/**
+ * 28×14 picture of a relation: a short edge drawn at 0.7× canvas scale with the canvas dash pattern
+ * and marker shape, on the side `arrow` writes it. Uses `currentColor` to follow the button.
+ */
+function RelationPreview({ kind, arrow }: { kind: RelationKind; arrow: string }) {
+  const { head, dashed } = KIND_STYLE[kind];
+  const shape = head === 'none' ? null : HEADS[head];
+  const end = 38; // tip, in a 40×20 box
+  const lineEnd = shape ? end - shape.ref[0] + shape.lineTo : end;
+  return (
+    <svg className="relation-preview" width={28} height={14} viewBox="0 0 40 20" aria-hidden>
+      {/* Mirrored when the decoration is written on the left (`<|--`, `*--`). */}
+      <g transform={/^[-.]/.test(arrow) ? undefined : 'matrix(-1 0 0 1 40 0)'} stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <line x1={2} y1={10} x2={lineEnd} y2={10} strokeDasharray={dashed ? DASH : undefined} />
+        {shape && <g transform={`translate(${end - shape.ref[0]} ${10 - shape.ref[1]})`}>{shape.draw('currentColor', 'none')}</g>}
+      </g>
+    </svg>
+  );
+}
+
 /** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
 function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
   const { setRelationKind, deleteRelation, openRelationEditor, swapRelation } = useInteraction();
@@ -33,16 +71,22 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
       onPointerDown={(e) => e.stopPropagation()}
     >
       {rel.editable ? (
-        EDITABLE_KINDS.map((k, i) => (
-          <button
-            key={k}
-            className={k === rel.kind ? 'active' : ''}
-            title={`${kindLabel(k)} (${i + 1})`}
-            onClick={() => setRelationKind(rel.key, k)}
-          >
-            {core.rewriteArrow(rel.arrow, k)}
-          </button>
-        ))
+        EDITABLE_KINDS.map((k, i) => {
+          const arrow = core.rewriteArrow(rel.arrow, k);
+          const name = `${RELATION_NAMES[k]} (${arrow}) · ${i + 1}`;
+          return (
+            <button
+              key={k}
+              className={k === rel.kind ? 'active' : ''}
+              title={name}
+              aria-label={name}
+              aria-pressed={k === rel.kind}
+              onClick={() => setRelationKind(rel.key, k)}
+            >
+              <RelationPreview kind={k} arrow={arrow} />
+            </button>
+          );
+        })
       ) : (
         <span className="edge-toolbar-note">
           {rel.arrow === 'of' ? 'attached note' : <>declared by <code>{rel.arrow}</code> on the class</>}
@@ -95,7 +139,7 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
         interactionWidth={14}
         className={dimmed ? 'dimmed' : undefined}
         style={{
-          strokeDasharray: rel.dashed ? '5 5' : undefined, // round caps lengthen each dash by the stroke width
+          strokeDasharray: rel.dashed ? DASH : undefined,
           strokeLinecap: 'round',
           strokeLinejoin: 'round',
           stroke: active ? 'var(--accent)' : 'var(--edge)',
@@ -116,40 +160,44 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
 
 export const edgeTypes = { relation: RelationEdgeView };
 
+interface HeadShape {
+  /** Marker box, from -1 -1 so strokes at the edges are not clipped. */
+  box: [number, number];
+  /** The tip, where the edge ends. */
+  ref: [number, number];
+  /** Where a preview line stops: the back of a shape the canvas fills to hide the line, else the tip. */
+  lineTo: number;
+  draw: (color: string, bg: string) => ReactNode;
+}
+
+// Shapes point toward +x with the tip at `ref`; stroke attributes come from the caller.
+const HEADS: Record<Exclude<Head, 'none'>, HeadShape> = {
+  arrow: { box: [14, 14], ref: [12, 6], lineTo: 12, draw: () => <path d="M0,0 L12,6 L0,12" fill="none" /> },
+  triangle: { box: [18, 18], ref: [15, 8], lineTo: 0, draw: (_, bg) => <path d="M0,0 L15,8 L0,16 Z" fill={bg} /> },
+  diamond_filled: { box: [20, 14], ref: [18, 6], lineTo: 0, draw: (color) => <path d="M0,6 L9,0 L18,6 L9,12 Z" fill={color} /> },
+  diamond_hollow: { box: [20, 14], ref: [18, 6], lineTo: 0, draw: (_, bg) => <path d="M0,6 L9,0 L18,6 L9,12 Z" fill={bg} /> },
+  square: { box: [12, 12], ref: [10, 5], lineTo: 0, draw: (_, bg) => <rect x={0} y={0} width={10} height={10} fill={bg} /> },
+  cross: { box: [22, 12], ref: [20, 5], lineTo: 20, draw: () => <path d="M2,0 L12,10 M2,10 L12,0" fill="none" /> },
+  crowfoot: { box: [14, 14], ref: [12, 6], lineTo: 12, draw: () => <path d="M0,6 L12,0 M0,6 L12,6 M0,6 L12,12" fill="none" /> },
+  plus: {
+    box: [16, 16], ref: [14, 7], lineTo: 0,
+    draw: (_, bg) => <><circle cx={7} cy={7} r={7} fill={bg} /><path d="M7,2 L7,12 M2,7 L12,7" /></>,
+  },
+  caret: { box: [14, 14], ref: [12, 6], lineTo: 0, draw: (_, bg) => <path d="M0,0 L12,6 L0,12 Z" fill={bg} /> },
+};
+
 /** Marker set for one stroke color (`suffix` distinguishes the highlighted set). */
 function Markers({ suffix, color }: { suffix: string; color: string }) {
-  const common = { markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' } as const;
-  const stroke = { stroke: color, strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
   return (
     <>
-        <marker id={`uml-arrow${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
-          <path d="M0,0 L12,6 L0,12" fill="none" {...stroke} />
+      {Object.entries(HEADS).map(([head, { box: [w, h], ref: [x, y], draw }]) => (
+        <marker
+          key={head} id={`uml-${head}${suffix}`} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
+          viewBox={`-1 -1 ${w} ${h}`} refX={x} refY={y} markerWidth={w} markerHeight={h}
+        >
+          <g stroke={color} strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round">{draw(color, 'var(--bg-canvas)')}</g>
         </marker>
-        <marker id={`uml-triangle${suffix}`} {...common} viewBox="-1 -1 18 18" refX={15} refY={8} markerWidth={18} markerHeight={18}>
-          <path d="M0,0 L15,8 L0,16 Z" fill="var(--bg-canvas)" {...stroke} />
-        </marker>
-        <marker id={`uml-diamond_filled${suffix}`} {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
-          <path d="M0,6 L9,0 L18,6 L9,12 Z" fill={color} {...stroke} />
-        </marker>
-        <marker id={`uml-diamond_hollow${suffix}`} {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
-          <path d="M0,6 L9,0 L18,6 L9,12 Z" fill="var(--bg-canvas)" {...stroke} />
-        </marker>
-        <marker id={`uml-square${suffix}`} {...common} viewBox="-1 -1 12 12" refX={10} refY={5} markerWidth={12} markerHeight={12}>
-          <rect x={0} y={0} width={10} height={10} fill="var(--bg-canvas)" {...stroke} />
-        </marker>
-        <marker id={`uml-cross${suffix}`} {...common} viewBox="-1 -1 22 12" refX={20} refY={5} markerWidth={22} markerHeight={12}>
-          <path d="M2,0 L12,10 M2,10 L12,0" fill="none" {...stroke} />
-        </marker>
-        <marker id={`uml-crowfoot${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
-          <path d="M0,6 L12,0 M0,6 L12,6 M0,6 L12,12" fill="none" {...stroke} />
-        </marker>
-        <marker id={`uml-plus${suffix}`} {...common} viewBox="-1 -1 16 16" refX={14} refY={7} markerWidth={16} markerHeight={16}>
-          <circle cx={7} cy={7} r={7} fill="var(--bg-canvas)" {...stroke} />
-          <path d="M7,2 L7,12 M2,7 L12,7" {...stroke} />
-        </marker>
-        <marker id={`uml-caret${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
-          <path d="M0,0 L12,6 L0,12 Z" fill="var(--bg-canvas)" {...stroke} />
-        </marker>
+      ))}
     </>
   );
 }
