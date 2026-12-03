@@ -45,6 +45,16 @@ const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : nam
 const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, height: n.height! });
 
 /** Deepest package frame containing `p`. */
+/** Why `attempt` (a core command tried on the current text) is refused, or null if it is not. */
+function refusal(attempt: () => unknown): string | null {
+  try {
+    attempt();
+    return null;
+  } catch (e) {
+    return (e instanceof Error ? e.message : String(e)).replace(/^not possible:\s*/, '');
+  }
+}
+
 function frameAt(frames: PackageFrame[], p: XYPosition): PackageFrame | undefined {
   return frames
     .filter(({ rect: r }) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height)
@@ -373,7 +383,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       // Not into itself, nor into a package that already contains it (frames grow to keep it).
       const t = frameAt(targets, p)?.pkg.id;
       target = t !== undefined && !within(t, pkg) && !within(pkg, t) ? t : null;
-      if (target !== (dropRef.current?.pkg ?? null)) setDrop(target ? { pkg: target, refused: null } : null);
+      if (target === (dropRef.current?.pkg ?? null)) return;
+      const into = target;
+      dropRef.current = into ? { pkg: into, refused: refusal(() => core.movePackage(editor.current?.getText() ?? '', pkg, into)) } : null;
+      setDrop(dropRef.current);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
@@ -386,6 +399,12 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       }
       const moved = (p: XYPosition): [number, number] => [Math.round(p.x + delta.x), Math.round(p.y + delta.y)];
       const positions: Record<string, [number, number]> = Object.fromEntries([...start, ...empties].map(([id, p]) => [id, moved(p)]));
+      const refused = dropRef.current?.refused;
+      if (target && refused) {
+        setElementNodes((nds) => nds.map((n) => (start.has(n.id) ? { ...n, position: start.get(n.id)! } : n)));
+        showToast(`Can't move ${pkg} into ${target}: ${refused}`);
+        return;
+      }
       if (target) {
         const newId = join(target, shortName(pkg));
         const into = target;
@@ -425,15 +444,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     const contains = pkg !== undefined && (el.package === pkg || (el.package ?? '').startsWith(`${pkg}.`));
     const target = pkg !== undefined && !contains ? pkg : null;
     if (target === (dropRef.current?.pkg ?? null)) return;
-    let refused: string | null = null;
-    if (target) {
-      try {
-        core.moveElement(editor.current?.getText() ?? '', id, target);
-      } catch (e) {
-        refused = (e instanceof Error ? e.message : String(e)).replace(/^not possible:\s*/, '');
-      }
-    }
-    dropRef.current = target ? { pkg: target, refused } : null; // before the next drag event renders
+    // Set before the next drag event renders.
+    dropRef.current = target ? { pkg: target, refused: refusal(() => core.moveElement(editor.current?.getText() ?? '', id, target)) } : null;
     setDrop(dropRef.current);
   }, [screenToFlowPosition]);
 

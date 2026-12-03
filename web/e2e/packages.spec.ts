@@ -125,8 +125,27 @@ test('the package menu moves a package to the diagram root', async ({ page }) =>
   await expect(frame(page, 'entity')).toBeVisible();
 });
 
-test('dragging a package tab onto another frame moves the package into it', async ({ page }) => {
+test('dragging a package tab onto another frame moves the package into it; a refused drop puts it back', async ({ page }) => {
   await open(page);
+  // `repository` uses Vessel before `service` starts, so PlantUML refuses `entity` in `service`.
+  const before = await source(page);
+  const entity = async () => {
+    const b = (await frame(page, `${P}.entity`).boundingBox())!;
+    return [Math.round(b.x), Math.round(b.y)];
+  };
+  const start = await entity();
+  const service = (await frame(page, `${P}.service`).boundingBox())!;
+  const grab = await center(tab(page, `${P}.entity`));
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(service.x + service.width - 20, service.y + 30, { steps: 15 });
+  await expect(frame(page, `${P}.service`).locator('.uml-package')).toHaveClass(/drop-refused/);
+  await expect(page.locator('.hint-pill')).toContainText(`Can't move into ${P}.service:`);
+  await page.mouse.up();
+  await expect(page.locator('.toast')).toContainText(`Can't move ${P}.entity into ${P}.service`);
+  await expect.poll(entity).toEqual(start);
+  expect(await source(page)).toBe(before);
+
   const target = (await frame(page, `${P}.service`).boundingBox())!;
   const from = await center(tab(page, `${P}.repository`));
   await page.mouse.move(from.x, from.y);
