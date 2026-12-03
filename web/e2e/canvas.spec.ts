@@ -11,26 +11,44 @@ test('dragging a class stores its position as one layout line', async ({ page })
   expect(text.endsWith(`\n@enduml\n`)).toBe(true);
 });
 
-test('arrow keys move the selected class, one undo step per burst of presses; undo right after a press undoes that press', async ({ page }) => {
+test('arrow keys move the selected class, written at once, one undo step per burst of presses', async ({ page }) => {
   await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 300 0\n@enduml\n");
+  const undo = page.getByRole('button', { name: 'Undo' }), redo = page.getByRole('button', { name: 'Redo' });
   const h = await header(page, 'A');
   await page.mouse.click(h.x, h.y);
+  // On a fresh diagram, undo right after the first press takes it back.
+  await expect(undo).toBeDisabled();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(redo).toBeEnabled();
+  await expect(undo).toBeDisabled();
+  expect(await source(page)).toContain("' @pos A 0 0\n");
+  await expect.poll(() => page.evaluate(() => window.__umlaut.model()!.elements.find((e) => e.id === 'A')!.position)).toEqual([0, 0]);
+
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
   await expectSource(page, "' @pos A 15 0\n");
+  await page.waitForTimeout(600); // a pause ends the burst
   await page.keyboard.press('Shift+ArrowDown');
-  await expectSource(page, "' @pos A 15 20\n");
-  // Undone before the burst is written: the press is written first, then undone, and redo restores it.
-  await page.keyboard.press('ArrowLeft');
-  await page.keyboard.press('ControlOrMeta+z');
-  await expectSource(page, "' @pos A 15 20\n");
-  await page.keyboard.press('ControlOrMeta+Shift+z');
-  await expectSource(page, "' @pos A 10 20\n");
-  await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, "' @pos A 15 20\n");
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, "' @pos A 15 0\n");
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, "' @pos A 0 0\n");
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expectSource(page, "' @pos A 15 0\n");
+
+  // Saved at once: the browser's back button right after a press keeps it.
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'Open Harbor' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  const a = await header(page, 'A');
+  await page.mouse.click(a.x, a.y);
+  await page.keyboard.press('ArrowLeft');
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Open Harbor' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Harbor' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expectSource(page, "' @pos A 10 0\n");
 });
 
 test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {

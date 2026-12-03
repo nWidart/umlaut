@@ -120,8 +120,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   /** Element to select as soon as its node exists (after it was created or renamed). */
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
-  const { fitView, screenToFlowPosition, setCenter, getZoom } = useReactFlow();
-  const connecting = useConnection((c) => c.inProgress);
+  const { fitView, screenToFlowPosition, setCenter, getZoom, getInternalNode } = useReactFlow();
+  /** The element a connection is being dragged from. */
+  const connecting = useConnection((c) => (c.inProgress ? c.fromNode.id : null));
 
   /** Stable relation keys, following every change to the text (see relationIds.ts). */
   const relationIds = useRef(new RelationIds()).current;
@@ -157,11 +158,11 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   /** Runs core commands on the live text as one undoable edit and re-parses immediately.
    *  Returns the new model, or null when a command refused (the reason is shown as a toast). */
-  const runEdit = useCallback((steps: Step | Step[]): Model | null => {
+  const runEdit = useCallback((steps: Step | Step[], nudge = false): Model | null => {
     if (!ready || !editor.current) return null;
     try {
       const { batches, text } = sequence(editor.current.getText(), Array.isArray(steps) ? steps : [steps]);
-      editor.current.applyEdits(batches);
+      editor.current.applyEdits(batches, nudge);
       clearTimeout(pending.current);
       pending.current = undefined;
       const m = parse(text);
@@ -212,7 +213,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         if (!pos) return [];
         return [{
           id: el.id, type: 'element', position: { x: pos[0], y: pos[1] }, ...elementSize(el),
-          data: { el }, selected: selected.has(el.id), zIndex: 100,
+          // An attached note has no name to link to: no connections start from it.
+          data: { el }, selected: selected.has(el.id), zIndex: 100, connectable: !el.anonymous,
         }];
       });
     });
@@ -329,34 +331,23 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     runEdit((text) => core.setPositions(text, positions));
   }, [runEdit]);
 
-  // Arrow keys on a focused, selected node move the selection (xyflow does it). A burst of presses
-  // is written once the keys rest, as one undo step, or sooner when something else needs the text
-  // to be current (undo, leaving the canvas or the document).
-  /** Set while a move by arrow keys is unwritten: the commit timer, or 0 while a key is down. */
-  const nudge = useRef<number | undefined>(undefined);
-  const flushNudge = useCallback(() => {
-    if (nudge.current === undefined) return;
-    clearTimeout(nudge.current);
-    nudge.current = undefined;
+  // Arrow keys on a focused, selected node move the selection (xyflow does it, before this
+  // handler). Each press is written at once; the editor's history joins a burst into one undo step.
+  const onNudgeKey = (e: ReactKeyboardEvent) => {
+    if (!e.key.startsWith('Arrow') || !(e.target as HTMLElement).closest('.react-flow__node, .react-flow__nodesselection')) return;
     const m = modelRef.current;
     if (!m) return;
-    const stored = new Map(m.elements.map((e) => [e.id, e.position ?? fallbackRef.current.get(e.id)]));
-    const moved = nodesRef.current.flatMap((n): [string, [number, number]][] => {
-      const at: [number, number] = [Math.round(n.position.x), Math.round(n.position.y)];
+    const stored = new Map(m.elements.map((el) => [el.id, el.position ?? fallbackRef.current.get(el.id)]));
+    // xyflow has moved its own copy of the nodes; ours follows when the text is parsed.
+    const moved = nodesRef.current.filter((n) => n.selected).flatMap((n): [string, [number, number]][] => {
+      const p = getInternalNode(n.id)?.position;
       const was = stored.get(n.id);
-      return was && was[0] === at[0] && was[1] === at[1] ? [] : [[n.id, at]];
+      if (!p || !was) return [];
+      const at: [number, number] = [Math.round(p.x), Math.round(p.y)];
+      return was[0] === at[0] && was[1] === at[1] ? [] : [[n.id, at]];
     });
-    if (moved.length) commitPositions(Object.fromEntries(moved));
-  }, [commitPositions]);
-  const onNudgeKey = (e: ReactKeyboardEvent) => {
-    if (!e.key.startsWith('Arrow') || !(e.target as HTMLElement).closest('.react-flow__node')) return;
-    clearTimeout(nudge.current);
-    nudge.current = e.type === 'keyup' ? window.setTimeout(flushNudge, 300) : 0;
+    if (moved.length) runEdit((t) => core.setPositions(t, Object.fromEntries(moved)), true);
   };
-  useEffect(() => {
-    window.addEventListener('hashchange', flushNudge); // the browser's back button
-    return () => window.removeEventListener('hashchange', flushNudge);
-  }, [flushNudge]);
 
   const selectPackage = useCallback((id: string | null) => {
     setSelectedPkg(id);
@@ -726,6 +717,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   /** Action context for the current selection, or for an explicit target (set each render). */
   const contextFor = useRef<(target?: Partial<ActionContext>) => ActionContext>(null!);
   const elementById = (id: string) => modelRef.current?.elements.find((e) => e.id === id);
+  const isNote = (id: string) => elementById(id)?.kind === 'note';
 
   const interaction = useMemo((): Interaction => ({
     openEditor,
@@ -768,7 +760,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       // Dropped on empty canvas (or a package frame): offer a new element there, connected.
       // Not from a note: a note links to existing elements only.
       if (from && (!to || to.startsWith('pkg:')) && hit?.closest('.react-flow__pane, .react-flow__node-package')) {
-        if (elementById(from)?.kind === 'note') return;
+        if (isNote(from)) return;
         const at = screenToFlowPosition({ x: p.clientX, y: p.clientY });
         setQuick({
           from, relation: lastKind, pkg: frameAt(frames, at)?.pkg.id ?? null,
@@ -810,7 +802,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   const closeQuick = useCallback(() => setQuick(null), []);
 
-  const ConnectionLine = useMemo(() => connectionLine<ElementNode | PackageNode>(lastKind), [lastKind]);
+  // A note's connection is always a plain link.
+  const dragKind = connecting && isNote(connecting) ? 'link' : lastKind;
+  const ConnectionLine = useMemo(() => connectionLine<ElementNode | PackageNode>(dragKind), [dragKind]);
 
   const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
   const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
@@ -822,8 +816,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
-    undo: () => { flushNudge(); editor.current?.undo(); },
-    redo: () => { flushNudge(); editor.current?.redo(); },
+    undo: () => editor.current?.undo(),
+    redo: () => editor.current?.redo(),
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
@@ -874,7 +868,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const hint = drop
       ? drop.refused ? `Can't move into ${drop.pkg}: ${drop.refused}` : `Drop to move into ${drop.pkg}`
       : connecting
-        ? `Release on a class to connect (${RELATION_NAMES[lastKind].toLowerCase()}), or on empty canvas to create one`
+        ? dragKind === 'link' && isNote(connecting)
+          ? 'Release on a class to link this note'
+          : `Release on a class to connect (${RELATION_NAMES[lastKind].toLowerCase()}), or on empty canvas to create one`
       : selectedRel
         ? selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
@@ -893,7 +889,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   return (
     <div className="app">
       <header className="toolbar">
-        <button className="back" onClick={() => { flushNudge(); host.showLibrary(); }} title="Back to the library">
+        <button className="back" onClick={() => host.showLibrary()} title="Back to the library">
           <BackIcon />
           Library
         </button>
@@ -938,8 +934,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         </aside>
         <Splitter pane={pane} setPane={setPane} toggle={togglePane} />
         <main
-          className="canvas" ref={canvasEl} onKeyDown={onNudgeKey} onKeyUp={onNudgeKey}
-          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) flushNudge(); }}
+          className="canvas" ref={canvasEl} onKeyDown={onNudgeKey}
         >
           <MarkerDefs />
           <InteractionContext value={interaction}>
@@ -1023,8 +1018,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
             <ViewportPill context={context} />
             <div className="canvas-center">
               <div className="canvas-above">
-                {toast && <div className="toast" role="status">{toast}</div>}
-                {hint && <div className="hint-pill">{hint}</div>}
+                {toast && <div className="toast" role="status" data-canvas-control>{toast}</div>}
+                {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
               </div>
               <CanvasDock context={context} />
             </div>

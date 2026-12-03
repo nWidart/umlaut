@@ -35,7 +35,7 @@ test('double-clicking a note edits its text; several lines become a block', asyn
   await expectSource(page, '            note as n2\n              Marker interface\n              for every document\n            end note\n            n2 .. Shipment\n');
 });
 
-test('a note attached to a class from its menu, then made floating and linked', async ({ page }) => {
+test('a note attached to a class from its menu, without connection handles, then made floating and linked', async ({ page }) => {
   // B sits where a note beside A would go.
   await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 150 0\n@enduml\n");
   const h = await header(page, 'A');
@@ -46,7 +46,11 @@ test('a note attached to a class from its menu, then made floating and linked', 
   await dialog(page).getByRole('radiogroup', { name: 'Side' }).getByText('top').click();
   await save(page, 'Create');
   await expectSource(page, 'class A\nnote top of A : About A\nclass B\n');
-  const note = (await page.locator('.react-flow__node:has(.uml-note)').boundingBox())!;
+  const noteNode = page.locator('.react-flow__node:has(.uml-note)');
+  await noteNode.hover();
+  await expect(noteNode.locator('.react-flow__handle')).toHaveCount(4);
+  for (const h of await noteNode.locator('.react-flow__handle').all()) await expect(h).toBeHidden();
+  const note = (await noteNode.boundingBox())!;
   for (const id of ['A', 'B']) {
     const b = (await node(page, id).boundingBox())!;
     expect(note.x < b.x + b.width && b.x < note.x + note.width && note.y < b.y + b.height && b.y < note.y + note.height, `note overlaps ${id}`).toBe(false);
@@ -64,6 +68,8 @@ test('a note attached to a class from its menu, then made floating and linked', 
   // B is declared later: the link goes after it, or PlantUML would create B early.
   await expectSource(page, 'note "About A" as N1\nclass B\nN1 .. B\n');
   await expectNotInSource(page, 'top of A');
+  await noteNode.hover();
+  for (const h of await noteNode.locator('.react-flow__handle').all()) await expect(h).toBeVisible();
 });
 
 test('renaming a note alias rewrites its links', async ({ page }) => {

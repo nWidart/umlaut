@@ -128,24 +128,30 @@ test('the edge toolbar stays inside the canvas, off the classes it connects and 
   expect(await inside()).toBe(true);
 
   // On a narrow canvas, with room between the classes, panned so the toolbar's usual spot above
-  // the edge is under the viewport pill (then top-left) or the dock: it moves clear of both, so
-  // its buttons take the clicks.
+  // the edge is under the viewport pill (then top-left) or the dock, or the edge is at the very
+  // bottom: the toolbar keeps clear of every canvas control (pills, dock), so its buttons take
+  // the clicks.
   await page.evaluate(() => window.__umlaut.setText("@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 600 0\n@enduml\n"));
   await expect.poll(() => page.evaluate(() => window.__umlaut.model()!.elements.find((e) => e.id === 'B')!.position?.[0])).toBe(600);
   await page.setViewportSize({ width: 800, height: 650 });
   const pill = page.locator('.viewport-pill'), dock = page.getByRole('toolbar', { name: 'Create' });
+  const controls = page.locator('[data-canvas-control]');
   await expect.poll(async () => (await pill.boundingBox())!.y - (await page.locator('.react-flow').boundingBox())!.y).toBeLessThan(30);
   const wide = await relationKey(page, 'A', 'B');
   p = await edgePoint(page, wide);
   await page.mouse.click(p.x, p.y);
-  for (const [control, button, arrow] of [[pill, /^Composition/, 'A --* B'], [dock, /^Aggregation/, 'A --o B']] as const) {
-    const r = (await control.boundingBox())!;
-    const target = { x: r.x + r.width / 2, y: control === pill ? r.y + r.height + 20 : r.y + 15 };
+  const flow = (await page.locator('.react-flow').boundingBox())!;
+  const [pr, dr] = [(await pill.boundingBox())!, (await dock.boundingBox())!];
+  // Where the edge's middle goes; `off` grabs empty canvas above or below the edge, away from the control.
+  for (const { where, target, off, button, arrow } of [
+    { where: 'below the pill', target: { x: pr.x + pr.width / 2, y: pr.y + pr.height + 20 }, off: 100, button: /^Composition/, arrow: 'A --* B' },
+    { where: 'in the dock', target: { x: dr.x + dr.width / 2, y: dr.y + 15 }, off: -100, button: /^Aggregation/, arrow: 'A --o B' },
+    { where: 'at the bottom', target: { x: dr.x + dr.width / 2, y: flow.y + flow.height - 4 }, off: -100, button: /^Inheritance/, arrow: 'A --|> B' },
+  ]) {
     p = await edgePoint(page, wide);
-    // Grab empty canvas well above or below the edge, on the side away from the control.
-    const off = control === pill ? 100 : -100;
     await drag(page, { x: p.x, y: p.y + off }, { x: target.x, y: target.y + off });
-    expect(overlaps((await toolbar.boundingBox())!, r), 'toolbar under a control').toBe(false);
+    const t = (await toolbar.boundingBox())!;
+    for (const c of await controls.all()) expect(overlaps(t, (await c.boundingBox())!), `toolbar under a control, edge ${where}`).toBe(false);
     await toolbar.getByRole('button', { name: button }).click();
     await expectSource(page, `${arrow}\n`);
   }
@@ -220,15 +226,23 @@ test('Connect to… (R or the palette) adds a relation of the last used type to 
   await expectSource(page, 'Pallet *-- VesselService\n');
   await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveAccessibleName(/^Composition/);
 
-  // Dragged onto a note, the link is plain whatever the last type; from a note, a drop on empty
-  // canvas creates nothing.
+  // Dragged onto a note, the link is plain whatever the last type; from a note, the hint and the
+  // preview line say so, and a drop on empty canvas creates nothing.
   const vessel = node(page, `${P}.entity.Vessel`), n2 = node(page, `${P}.entity.n2`);
   await vessel.hover();
   await drag(page, await center(vessel.locator('.react-flow__handle-bottom')), await center(n2));
   await expectSource(page, 'Vessel .. n2\n');
   const before = await page.evaluate(() => window.__umlaut.getText());
   await n2.hover();
-  await drag(page, await center(n2.locator('.react-flow__handle-bottom')), await emptyCanvas(page));
+  const start = await center(n2.locator('.react-flow__handle-bottom')), end = await emptyCanvas(page);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 12 });
+  await expect(page.locator('.hint-pill')).toHaveText('Release on a class to link this note');
+  await expect(page.locator('.uml-connection-line')).toHaveAttribute('stroke-dasharray', /\d/);
+  await expect(page.locator('.uml-connection-line')).not.toHaveAttribute('marker-start', /./);
+  await expect(page.locator('.uml-connection-line')).not.toHaveAttribute('marker-end', /./);
+  await page.mouse.up();
   await expect(page.locator('.quick-create')).toHaveCount(0);
   expect(await page.evaluate(() => window.__umlaut.getText())).toBe(before);
 });

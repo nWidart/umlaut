@@ -57,11 +57,13 @@ function MemberText({ text }: { text: string }) {
 }
 
 // Edges are routed independently of handles; handles are only grips to start a connection.
-function Handles() {
+/** Connection handles. Edges are drawn between them, so a node that starts no connection keeps
+ *  them, hidden. */
+function Handles({ connectable = true }: { connectable?: boolean }) {
   return (
     <>
       {[Position.Top, Position.Right, Position.Bottom, Position.Left].map((p) => (
-        <Handle key={p} id={p} type="source" position={p} className="uml-handle" />
+        <Handle key={p} id={p} type="source" position={p} className={connectable ? 'uml-handle' : 'uml-handle hidden'} isConnectable={connectable} />
       ))}
     </>
   );
@@ -69,7 +71,7 @@ function Handles() {
 
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-export function ElementNodeView({ data: { el }, width, height, selected }: NodeProps<ElementNode>) {
+export function ElementNodeView({ data: { el }, width, height, selected, isConnectable }: NodeProps<ElementNode>) {
   const { openEditor, openKindMenu } = useInteraction();
   if (el.kind === 'note') {
     return (
@@ -79,7 +81,7 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
         title="Double-click to edit"
         onDoubleClick={(e) => { stop(e); openEditor(el.id); }}
       >
-        <Handles />
+        <Handles connectable={isConnectable} />
         {el.text}
       </div>
     );

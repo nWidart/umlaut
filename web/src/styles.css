@@ -326,6 +326,7 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 
 /* Handles: four grips, visible on hover; edges are routed independently of them. */
 .react-flow__node-element:hover .uml-handle, .react-flow__node-element.selected .uml-handle { opacity: 1; }
+.uml-handle.hidden { visibility: hidden; }
 
 /* Package drop target */
 .uml-package.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }

@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { ChangeSet, type ChangeDesc } from '@codemirror/state';
-import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
+import { isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import type { Diagnostic, Range, TextEdit } from './model';
 import { plantumlSupport } from './pumlLang';
@@ -9,8 +9,9 @@ import { plantumlSupport } from './pumlLang';
 export interface EditorHandle {
   getText(): string;
   /** Applies edit batches as one undoable transaction; each batch is relative to the text after
-   *  the previous batches. */
-  applyEdits(batches: TextEdit[][]): void;
+   *  the previous batches. Its own undo step, unless it is a `nudge` (a move by arrow keys) that
+   *  joins a burst of them. */
+  applyEdits(batches: TextEdit[][], nudge?: boolean): void;
   select(range: Range): void;
   /** Shows diagnostics of the current text inline; they follow later edits until replaced. */
   setDiagnostics(diagnostics: Diagnostic[]): void;
@@ -58,6 +59,11 @@ const tokens = EditorView.theme({
 // Marks selections made by the canvas so they are not echoed back through onCursor.
 const CANVAS_SELECT = 'select.canvas';
 
+/** User event of a canvas move by arrow keys. The history joins an `input.type` event to the
+ *  previous one when it touches the same text within its group delay (500 ms), so a burst of
+ *  presses on the same boxes is one undo step. */
+const NUDGE = 'input.type.nudge';
+
 export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
@@ -100,7 +106,7 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
 
   useImperativeHandle(ref, () => ({
     getText: () => view.current!.state.doc.toString(),
-    applyEdits: (batches) => {
+    applyEdits: (batches, nudge = false) => {
       const v = view.current!;
       let changes: ChangeSet | null = null;
       let length = v.state.doc.length;
@@ -110,7 +116,8 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         changes = changes ? changes.compose(next) : next;
         length = next.newLength;
       }
-      if (changes) v.dispatch({ changes, userEvent: 'input.canvas' });
+      // Other canvas edits are never joined, neither to the previous step nor by the next.
+      if (changes) v.dispatch(nudge ? { changes, userEvent: NUDGE } : { changes, userEvent: 'input.canvas', annotations: isolateHistory.of('full') });
     },
     setDiagnostics: (diagnostics) => {
       const v = view.current!;

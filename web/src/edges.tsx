@@ -70,11 +70,14 @@ const MARGIN = 8;
 
 type Rect = { x: number; y: number; w: number; h: number };
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const overlapArea = (a: Rect, b: Rect) =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
 /**
  * Where the toolbar goes, in screen px within the canvas: above the middle of the edge, else below
- * it, beside it, or above or below the edge's classes, whichever first stays inside the canvas
- * without covering those classes or the canvas `controls` (which would take its clicks); slid
+ * it, beside it, above or below the edge's classes, or just above or below a canvas control,
+ * whichever first stays inside the canvas without covering those classes or the canvas `controls`
+ * (which would take its clicks); else wherever inside it covers the least of the controls. Slid
  * sideways to stay inside the canvas.
  */
 function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: number; h: number }, ends: Rect[], controls: Rect[]): { x: number; y: number } {
@@ -90,9 +93,13 @@ function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: numbe
     rect(at.x - GAP - w, at.y - h / 2),
     rect(centred, top - GAP - h),
     rect(centred, bottom + GAP),
+    ...controls.flatMap((c) => [rect(centred, c.y - GAP - h), rect(centred, c.y + c.h + GAP)]),
   ];
-  const fits = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN && !controls.some((c) => overlaps(r, c));
-  const pick = candidates.find((r) => fits(r) && !ends.some((e) => overlaps(r, e))) ?? candidates.find(fits) ?? candidates[0];
+  const inside = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN;
+  // Lower is better; leaving the canvas is worse than any cover.
+  const cost = (r: Rect) => (inside(r) ? 0 : 1e9) + controls.reduce((sum, c) => sum + overlapArea(r, c), 0);
+  const pick = candidates.find((r) => !cost(r) && !ends.some((e) => overlaps(r, e)))
+    ?? candidates.reduce((a, b) => (cost(b) < cost(a) ? b : a));
   return { x: pick.x, y: Math.min(Math.max(pick.y, MARGIN), Math.max(MARGIN, canvas.h - h - MARGIN)) };
 }
 
@@ -110,7 +117,8 @@ function EdgeToolbar({ rel, at, ends }: { rel: Relation; at: Pt; ends: [string, 
   }), shallowRects);
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  // The canvas's own controls (`data-canvas-control`: viewport pill, dock), in screen px within the canvas.
+  // The canvas's own controls (`data-canvas-control`: viewport pill, dock, hint pill, toast), in
+  // screen px within the canvas.
   const [controls, setControls] = useState<Rect[]>([]);
   useLayoutEffect(() => {
     const el = ref.current;
