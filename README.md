@@ -64,6 +64,8 @@ Every gesture becomes a minimal, undoable text edit; the source pane shows the r
 | Change a class kind quickly | Click its kind badge (C, I, A, E…) |
 | Connect | Drag from a dot on a class to another class; the new relation is selected |
 | Change a relation type | Click it and pick from the toolbar, or press 1–8 |
+| Add a note | Right-click empty canvas → New note (floating), or right-click a class → Add note… (attached) |
+| Edit a note | Double-click it, select it and press Enter, or press Enter on its attachment link |
 | Move into a package | Drag the class onto the package frame (it highlights), or right-click → Move to |
 | Move a package | Drag its tab |
 | Delete | Select and press ⌫ |

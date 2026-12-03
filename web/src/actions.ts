@@ -19,6 +19,8 @@ export interface AppCommands extends Interaction {
   runEdit(steps: Step | Step[]): Model | null;
   /** Opens the class editor to create an element at `at`, or in the middle of the view. */
   newElement(kind: ElementKind, at: CanvasPoint | null): void;
+  /** Opens the note editor to create a note at `at` (or mid-view), attached to `attachTo` if given. */
+  newNote(at: CanvasPoint | null, attachTo?: string): void;
   deleteElements(ids: string[]): void;
   moveTo(id: string, pkg: string | null): void;
   showInSource(range: Range): void;
@@ -79,6 +81,10 @@ const oneClass = (c: ActionContext) => {
   const el = one(c);
   return el && el.kind !== 'note' ? el : undefined;
 };
+const oneNote = (c: ActionContext) => {
+  const el = one(c);
+  return el?.kind === 'note' ? el : undefined;
+};
 
 const newActions = ELEMENT_KINDS.map(([kind, name]): Action => ({
   id: `diagram.new.${kind}`,
@@ -138,8 +144,9 @@ const moveToActions = (c: ActionContext): Action[] => {
 export const ACTIONS: ActionSource[] = [
   // Relation actions come first: with a relation selected, its Enter / ⌫ win.
   {
-    id: 'relation.edit', group: 'Relation', label: 'Edit…', keys: ['Enter', 'F2'],
-    enabled: (c) => !!c.relation && c.relation.arrow !== 'of',
+    id: 'relation.edit', group: 'Relation', keys: ['Enter', 'F2'],
+    label: (c) => (c.relation?.arrow === 'of' ? 'Edit note…' : 'Edit…'),
+    enabled: (c) => !!c.relation,
     run: (c) => c.app.openRelationEditor(c.relation!.index),
   },
   ...relationKindActions,
@@ -159,6 +166,23 @@ export const ACTIONS: ActionSource[] = [
     run: (c) => c.app.deleteRelation(c.relation!.index),
   },
 
+  // Note actions come before class ones: with a note selected, its Enter / ⌫ win.
+  {
+    id: 'note.edit', group: 'Note', label: 'Edit…', keys: ['Enter', 'F2'], hint: 'double-click',
+    enabled: (c) => !!oneNote(c),
+    run: (c) => c.app.openEditor(one(c)!.id),
+  },
+  {
+    id: 'note.showInSource', group: 'Note', label: 'Show in source',
+    enabled: (c) => !!oneNote(c),
+    run: (c) => c.app.showInSource(one(c)!.range),
+  },
+  {
+    id: 'note.delete', group: 'Note', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
+    enabled: (c) => !!oneNote(c),
+    run: (c) => c.app.deleteElements([one(c)!.id]),
+  },
+
   {
     id: 'class.edit', group: 'Class', label: 'Edit…', keys: ['Enter', 'F2'],
     enabled: (c) => !!oneClass(c),
@@ -167,18 +191,29 @@ export const ACTIONS: ActionSource[] = [
   ...classKindActions,
   moveToActions,
   {
+    id: 'class.addNote', group: 'Class', label: 'Add note…',
+    enabled: (c) => !!oneClass(c),
+    run: (c) => c.app.newNote(null, one(c)!.id),
+  },
+  {
     id: 'class.showInSource', group: 'Class', label: 'Show in source',
-    enabled: (c) => !!one(c),
+    enabled: (c) => !!oneClass(c),
     run: (c) => c.app.showInSource(one(c)!.range),
   },
   {
     id: 'class.delete', group: 'Class', keys: ['Backspace', 'Delete'], danger: true,
     label: (c) => (c.elements.length > 1 ? `Delete ${c.elements.length} elements` : 'Delete'),
-    enabled: (c) => c.elements.length > 0,
+    enabled: (c) => c.elements.length > 0 && !oneNote(c),
     run: (c) => c.app.deleteElements(c.elements.map((e) => e.id)),
   },
 
   ...newActions,
+  {
+    id: 'note.new', group: 'Diagram',
+    label: (c) => `New note${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
+    enabled: (c) => c.model !== null,
+    run: (c) => c.app.newNote(c.at),
+  },
   { id: 'diagram.autoLayout', group: 'Diagram', label: 'Auto layout', enabled: (c) => c.model !== null, run: (c) => c.app.autoLayout() },
   { id: 'view.fit', group: 'View', label: 'Fit view', run: (c) => c.app.fit() },
   {
@@ -244,17 +279,19 @@ export type MenuSpec = string | '-' | { label: string; items: MenuSpec[] | ((c: 
 
 /** Right-click menus, by target. */
 export const MENUS = {
-  canvas: [...ELEMENT_KINDS.slice(0, 5).map(([k]) => `diagram.new.${k}`), '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource'],
+  canvas: [...ELEMENT_KINDS.slice(0, 5).map(([k]) => `diagram.new.${k}`), 'note.new', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource'],
   classKind: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`),
   class: [
     'class.edit',
     { label: 'Kind', items: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`) },
     { label: 'Move to', items: (c) => moveToActions(c).map((a, i) => (i === 0 ? [a.id, '-'] : [a.id])).flat() },
+    'class.addNote',
     '-',
     'class.showInSource',
     '-',
     'class.delete',
   ],
+  note: ['note.edit', '-', 'note.showInSource', '-', 'note.delete'],
   relation: [
     'relation.edit', '-', ...EDITABLE_KINDS.map((k) => `relation.kind.${k}`), '-', 'relation.swap', 'relation.showInSource', 'relation.delete',
   ],

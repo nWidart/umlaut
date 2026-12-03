@@ -286,3 +286,12 @@ dialog.palette::backdrop { background: rgba(15, 23, 42, 0.2); }
 .palette-label mark { background: none; color: var(--accent); font-weight: 600; }
 .palette-hint { font-family: inherit; font-size: 11px; color: var(--muted); flex: none; }
 .palette-empty { padding: 10px; color: var(--muted); }
+
+/* Note editor */
+.editor-dialog textarea {
+  font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; resize: vertical; min-height: 72px;
+}
+.editor-dialog textarea:focus-visible { outline: 2px solid rgba(37, 99, 235, 0.35); border-color: var(--accent); }
+.note-dialog .row { align-items: center; gap: 8px; }
+.note-dialog .chips select { border: 0; height: 24px; flex: 1; min-width: 120px; background: transparent; }
+.note-dialog p.small { margin: 0; }

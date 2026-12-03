@@ -37,15 +37,13 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
         ))
       ) : (
         <span className="edge-toolbar-note">
-          {rel.arrow === 'of' ? 'note link' : <>declared by <code>{rel.arrow}</code> on the class</>}
+          {rel.arrow === 'of' ? 'attached note' : <>declared by <code>{rel.arrow}</code> on the class</>}
         </span>
       )}
       {rel.editable && (
         <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.index)}>⇄</button>
       )}
-      {rel.arrow !== 'of' && (
-        <button title="Edit… (↵)" onClick={() => openRelationEditor(rel.index)}>⋯</button>
-      )}
+      <button title={rel.arrow === 'of' ? 'Edit note… (↵)' : 'Edit… (↵)'} onClick={() => openRelationEditor(rel.index)}>⋯</button>
       {rel.arrow !== 'of' && (
         <button className="danger" title="Delete (⌫)" onClick={() => deleteRelation(rel.index)}>✕</button>
       )}

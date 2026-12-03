@@ -9,6 +9,7 @@ import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
 import { ErrorBoundary } from './ErrorBoundary';
+import { NoteDialog, type NoteRequest } from './NoteDialog';
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
@@ -58,6 +59,7 @@ function Workspace() {
   const [hovered, setHovered] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
   const [relationDialog, setRelationDialog] = useState<number | null>(null);
+  const [noteDialog, setNoteDialog] = useState<NoteRequest | null>(null);
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [palette, setPalette] = useState(false);
@@ -139,13 +141,14 @@ function Workspace() {
 
   useEffect(() => {
     if (!model) return;
+    // Consumed here, not in the updater below: StrictMode runs updaters twice.
+    const select = pendingSelect.current && model.elements.some((el) => el.id === pendingSelect.current) ? pendingSelect.current : null;
+    if (select) pendingSelect.current = null;
     setElementNodes((prev) => {
       const selected = new Set(prev.filter((n) => n.selected).map((n) => n.id));
-      const select = pendingSelect.current;
-      if (select && model.elements.some((el) => el.id === select)) {
+      if (select) {
         selected.clear();
         selected.add(select);
-        pendingSelect.current = null;
       }
       return model.elements.flatMap((el): ElementNode[] => {
         const pos = el.position ?? fallback.get(el.id);
@@ -334,8 +337,9 @@ function Workspace() {
   const openEditor = useCallback((id: string) => {
     const n = nodesRef.current.find((x) => x.id === id);
     const el = modelRef.current?.elements.find((e) => e.id === id);
-    if (!el || el.kind === 'note') return;
+    if (!el) return;
     setMenu(null);
+    if (el.kind === 'note') return setNoteDialog({ mode: 'edit', id });
     setDialog({ mode: 'edit', id, anchor: [Math.round(n?.position.x ?? 0), Math.round(n?.position.y ?? 0)] });
   }, []);
 
@@ -360,8 +364,8 @@ function Workspace() {
     setMenu(null);
     if (rel.editable) setRelationDialog(index);
     else if (rel.arrow === 'extends' || rel.arrow === 'implements') openEditor(rel.from);
-    else showToast('This link belongs to the note; edit it in the source');
-  }, [openEditor, showToast]);
+    else openEditor(rel.from); // a note's `of` attachment: edit the note
+  }, [openEditor]);
 
   const saveDialog = useCallback((steps: Step[], selectId: string) => {
     if (!runEdit(steps)) return false;
@@ -382,6 +386,24 @@ function Workspace() {
     if (frame) steps.push((t) => core.setPositions(t, { [newId]: [Math.round(frame.rect.x + PKG_PAD), Math.round(frame.rect.y + frame.rect.height)] }));
     if (runEdit(steps)) pendingSelect.current = newId;
   }, [frames, runEdit]);
+
+  /** Opens the note editor to create a note at `at` (or mid-view), attached to `attachTo` if given. */
+  const newNote = useCallback((at: CanvasPoint | null, attachTo?: string) => {
+    setMenu(null);
+    let point = at?.point, pkg = at?.pkg ?? null;
+    if (attachTo) {
+      // Next to the element it is attached to.
+      const n = nodesRef.current.find((x) => x.id === attachTo);
+      if (n) point = { x: n.position.x + (n.width ?? 0) + 40, y: n.position.y };
+    }
+    if (!point) {
+      const r = canvasEl.current?.getBoundingClientRect();
+      if (!r) return;
+      point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      pkg = frameAt(frames, point)?.pkg.id ?? null;
+    }
+    setNoteDialog({ mode: 'create', pkg, anchor: [Math.round(point.x), Math.round(point.y)], attachTo });
+  }, [screenToFlowPosition, frames]);
 
   /** Action context for the current selection, or for an explicit target (set each render). */
   const contextFor = useRef<(target?: Partial<ActionContext>) => ActionContext>(null!);
@@ -428,7 +450,7 @@ function Workspace() {
   const selectedRel = selectedEdge ? model?.relations[Number(selectedEdge.slice(1))] : undefined;
   const commands: AppCommands = {
     ...interaction,
-    runEdit, newElement, deleteElements, moveTo, showInSource, autoLayout, fit,
+    runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit,
     toggleSource: togglePane,
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
@@ -450,7 +472,7 @@ function Workspace() {
   // alone, except for actions marked `whileTyping` (⌘\, ⌘K).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (menu || dialog || relationDialog !== null || palette) return;
+    if (menu || dialog || noteDialog || relationDialog !== null || palette) return;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
     if (!action) return;
@@ -480,7 +502,7 @@ function Workspace() {
         ? selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
           : selectedRel.arrow === 'of'
-            ? 'Note link: edit it in the source'
+            ? 'Attached note: Enter or double-click edits the note'
             : `Declared on the class: Enter or double-click edits ${selectedRel.from.slice(selectedRel.from.lastIndexOf('.') + 1)} · ⌫ removes it`
         : selectedIds.length
           ? `Enter or double-click to edit · ⌫ delete · drag onto a package to move · ${more}`
@@ -559,7 +581,8 @@ function Workspace() {
                 selectNode(n.id);
                 setSelectedEdge(null);
                 const el = elementById(n.id);
-                if (el) setMenu({ x: e.clientX, y: e.clientY, title: shortName(n.id), items: buildMenu(MENUS.class, contextFor.current({ elements: [el], relation: null })) });
+                const spec = el?.kind === 'note' ? MENUS.note : MENUS.class;
+                if (el) setMenu({ x: e.clientX, y: e.clientY, title: el.kind === 'note' ? 'Note' : shortName(n.id), items: buildMenu(spec, contextFor.current({ elements: [el], relation: null })) });
               }}
               onEdgeContextMenu={(e, edge) => {
                 e.preventDefault();
@@ -587,9 +610,10 @@ function Workspace() {
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {palette && <CommandPalette context={contextFor.current()} onClose={() => setPalette(false)} />}
       <ErrorBoundary
-        key={`${dialog ? 'c' : ''}${relationDialog ?? ''}`}
+        key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}`}
         onError={(e) => {
           setDialog(null);
+          setNoteDialog(null);
           setRelationDialog(null);
           showToast(`The editor failed and was closed: ${e.message}. Your diagram is unchanged.`);
         }}
@@ -602,6 +626,9 @@ function Workspace() {
             onSave={(steps) => runEdit(steps) !== null}
             onClose={() => setRelationDialog(null)}
           />
+        )}
+        {noteDialog && model && (
+          <NoteDialog request={noteDialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setNoteDialog(null)} />
         )}
         {dialog && model && (
           <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
