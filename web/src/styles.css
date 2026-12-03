@@ -706,6 +706,6 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .editor .cm-pos-line { opacity: 0.42; }
 
 .diagnostics { display: block; padding: 0; flex: none; }
-.diagnostics > summary { cursor: pointer; padding: 4px 8px; font-size: 12px; font-weight: 600; color: var(--muted); user-select: none; }
+.diagnostics > summary { cursor: pointer; padding: 4px 8px; font-size: 12px; font-weight: 600; color: var(--text-secondary); user-select: none; }
 .diagnostics .diag-total { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--border); color: var(--text); font-weight: 500; text-align: center; }
 .diagnostics .diag-list { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 6px; }
