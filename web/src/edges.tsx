@@ -5,7 +5,14 @@ import { useInteraction } from './interaction';
 import { EDITABLE_KINDS, type Head, type Relation, type RelationKind } from './model';
 import { midpoint, roundedPath, type Pt } from './routing';
 
-export type RelationEdge = Edge<{ rel: Relation; route: Pt[]; highlight: boolean }, 'relation'>;
+export type RelationEdge = Edge<{
+  rel: Relation;
+  route: Pt[];
+  /** Touches the hovered node. */
+  highlight: boolean;
+  /** Another node is hovered: the edge fades back. */
+  dimmed: boolean;
+}, 'relation'>;
 
 /** PlantUML arrow for each kind, as written left to right. */
 export const KIND_ARROWS: Record<RelationKind, string> = {
@@ -70,9 +77,10 @@ function nearEnd(p: Pt, q: Pt): Pt {
 export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>) {
   if (!data || data.route.length < 2) return null;
   const { rel, route, highlight } = data;
+  const dimmed = data.dimmed && !selected;
   const n = route.length;
   const label = (text: string, p: Pt, cls: string) => (
-    <div className={`uml-edge-label ${cls}`} style={{ transform: `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)` }}>
+    <div className={`uml-edge-label ${cls}${dimmed ? ' dimmed' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)` }}>
       {text}
     </div>
   );
@@ -85,8 +93,11 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
         markerStart={marker(rel.leftHead, active)}
         markerEnd={marker(rel.rightHead, active)}
         interactionWidth={14}
+        className={dimmed ? 'dimmed' : undefined}
         style={{
-          strokeDasharray: rel.dashed ? '6 4' : undefined,
+          strokeDasharray: rel.dashed ? '5 5' : undefined, // round caps lengthen each dash by the stroke width
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
           stroke: active ? 'var(--accent)' : 'var(--edge)',
           strokeWidth: selected ? 2 : highlight ? 1.75 : 1.25,
         }}
@@ -95,8 +106,8 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
         <EdgeLabelRenderer>
           {selected && <EdgeToolbar rel={rel} at={midpoint(route)} />}
           {rel.label && label(rel.label, midpoint(route), 'main')}
-          {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'card')}
-          {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'card')}
+          {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'cardinality')}
+          {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'cardinality')}
         </EdgeLabelRenderer>
       )}
     </>
@@ -108,7 +119,7 @@ export const edgeTypes = { relation: RelationEdgeView };
 /** Marker set for one stroke color (`suffix` distinguishes the highlighted set). */
 function Markers({ suffix, color }: { suffix: string; color: string }) {
   const common = { markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' } as const;
-  const stroke = { stroke: color, strokeWidth: 1.25 };
+  const stroke = { stroke: color, strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
   return (
     <>
         <marker id={`uml-arrow${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>

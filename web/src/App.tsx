@@ -248,7 +248,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     const highlight = hovered !== null && (rel.from === hovered || rel.to === hovered);
     return {
       id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
-      data: { rel, route: routes.get(id) ?? [], highlight },
+      data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null && !highlight },
     };
   }), [visibleRelations, routes, hovered, selectedEdge]);
 

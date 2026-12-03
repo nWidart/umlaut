@@ -304,7 +304,13 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 /* Edges */
 .react-flow__edge.selected .react-flow__edge-path { stroke: var(--accent); }
 .uml-edge-label { position: absolute; font-size: 11px; font-family: var(--mono); pointer-events: none; color: var(--text-primary); }
-.uml-edge-label.main { background: var(--bg-canvas); padding: 0 3px; border-radius: 3px; }
+/* A pill, so the label reads over package frames. */
+.uml-edge-label.main { background: var(--surface-node); border: 1px solid var(--border-subtle); border-radius: 999px; padding: 1px 7px; line-height: 14px; }
+/* Hovering a node fades the edges that do not touch it. */
+.react-flow__edge-path.dimmed, .uml-edge-label.dimmed { opacity: 0.35; }
+@media (prefers-reduced-motion: no-preference) {
+  .react-flow__edge-path, .uml-edge-label { transition: opacity 0.15s; }
+}
 
 
 /* Handles: four grips, visible on hover; edges are routed independently of them. */
