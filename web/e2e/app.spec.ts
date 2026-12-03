@@ -20,13 +20,6 @@ test('editing the source redraws the canvas', async ({ page }) => {
   await expect(page.locator('.react-flow__edge')).toHaveCount(2);
 });
 
-test('reports syntax problems and lists them', async ({ page }) => {
-  await open(page, '@startuml\nenum Color { RED }\nclass A\n@enduml\n');
-  const status = page.getByRole('button', { name: /1 error/ });
-  await expect(status).toBeVisible();
-  await expect(page.locator('.diag.error')).toContainText('members on the');
-});
-
 test('moving the editor cursor selects the class on the canvas', async ({ page }) => {
   await open(page);
   await page.locator('.cm-line', { hasText: 'class TerminalBerthService {' }).click();

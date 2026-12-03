@@ -240,7 +240,6 @@ fn hidden_relations_are_flagged() {
     let m = analyze(SNIPPETS);
     assert!(m.relations.iter().any(|r| r.hidden && r.from == "I"));
     assert_eq!(m.relations.iter().filter(|r| r.hidden).count(), 1);
-    let _ = RelationKind::Link;
 }
 
 #[test]

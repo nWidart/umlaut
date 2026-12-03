@@ -41,6 +41,17 @@ releasing; read it first.
 - Add or update tests with each behavior change: Rust unit tests for core logic, fixtures in
   `fixtures/` for parser cases, Playwright tests in `web/e2e/` for user-facing behavior.
 
+## Tests
+
+- Extend the test that already owns a behavior instead of adding a sibling in another spec.
+  Search `web/e2e` for the same input or control first.
+- Every assertion must be able to fail: no checks on fixture text the test never changes, no
+  `void x` or `let _ = …` to silence unused imports.
+- A test's title states only what its assertions check.
+- One declaration per flow; loop over variants (kinds, buttons) inside it.
+- Advisory: over 400 net new test lines in a PR, offset them by consolidating tests elsewhere or
+  explain why in the PR body.
+
 ## Before committing
 
 Run the checks CI runs, for the parts you touched:

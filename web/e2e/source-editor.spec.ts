@@ -34,7 +34,8 @@ test('shows diagnostics inline and in a collapsible strip', async ({ page }) => 
   await underline.hover();
   await expect(page.locator('.cm-tooltip-lint')).toContainText('members on the');
 
-  // The strip counts them and collapses.
+  // The status bar and the strip count them; the strip collapses.
+  await expect(page.getByRole('button', { name: /1 error/ })).toBeVisible();
   const strip = page.locator('.diagnostics');
   await expect(strip.locator('summary')).toHaveText(/Problems\s*1/);
   const entry = strip.locator('.diag.error');

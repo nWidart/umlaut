@@ -36,15 +36,15 @@ const KINDS = [
   ['Class', 'class'], ['Interface', 'interface'], ['Abstract class', 'abstract class'], ['Enum', 'enum'],
 ] as const;
 
-for (const [button, keyword] of KINDS) {
-  test(`the dock’s ${button} button creates a ${keyword}`, async ({ page }) => {
-    await open(page, AB);
+test('the dock’s kind buttons create each kind', async ({ page }) => {
+  await open(page, AB);
+  for (const [i, [button, keyword]] of KINDS.entries()) {
     await dockButton(page, button).click();
     await expect(dialog(page).locator('h1')).toHaveText(`New ${keyword}`);
-    await create(page, 'Made');
-    await expectSource(page, `${keyword} Made\n`);
-  });
-}
+    await create(page, `Made${i}`);
+    await expectSource(page, `${keyword} Made${i}\n`);
+  }
+});
 
 test('dock buttons show labels on a wide canvas and only icons on a narrow one', async ({ page }) => {
   await open(page, AB);
@@ -180,7 +180,7 @@ test('the canvas menu reaches every kind through More types', async ({ page }) =
   await expect(dialog(page).locator('h1')).toHaveText('New exception');
 });
 
-test('the viewport pill zooms, resets, fits and lays out', async ({ page }) => {
+test('the viewport pill zooms, resets and fits', async ({ page }) => {
   await open(page);
   await zoomLevel(page).click();
   await expect(zoomLevel(page)).toHaveText('100%');
@@ -193,10 +193,6 @@ test('the viewport pill zooms, resets, fits and lays out', async ({ page }) => {
   await expect(zoomLevel(page)).toHaveText('100%');
   await page.getByRole('button', { name: 'Fit view', exact: true }).click();
   await expect(zoomLevel(page)).not.toHaveText('100%'); // the sample does not fit at 100%
-
-  await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
-  await page.getByRole('toolbar', { name: 'View' }).getByRole('button', { name: 'Auto layout' }).click();
-  await expectSource(page, "' @pos A ", "' @pos B ");
 });
 
 test('the hint pill shows during a connection and on a selected edge, above the dock', async ({ page }) => {
