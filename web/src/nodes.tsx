@@ -3,6 +3,7 @@ import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { Element, Package } from './model';
 import { compartmentHeight, compartments, italicName, stereoText } from './geometry';
 import { FolderIcon, KIND_LABELS, KindIcon, kindColor } from './icons';
+import { InlineName, useNaming } from './InlineName';
 import { useInteraction } from './interaction';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
@@ -77,6 +78,7 @@ const withBreaks = (name: string) => name.split(/(?<=[a-z0-9])(?=[A-Z])/).flatMa
 
 export function ElementNodeView({ data: { el }, width, height, selected, isConnectable }: NodeProps<ElementNode>) {
   const { openEditor, openKindMenu } = useInteraction();
+  const naming = useNaming().id === el.id;
   if (el.kind === 'note') {
     return (
       <div
@@ -112,7 +114,7 @@ export function ElementNodeView({ data: { el }, width, height, selected, isConne
           >
             <KindIcon kind={el.kind} />
           </button>
-          <span className={italicName(el) ? 'uml-name italic' : 'uml-name'}>{withBreaks(el.name)}</span>
+          {naming ? <InlineName name={el.name} /> : <span className={italicName(el) ? 'uml-name italic' : 'uml-name'}>{withBreaks(el.name)}</span>}
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { emptyPointIn, expect, expectNotInSource, expectSource, header, node, open, P, source, test } from './helpers';
+import { emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, header, node, open, P, source, test } from './helpers';
 
 test('class menu changes the kind through a submenu', async ({ page }) => {
   await open(page);
@@ -55,7 +55,7 @@ test('canvas menu creates in the package under the pointer', async ({ page }) =>
   await page.mouse.click(at.x, at.y, { button: 'right' });
   await expect(page.locator('.ctx-item').first()).toHaveText(/New class in service/);
   await page.locator('.ctx-item', { hasText: 'New interface in service' }).click();
-  await expect(page.locator('dialog[open] h1')).toHaveText('New interface');
+  await expect(node(page, `${P}.service.NewInterface`)).toBeVisible();
 });
 
 test('Delete removes the selected class with its relations', async ({ page }) => {
@@ -98,4 +98,49 @@ test('the hint pill shows only while something is going on', async ({ page }) =>
   await expect(hint).toContainText('2 selected');
   await page.keyboard.press('Escape');
   await expect(hint).toHaveCount(0);
+});
+
+test('⌘A selects every class, not the page; ⌘D and ⌘C ⌘V copy classes with the relations between them, one undo step each', async ({ page }) => {
+  await open(page, "@startuml\nclass Order {\n  -id: long\n}\nclass Line\nclass Other\nOrder *-- Line : lines\nOrder --> Other\n' @pos Order 0 0\n' @pos Line 220 0\n' @pos Other 0 200\n@enduml\n");
+  const selected = page.locator('.react-flow__node-element.selected');
+  const at = await emptyCanvas(page);
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.press('ControlOrMeta+a');
+  await expect(selected).toHaveCount(3);
+  expect(await page.evaluate(() => window.getSelection()!.toString())).toBe('');
+
+  // Order and Line: copied beside them, with the relation between them but not the one to Other.
+  const before = await source(page);
+  await page.mouse.click(at.x, at.y);
+  const o = await header(page, 'Order');
+  await page.mouse.click(o.x, o.y);
+  await node(page, 'Line').locator('.uml-name').click({ modifiers: ['ControlOrMeta'] });
+  await page.keyboard.press('ControlOrMeta+d');
+  await expectSource(page, 'class Order2 {\n  -id: long\n}\n', 'class Line2\n', 'Order2 *-- Line2 : lines\n', "' @pos Order2 ", "' @pos Line2 ");
+  expect(await source(page)).not.toContain('Order2 --> Other');
+  await expect(selected).toHaveCount(2);
+  await expect(node(page, 'Order2')).toHaveClass(/selected/);
+  const ids = ['Order', 'Line', 'Other', 'Order2', 'Line2'];
+  const boxes = await Promise.all(ids.map(async (id) => (await node(page, id).boundingBox())!));
+  for (const [n, p] of boxes.entries()) {
+    for (const [m, q] of boxes.entries()) {
+      const overlap = n < m && p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+      expect(overlap, `${ids[n]} overlaps ${ids[m]}`).toBe(false);
+    }
+  }
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => source(page)).toBe(before);
+
+  // ⌘C remembers Order; each ⌘V pastes another copy.
+  await page.mouse.click(o.x, o.y);
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect(page.locator('.toast')).toContainText('Copied Order');
+  await page.keyboard.press('ControlOrMeta+v');
+  await expectSource(page, 'class Order2 {\n');
+  await page.keyboard.press('ControlOrMeta+v');
+  await expectSource(page, 'class Order3 {\n');
+  await expect(node(page, 'Order3')).toHaveClass(/selected/);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectNotInSource(page, 'Order3');
+  await expectSource(page, 'class Order2 {\n');
 });

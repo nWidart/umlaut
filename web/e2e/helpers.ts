@@ -204,6 +204,17 @@ export function emptyCanvas(page: Page) {
   });
 }
 
+/** The name field on a node just created. */
+export const nameField = (page: Page) => page.locator('.uml-name-input');
+
+/** Names the element just created: types `name` into the field on its node and presses Enter. */
+export async function nameNew(page: Page, name: string) {
+  await expect(nameField(page)).toBeFocused();
+  await nameField(page).fill(name);
+  await page.keyboard.press('Enter');
+  await expect(nameField(page)).toHaveCount(0);
+}
+
 export async function openClassEditor(page: Page, id: string) {
   await node(page, id).locator('.uml-class').dblclick();
   await expect(dialog(page)).toBeVisible();

@@ -1,4 +1,4 @@
-import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, node, open, P, paletteOption, relationKey, source, test } from './helpers';
+import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, nameField, node, open, P, paletteOption, relationKey, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** Keydowns dispatched together, with no frame in between: `focus` is the focused element. */
@@ -164,14 +164,52 @@ test('the canvas is one tab stop: Alt+arrows select the nearest element, L walks
   await expect(node(page, 'A')).toBeFocused();
 });
 
-test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {
-  await open(page);
-  const id = `${P}.entity.Crate`;
-  const own = (await frame(page, `${P}.entity`).boundingBox())!;
-  const from = await header(page, id);
-  await drag(page, from, { x: from.x, y: own.y + own.height + 60 }); // into the parent frame
-  await expectSource(page, `' @pos ${id} `);
-  expect(await source(page)).toContain('            entity Crate implements Shipment\n');
+test('a class dragged a little past its package stays in it; far past, or with Alt, it leaves the frame and moves to the parent unless refused', async ({ page }) => {
+  await open(page, "@startuml\nclass Order\npackage shop {\n  class Order\n  class Line\n}\n' @pos Order 0 300\n' @pos shop.Order 0 0\n' @pos shop.Line 200 0\n@enduml\n");
+  const hint = page.locator('.hint-pill');
+  const press = async (id: string) => {
+    const h = await header(page, id);
+    await page.mouse.move(h.x, h.y);
+    await page.mouse.down();
+    await page.mouse.move(h.x + 5, h.y + 5, { steps: 2 });
+    return h;
+  };
+  const below = async (by: number) => {
+    const f = (await frame(page, 'shop').boundingBox())!;
+    return f.y + f.height + by;
+  };
+
+  // A little past the edge: the frame grows to keep it.
+  let h = await press('shop.Line');
+  await page.mouse.move(h.x, await below(30), { steps: 10 });
+  await expect(hint).toContainText('Drag past the frame of shop, or hold');
+  await page.mouse.up();
+  await expectSource(page, "' @pos shop.Line ");
+  expect(await source(page)).toContain('  class Line\n}');
+
+  // Far past it: to the diagram root.
+  h = await press('shop.Line');
+  await page.mouse.move(h.x, await below(140), { steps: 15 });
+  await expect(hint).toHaveText('Drop to move to the diagram root');
+  // The frame no longer stretches to hold it.
+  const f = (await frame(page, 'shop').boundingBox())!;
+  expect((await node(page, 'shop.Line').boundingBox())!.y).toBeGreaterThan(f.y + f.height);
+  await page.mouse.up();
+  await expectSource(page, '@startuml\nclass Line\n', 'package shop {\n  class Order\n}\n');
+  await expect(node(page, 'Line')).toHaveClass(/selected/);
+
+  // With Alt, without leaving the frame; the root already has an Order, so it is refused.
+  const before = await source(page);
+  const start = (await node(page, 'shop.Order').boundingBox())!;
+  await page.keyboard.down('Alt');
+  h = await press('shop.Order');
+  await page.mouse.move(h.x + 10, h.y + 10, { steps: 4 });
+  await expect(hint).toHaveText("Can't move to the diagram root: `Order` already exists");
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  await expect(page.locator('.toast')).toContainText("Can't move Order to the diagram root");
+  await expect.poll(async () => (await node(page, 'shop.Order').boundingBox())!.x).toBeCloseTo(start.x, 0);
+  expect(await source(page)).toBe(before);
 });
 
 test('dragging a package tab moves everything in it in one edit', async ({ page }) => {
@@ -297,18 +335,21 @@ test('dropping a connection on empty canvas names a new element; Enter or Create
   await expectSource(page, 'class Berth\n', 'TerminalBerthService --> Berth\n');
 });
 
-test('double-clicking empty canvas starts a new class', async ({ page }) => {
+test('double-clicking empty canvas creates a class under the pointer', async ({ page }) => {
   await open(page);
   const at = await emptyCanvas(page);
   await page.mouse.dblclick(at.x, at.y);
-  await expect(page.locator('dialog[open] h1')).toHaveText('New class');
+  await expect(nameField(page)).toBeFocused();
+  await expectSource(page, '\nclass NewClass\n');
+  const b = (await node(page, 'NewClass').boundingBox())!;
+  expect(at.x > b.x && at.x < b.x + b.width && at.y > b.y && at.y < b.y + b.height).toBe(true);
 });
 
 test('double-clicking inside a package frame creates the class in that package', async ({ page }) => {
   await open(page);
   const at = await emptyPointIn(page, `${P}.service`);
   await page.mouse.dblclick(at.x, at.y);
-  await expect(page.locator('dialog[open] .context-line')).toContainText(`${P}.service`);
+  await expect(node(page, `${P}.service.NewClass`)).toBeVisible();
 });
 
 test('hovering a class fades the edges that do not touch it', async ({ page }) => {

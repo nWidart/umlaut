@@ -118,3 +118,14 @@ export const movePackage = (text: string, id: string, target: string | null) => 
 
 /** Only empty packages can be deleted. */
 export const deletePackage = (text: string, id: string) => edits(wasm.delete_package(text, id));
+
+export interface Duplicate {
+  edits: TextEdit[];
+  /** The copies' ids, in the order of the originals passed in. */
+  ids: string[];
+}
+
+/** Declares a copy of each element next to its original (`Order` → `Order2`), with the relation
+ *  statements between copied elements; `positions`, keyed by original id, places the copies. */
+export const duplicateElements = (text: string, ids: string[], positions: Record<string, [number, number]>): Duplicate =>
+  JSON.parse(wasm.duplicate_elements(text, JSON.stringify(ids), JSON.stringify(positions)));

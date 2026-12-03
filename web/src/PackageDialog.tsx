@@ -25,7 +25,7 @@ const PREVIEW_LINES = 14;
 /** `id` is `pkg` itself or inside it. */
 export const within = (id: string, pkg: string) => id === pkg || id.startsWith(`${pkg}.`);
 
-/** A package's parent package, or null at the diagram root. */
+/** A package's or element's parent package, or null at the diagram root. */
 export const parentOf = (id: string) => (id.includes('.') ? id.slice(0, id.lastIndexOf('.')) : null);
 
 /** Deepest package containing every one of `packages` (null = root). */

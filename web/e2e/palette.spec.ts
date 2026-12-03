@@ -1,4 +1,4 @@
-import { center, edgePoint, expect, expectNotInSource, expectSource, frame, node, open, P, paletteOption, relationKey, test } from './helpers';
+import { center, edgePoint, expect, expectNotInSource, expectSource, frame, nameField, node, open, P, paletteOption, relationKey, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 const palette = (page: Page) => page.locator('dialog.palette[open]');
@@ -19,7 +19,7 @@ test('⌘K opens the palette with every action and its shortcut, under group hea
   await expect(paletteOption(page, 'Diagram', 'Auto layout')).toHaveCount(1);
   await expect(paletteOption(page, 'Diagram', 'New interface').locator('.palette-hint')).toHaveText('I');
   // Each group is listed once, under its header; rows do not repeat the group.
-  await expect(palette(page).locator('.palette-heading')).toHaveText(['Diagram', 'View']);
+  await expect(palette(page).locator('.palette-heading')).toHaveText(['Diagram', 'View', 'Selection']);
   await expect(palette(page).locator('.palette-group')).toHaveCount(0);
   await expect(palette(page).locator('.palette-foot')).toHaveText('↑↓ navigate↵ runEsc close');
   // Nothing is selected, so nothing acts on a class or relation.
@@ -82,7 +82,8 @@ test('Enter runs the highlighted action; arrows move the highlight', async ({ pa
   await expect(labels(page).nth(1)).toHaveText('New interface');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator('dialog[open] h1')).toHaveText('New interface');
+  await expect(nameField(page)).toBeFocused();
+  await expectSource(page, 'interface NewInterface\n');
 });
 
 test('with a class selected, its actions appear, everyday ones first, and run on it', async ({ page }) => {
@@ -91,8 +92,8 @@ test('with a class selected, its actions appear, everyday ones first, and run on
   await openPalette(page);
   // The everyday actions come first; one row per kind and per package after them.
   const classLabels = await palette(page).getByRole('group', { name: 'Class' }).locator('.palette-label').allTextContents();
-  expect(classLabels.slice(0, 6)).toEqual(['Edit…', 'Connect to…', 'Add note…', 'Wrap in new package…', 'Show in source', 'Delete']);
-  expect(classLabels.slice(6).filter((l) => !/^(Change kind|Move) to /.test(l))).toEqual([]);
+  expect(classLabels.slice(0, 8)).toEqual(['Edit…', 'Connect to…', 'Add note…', 'Wrap in new package…', 'Duplicate', 'Copy', 'Show in source', 'Delete']);
+  expect(classLabels.slice(8).filter((l) => !/^(Change kind|Move) to /.test(l))).toEqual([]);
   await expect(paletteOption(page, 'Class', 'Edit…')).toContainText('↵');
   await expect(paletteOption(page, 'Class', 'Delete')).toContainText('⌫');
   // The current kind is not offered.
