@@ -127,8 +127,8 @@ export const Thumbnail = memo(function Thumbnail({ preview }: { preview: Preview
       <svg viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} preserveAspectRatio="xMidYMid meet">
         {preview.frames.map((f, i) => (
           <g key={`f${i}`} className="thumb-frame">
-            <rect x={f.rect.x} y={f.rect.y + f.tab.height} width={f.rect.width} height={f.rect.height - f.tab.height} rx="3" vectorEffect="non-scaling-stroke" />
-            <rect x={f.tab.x} y={f.tab.y} width={Math.min(f.rect.width, f.tab.width)} height={f.tab.height} rx="3" vectorEffect="non-scaling-stroke" />
+            <rect x={f.rect.x} y={f.rect.y} width={f.rect.width} height={f.rect.height} rx="10" vectorEffect="non-scaling-stroke" />
+            <rect x={f.tab.x} y={f.tab.y} width={Math.min(f.rect.width - 12, f.tab.width)} height={f.tab.height} rx="6" vectorEffect="non-scaling-stroke" />
           </g>
         ))}
         {preview.lines.map((l, i) => (

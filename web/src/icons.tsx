@@ -71,7 +71,7 @@ const Svg = ({ children, size = 16 }: { children: ReactNode; size?: number }) =>
     {children}
   </svg>
 );
-export const FolderIcon = () => <Svg>{GLYPHS.package}</Svg>;
+export const FolderIcon = ({ size }: { size?: number }) => <Svg size={size}>{GLYPHS.package}</Svg>;
 export const LibraryIcon = () => <Svg><path d="M2.5 3h4v10h-4zM6.5 3h4v10h-4zM11 3.6l2.6-.6 1.9 9.5-2.6.6z" /></Svg>;
 export const GridIcon = () => <Svg>{GLYPHS.struct}</Svg>;
 export const ListIcon = () => <Svg><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" /></Svg>;

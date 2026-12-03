@@ -2,7 +2,7 @@ import type { CSSProperties, MouseEvent, PointerEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { Element, Package } from './model';
 import { compartmentHeight, compartments, italicName, stereoText } from './geometry';
-import { KIND_LABELS, KindIcon, kindColor } from './icons';
+import { FolderIcon, KIND_LABELS, KindIcon, kindColor } from './icons';
 import { useInteraction } from './interaction';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
@@ -14,6 +14,8 @@ export type PackageNode = Node<{
   selectedPkg: string | null;
   /** Nothing inside: the frame surrounds a placeholder. */
   empty: boolean;
+  /** Nesting depth (0 for a top-level frame); frames are tinted by it. */
+  depth: number;
   onGrab(pkg: string, e: PointerEvent): void;
   onOpen(pkg: string): void;
 }, 'package'>;
@@ -125,11 +127,15 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
   );
 }
 
-export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, dropTarget, selectedPkg, empty }, width, height }: NodeProps<PackageNode>) {
+export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, dropTarget, selectedPkg, empty, depth }, width, height }: NodeProps<PackageNode>) {
   const segments = labelSegments(pkg, label);
   const selected = segments.some((s) => s.id === selectedPkg);
   return (
-    <div className={`uml-package${dropTarget ? ' drop-target' : ''}${selected ? ' selected' : ''}`} style={{ width, height }}>
+    <div
+      className={`uml-package tint-${depth % 3}${dropTarget ? ' drop-target' : ''}${selected ? ' selected' : ''}`}
+      data-depth={depth}
+      style={{ width, height }}
+    >
       {/* The tab is the drag grip: frames themselves let clicks through to the pane and edges.
           Each segment of a dotted label stands for its own package (click selects, double-click edits). */}
       <div
@@ -138,6 +144,7 @@ export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, dropTarget
         onPointerDown={(e) => onGrab(segmentAt(e.target, pkg.id), e)}
         onDoubleClick={(e) => { e.stopPropagation(); onOpen(segmentAt(e.target, pkg.id)); }}
       >
+        <FolderIcon size={12} />
         {segments.map((s, i) => (
           <span key={s.id}>
             {i > 0 && '.'}

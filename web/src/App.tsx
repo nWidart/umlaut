@@ -225,7 +225,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   const packageNodes = useMemo((): PackageNode[] => frames.map(({ pkg, label, rect, depth }) => ({
     id: `pkg:${pkg.id}`, type: 'package', position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height,
-    data: { pkg, label, onGrab, onOpen: onOpenPackage, dropTarget: pkg.id === dropTarget, selectedPkg, empty: placeholders.has(placeholderKey(pkg.id)) },
+    data: { pkg, label, onGrab, onOpen: onOpenPackage, dropTarget: pkg.id === dropTarget, selectedPkg, empty: placeholders.has(placeholderKey(pkg.id)), depth },
     draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
   })), [frames, onGrab, onOpenPackage, dropTarget, selectedPkg, placeholders]);
 

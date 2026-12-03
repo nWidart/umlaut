@@ -186,3 +186,21 @@ test('the command palette offers the actions on the selected package', async ({ 
   await page.keyboard.press('Enter');
   await expectSource(page, '@startuml\npackage "entity" { \n');
 });
+
+test('frames are tinted by nesting depth, with the tab as a pill inset in the corner', async ({ page }) => {
+  await open(page);
+  const box = (pkg: string) => frame(page, pkg).locator('.uml-package');
+  await expect(box('org.example.library')).toHaveAttribute('data-depth', '0');
+  await expect(box(P)).toHaveAttribute('data-depth', '1');
+  await expect(box(`${P}.entity`)).toHaveAttribute('data-depth', '2');
+  await expect(box('org.example.library.integration.catalogmanagement')).toHaveAttribute('data-depth', '1'); // a dotted chain is one level
+  const fill = (pkg: string) => box(pkg).evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(new Set([await fill('org.example.library'), await fill(P), await fill(`${P}.entity`)]).size).toBe(3);
+  // The tab sits 6px inside the frame's corner (as tabRect in geometry.ts has it), with an icon.
+  const zoom = await page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform).a);
+  const f = (await box(`${P}.entity`).boundingBox())!;
+  const t = (await tab(page, `${P}.entity`).boundingBox())!;
+  expect((t.x - f.x) / zoom).toBeCloseTo(6, 0);
+  expect((t.y - f.y) / zoom).toBeCloseTo(6, 0);
+  await expect(tab(page, `${P}.entity`).locator('svg')).toHaveCount(1);
+});

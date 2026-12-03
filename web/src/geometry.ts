@@ -40,6 +40,9 @@ const NOTE_BAR = 3; // a note's left accent bar
 export const PKG_PAD = 14;
 export const PKG_TAB = 26;
 export const TAB_H = 20; // mirrored by .uml-package-tab
+const TAB_INSET = 6; // the tab pill's offset from the frame's top-left corner
+const TAB_PAD = 8; // each side of the tab's text, inside its 1px border
+const TAB_ICON = 12 + 5; // the package icon and its gap to the text
 
 export type Size = { width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -88,8 +91,13 @@ export function elementSize(el: Element): Size {
   };
 }
 
-/** The tab drawn at a frame's top-left corner. */
-export const tabRect = (f: PackageFrame): Rect => ({ x: f.rect.x, y: f.rect.y, width: Math.ceil(textWidth(f.label, FONTS.tab) + 18), height: TAB_H });
+/** The tab pill drawn inside a frame's top-left corner. */
+export const tabRect = (f: PackageFrame): Rect => ({
+  x: f.rect.x + TAB_INSET,
+  y: f.rect.y + TAB_INSET,
+  width: Math.ceil(textWidth(f.label, FONTS.tab) + TAB_ICON + 2 * TAB_PAD + 2 * BORDER),
+  height: TAB_H,
+});
 
 export interface PackageFrame {
   pkg: Package;

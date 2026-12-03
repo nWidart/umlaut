@@ -34,8 +34,11 @@
   --note-bg: #fffbeb;
   --note-border: #fde68a;
   --note-accent: #f59e0b;
-  --package-border: #94a3b8;
+  --package-border: rgba(100, 116, 139, 0.45);
+  /* Frame fills by nesting depth (depth % 3); nested frames stack on their parents' fill. */
   --package-fill: rgba(100, 116, 139, 0.035);
+  --package-fill-1: rgba(59, 130, 246, 0.045);
+  --package-fill-2: rgba(139, 92, 246, 0.045);
   --package-tab: #f1f5f9;
   --canvas-dot: #cbd5e1;
   --toast-bg: #1e293b;
@@ -110,8 +113,10 @@
   --note-bg: #2a2416;
   --note-border: #4a3c17;
   --note-accent: #f59e0b;
-  --package-border: #475569;
+  --package-border: rgba(148, 163, 184, 0.32);
   --package-fill: rgba(148, 163, 184, 0.04);
+  --package-fill-1: rgba(96, 165, 250, 0.055);
+  --package-fill-2: rgba(167, 139, 250, 0.055);
   --package-tab: #1e293b;
   --canvas-dot: #1e293b;
   --toast-bg: #e2e8f0;
@@ -273,12 +278,16 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 
 /* Packages: frames behind elements; clicks fall through to the pane and edges. */
 .react-flow__node-package { pointer-events: none !important; }
-.uml-package { border: 1px solid var(--package-border); border-radius: 2px; background: var(--package-fill); position: relative; margin-top: 0; }
+.uml-package { border: 1px solid var(--package-border); border-radius: 10px; background: var(--package-fill); position: relative; margin-top: 0; }
+.uml-package.tint-1 { background: var(--package-fill-1); }
+.uml-package.tint-2 { background: var(--package-fill-2); }
+/* A pill inset 6px from the frame's corner; its width is tabRect in geometry.ts. */
 .uml-package-tab {
-  position: absolute; top: -1px; left: -1px; height: 20px; line-height: 18px; padding: 0 8px;
-  font-size: 11.5px; font-weight: 600; background: var(--package-tab); border: 1px solid var(--package-border); border-radius: 2px 2px 0 0; color: var(--text-primary);
+  position: absolute; top: 5px; left: 5px; height: 20px; line-height: 18px; padding: 0 8px; display: flex; align-items: center; white-space: nowrap;
+  font-size: 11.5px; font-weight: 600; background: var(--package-tab); border: 1px solid var(--package-border); border-radius: 6px; color: var(--text-primary);
   font-family: var(--sans); pointer-events: auto; cursor: grab; user-select: none;
 }
+.uml-package-tab svg { flex: none; margin-right: 5px; color: var(--text-secondary); }
 .uml-package-tab:hover { border-color: var(--accent); }
 .uml-package-tab .seg:hover { color: var(--accent); }
 .uml-package.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -302,8 +311,9 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .react-flow__node-element:hover .uml-handle, .react-flow__node-element.selected .uml-handle { opacity: 1; }
 
 /* Package drop target */
-.uml-package.drop-target { border: 2px solid var(--accent); background: var(--accent-soft); }
+.uml-package.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
 .uml-package.drop-target .uml-package-tab { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.uml-package.drop-target .uml-package-tab svg { color: var(--on-accent); }
 
 /* Edge toolbar */
 .edge-toolbar {
