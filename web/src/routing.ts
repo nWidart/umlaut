@@ -165,13 +165,36 @@ const DX = [1, -1, 0, 0], DY = [0, 0, 1, -1];
 
 /** Fewest bends from heading `d` to reach a point `(dx, dy)` away, arriving heading `a`. */
 function minBends(dx: number, dy: number, d: number, a: number): number {
-  const ahead = (dir: number) => dx * DX[dir] + dy * DY[dir];
+  const ahead = dx * DX[d] + dy * DY[d];
   if (d === a) {
     const side = dx * DY[d] - dy * DX[d];
-    return side === 0 && ahead(d) >= 0 ? 0 : ahead(d) > 0 ? 2 : 4;
+    return side === 0 && ahead >= 0 ? 0 : ahead > 0 ? 2 : 4;
   }
   if (d === (a ^ 1)) return 2;
-  return ahead(d) >= 0 && ahead(a) >= 0 ? 1 : 3;
+  return ahead >= 0 && dx * DX[a] + dy * DY[a] >= 0 ? 1 : 3;
+}
+
+/** Search state per (grid point, direction), shared by the grids of one routing: cost so far,
+ *  back pointer and a mark, 2k for open or 2k + 1 for closed in search k. Marks are never
+ *  cleared, so a search costs only the states it reaches. */
+class Scratch {
+  g = new Float64Array(0);
+  prev = new Int32Array(0);
+  mark = new Uint32Array(0);
+  readonly heap = new Heap();
+  private stamp = 0;
+
+  /** Starts a search over a grid of `points` points; returns its number. */
+  begin(points: number): number {
+    if (this.mark.length < points * 4) {
+      this.g = new Float64Array(points * 4);
+      this.prev = new Int32Array(points * 4);
+      this.mark = new Uint32Array(points * 4);
+      this.stamp = 0;
+    }
+    this.heap.clear();
+    return ++this.stamp;
+  }
 }
 
 /** Where a route may start or end: any grid point on a stretch of a stub line (a single
@@ -197,18 +220,15 @@ class Grid {
   private readonly vBlock: Uint8Array;
   private readonly hUse: Uint16Array;
   private readonly vUse: Uint16Array;
-  private readonly g: Float64Array;
-  private readonly prev: Int32Array;
-  private readonly seen: Uint32Array;
-  private stamp = 0;
-  private readonly heap = new Heap();
 
   readonly xs: number[];
   readonly ys: number[];
+  private readonly scratch: Scratch;
 
-  constructor(xs: number[], ys: number[], obstacles: Rect[], boxes: Rect[], frames: Rect[]) {
+  constructor(xs: number[], ys: number[], obstacles: Rect[], boxes: Rect[], frames: Rect[], scratch: Scratch) {
     this.xs = xs;
     this.ys = ys;
+    this.scratch = scratch;
     const nx = (this.nx = xs.length), ny = (this.ny = ys.length), n = nx * ny;
     this.hCost = new Float32Array(n);
     this.vCost = new Float32Array(n);
@@ -216,9 +236,6 @@ class Grid {
     this.vBlock = new Uint8Array(n);
     this.hUse = new Uint16Array(n);
     this.vUse = new Uint16Array(n);
-    this.g = new Float64Array(n * 4);
-    this.prev = new Int32Array(n * 4);
-    this.seen = new Uint32Array(n * 4);
     for (const o of obstacles) this.mark(o, this.hBlock, this.vBlock, 1);
     for (const b of boxes) this.mark(inflate(b, BOX_NEAR), this.hCost, this.vCost, BOX_NEAR_PER_PX);
     for (const f of frames) {
@@ -268,24 +285,26 @@ class Grid {
 
   /** Cheapest path from any start to any goal: its grid points and the terminals' tags. */
   search(starts: Terminal[], goals: Terminal[], overlap: boolean): { pts: Pt[]; start: number; goal: number } | null {
-    const { nx, ny, xs, ys, g, prev, seen } = this;
-    const stamp = ++this.stamp;
-    const heap = this.heap;
-    heap.clear();
+    const { nx, ny, xs, ys, hCost, vCost, hBlock, vBlock, hUse, vUse } = this;
+    const open = 2 * this.scratch.begin(nx * ny), closed = open + 1;
+    const { g, prev, mark, heap } = this.scratch;
     const goalAt = new Map<number, { k: number; along: number }[]>();
     goals.forEach((t, k) => {
       for (const { idx, along } of this.terminalPoints(t)) goalAt.set(idx, [...(goalAt.get(idx) ?? []), { k, along }]);
     });
-    const gLo = goals.map((t) => ({ x: Math.min(t.from.x, t.to.x), y: Math.min(t.from.y, t.to.y) }));
-    const gHi = goals.map((t) => ({ x: Math.max(t.from.x, t.to.x), y: Math.max(t.from.y, t.to.y) }));
+    const gLoX = goals.map((t) => Math.min(t.from.x, t.to.x)), gLoY = goals.map((t) => Math.min(t.from.y, t.to.y));
+    const gHiX = goals.map((t) => Math.max(t.from.x, t.to.x)), gHiY = goals.map((t) => Math.max(t.from.y, t.to.y));
     // Distance to the nearest goal point plus the bends any route must still make (fewest at
     // that point too). It never overestimates; weighting it trades a little optimality for a
     // search that doesn't flood every state cheaper than the penalties along the best route.
+    // A weighted estimate can find a state again by a cheaper path after expanding it. It is
+    // expanded again only when that saves at least a bend: reopening re-expands everything beyond
+    // it, and on large diagrams small savings cascade into most of the search.
     const h = (idx: number, d: number) => {
-      const x = xs[idx % nx], y = ys[Math.floor(idx / nx)];
+      const i = idx % nx, x = xs[i], y = ys[(idx - i) / nx];
       let best = Infinity;
       for (let k = 0; k < goals.length; k++) {
-        const dx = Math.min(gHi[k].x, Math.max(gLo[k].x, x)) - x, dy = Math.min(gHi[k].y, Math.max(gLo[k].y, y)) - y;
+        const dx = Math.min(gHiX[k], Math.max(gLoX[k], x)) - x, dy = Math.min(gHiY[k], Math.max(gLoY[k], y)) - y;
         best = Math.min(best, Math.abs(dx) + Math.abs(dy) + BEND * minBends(dx, dy, d, goals[k].dir));
       }
       return best;
@@ -295,8 +314,8 @@ class Grid {
     for (const t of starts) {
       for (const { idx, along } of this.terminalPoints(t)) {
         const s = idx * 4 + t.dir, cost = t.cost + CENTER_PER_PX * Math.abs(along - t.center);
-        if (seen[s] === stamp && g[s] <= cost) continue;
-        seen[s] = stamp; g[s] = cost; prev[s] = -1;
+        if (mark[s] === open && g[s] <= cost) continue;
+        mark[s] = open; g[s] = cost; prev[s] = -1;
         startOf.set(s, t.tag);
         heap.push(key(cost, h(idx, t.dir)), s);
       }
@@ -304,6 +323,8 @@ class Grid {
     let best = Infinity, bestState = -1, bestGoal = -1;
     while (heap.size && heap.topKey() < best) {
       const s = heap.pop();
+      if (mark[s] === closed) continue; // an older entry, superseded by a cheaper one already expanded
+      mark[s] = closed;
       const idx = s >> 2, d = s & 3, gs = g[s];
       const here = goalAt.get(idx);
       if (here) {
@@ -317,19 +338,18 @@ class Grid {
       const i = idx % nx, j = (idx - i) / nx;
       for (let d2 = 0; d2 < 4; d2++) {
         if (d2 === (d ^ 1)) continue;
-        let next: number, seg: number, horizontal: boolean;
-        if (d2 === 0) { if (i + 1 >= nx) continue; next = idx + 1; seg = idx; horizontal = true; }
-        else if (d2 === 1) { if (i === 0) continue; next = idx - 1; seg = next; horizontal = true; }
-        else if (d2 === 2) { if (j + 1 >= ny) continue; next = idx + nx; seg = idx; horizontal = false; }
-        else { if (j === 0) continue; next = idx - nx; seg = next; horizontal = false; }
-        const len = horizontal ? xs[(seg % nx) + 1] - xs[seg % nx] : ys[(seg - (seg % nx)) / nx + 1] - ys[(seg - (seg % nx)) / nx];
-        let perPx = 1 + (horizontal ? this.hCost[seg] : this.vCost[seg]);
-        if (overlap) perPx += OVERLAP_PER_PX * (horizontal ? this.hUse[seg] : this.vUse[seg]);
-        let cost = gs + len * perPx + (d2 === d ? 0 : BEND);
-        if (horizontal ? this.hBlock[seg] : this.vBlock[seg]) cost += BLOCKED + len * BLOCKED_PER_PX;
+        let next: number, seg: number, len: number, horizontal: boolean;
+        if (d2 === 0) { if (i + 1 >= nx) continue; next = idx + 1; seg = idx; len = xs[i + 1] - xs[i]; horizontal = true; }
+        else if (d2 === 1) { if (i === 0) continue; next = idx - 1; seg = next; len = xs[i] - xs[i - 1]; horizontal = true; }
+        else if (d2 === 2) { if (j + 1 >= ny) continue; next = idx + nx; seg = idx; len = ys[j + 1] - ys[j]; horizontal = false; }
+        else { if (j === 0) continue; next = idx - nx; seg = next; len = ys[j] - ys[j - 1]; horizontal = false; }
         const ns = next * 4 + d2;
-        if (seen[ns] === stamp && g[ns] <= cost) continue;
-        seen[ns] = stamp; g[ns] = cost; prev[ns] = s;
+        let perPx = 1 + (horizontal ? hCost[seg] : vCost[seg]);
+        if (overlap) perPx += OVERLAP_PER_PX * (horizontal ? hUse[seg] : vUse[seg]);
+        let cost = gs + len * perPx + (d2 === d ? 0 : BEND);
+        if (horizontal ? hBlock[seg] : vBlock[seg]) cost += BLOCKED + len * BLOCKED_PER_PX;
+        if (mark[ns] === open ? g[ns] <= cost : mark[ns] === closed && g[ns] <= cost + BEND) continue;
+        mark[ns] = open; g[ns] = cost; prev[ns] = s;
         heap.push(key(cost, h(next, d2)), ns);
       }
     }
@@ -455,8 +475,34 @@ function portKey(route: Pt[], side: Side, rank: number): [number, number] {
   return [turn * (1e6 - reach), turn * outward * rank];
 }
 
-export function computeRoutes(rects: Map<string, Rect>, edges: EdgeEnds[], pkgs: Frames = { tabs: [], frames: [] }): Map<string, Pt[]> {
-  const routes = new Map<string, Pt[]>();
+export type Routes = Map<string, Pt[]>;
+
+/** Everything routing depends on: box geometry, the edges between boxes, package geometry. */
+export interface RouteInput {
+  rects: Map<string, Rect>;
+  edges: EdgeEnds[];
+  pkgs: Frames;
+}
+
+/** A routing request; `seq` orders requests, so a late result never replaces a newer one. */
+export interface RouteJob extends RouteInput {
+  seq: number;
+}
+
+export interface RouteResult {
+  seq: number;
+  routes: Routes;
+  /** How long routing took. */
+  ms: number;
+}
+
+export function routeJob(job: RouteJob): RouteResult {
+  const start = performance.now();
+  return { seq: job.seq, routes: computeRoutes(job.rects, job.edges, job.pkgs), ms: performance.now() - start };
+}
+
+export function computeRoutes(rects: Map<string, Rect>, edges: EdgeEnds[], pkgs: Frames = { tabs: [], frames: [] }): Routes {
+  const routes: Routes = new Map();
   const boxes = [...rects.values()];
   const obstacles = [...boxes.map((r) => inflate(r, CLEARANCE)), ...pkgs.tabs.map((r) => inflate(r, TAB_CLEARANCE))];
   const todo: EdgeEnds[] = [];
@@ -475,7 +521,8 @@ export function computeRoutes(rects: Map<string, Rect>, edges: EdgeEnds[], pkgs:
   const stubs = stubLengths(boxes, pkgs.tabs);
   const port = (r: Rect, s: Side, along: number) => portAt(r, s, along, stubs.get(r)![s]);
   const coords = (extra: number[], horizontal: boolean) => axisCoords(boxes, stubs, pkgs.tabs, pkgs.frames, extra, horizontal);
-  const draftGrid = new Grid(coords(centersX, true), coords(centersY, false), obstacles, boxes, pkgs.frames);
+  const scratch = new Scratch();
+  const draftGrid = new Grid(coords(centersX, true), coords(centersY, false), obstacles, boxes, pkgs.frames, scratch);
   const load = new Map<string, number>();
   const sideCost = (node: string, r: Rect, s: Side) => {
     const n = load.get(`${node}|${s}`) ?? 0;
@@ -559,6 +606,7 @@ export function computeRoutes(rects: Map<string, Rect>, edges: EdgeEnds[], pkgs:
       obstacles,
       boxes,
       pkgs.frames,
+      scratch,
     );
     const dist = (p: Plan) => {
       const [[a], [b]] = ports.get(p)!;
