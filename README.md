@@ -9,6 +9,7 @@ so comments, formatting and ordering survive.
 ```
 crates/umlaut-core   lossless parser (rowan CST), semantic model + name resolution, edits
 crates/umlaut-wasm   wasm-bindgen bindings (JSON in/out, UTF-16 offsets)
+crates/umlaut-cli    `umlaut` command: class diagrams generated from source code (Java)
 web/               Vite + React + xyflow canvas, elkjs auto-layout, CodeMirror source pane
 desktop/           Tauri 2 desktop app: the web app in a native window, editing files on disk
 fixtures/          sample diagrams, also used by the conformance tests
@@ -86,6 +87,27 @@ Inspect the tree and model of any file, or try a refactor from the command line:
 CST=1 cargo run -p umlaut-core --example dump -- fixtures/library.puml
 cargo run -p umlaut-core --example refactor -- fixtures/library.puml rename org.example.library.lending.service.BookService AdviceService
 ```
+
+## Generate a diagram from code
+
+`umlaut import` scans a project's Java sources (tree-sitter) and writes one class diagram:
+
+```sh
+cargo run -p umlaut-cli -- import path/to/project -o project.puml
+cargo install --path crates/umlaut-cli    # then: umlaut import path/to/project
+```
+
+It declares every class, interface, enum, record and annotation in a block per package, with
+fields, constructors and methods (visibility, `{static}`, `{abstract}`). Nested types are named
+`Outer$Inner`. Relations are drawn only between scanned types: `extends`, `implements`, and a
+labelled association for every instance field whose type mentions another scanned type
+(`List<Order>` included). Names resolve the way javac resolves them (nested types, imports, same
+package, on-demand imports, qualified names); JDK and library types are left out. Test sources
+(`src/test`) are skipped unless `--tests` is passed, and so are build output directories
+(`target`, `build`, `out`, `bin` next to a `src`), hidden directories and symbolic links.
+
+The result is read back through the core before it is written; a mismatch is reported as a
+warning. Open the file in the editor to lay it out and refine it.
 
 ## Editing on the canvas
 
