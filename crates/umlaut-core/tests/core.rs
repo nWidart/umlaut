@@ -1,0 +1,243 @@
+use std::collections::BTreeMap;
+
+use umlaut_core::model::{ElementKind, Severity};
+use umlaut_core::{RelationKind, analyze, apply, parse};
+
+const FIXTURE: &str = include_str!("../../../fixtures/library.puml");
+
+const SNIPPETS: &str = include_str!("../../../fixtures/snippets.puml");
+
+#[test]
+fn fixture_round_trips_byte_for_byte() {
+    assert_eq!(parse(FIXTURE).syntax().to_string(), FIXTURE);
+    assert_eq!(parse(SNIPPETS).syntax().to_string(), SNIPPETS);
+}
+
+/// Every prefix is a plausible "while typing" state: must not panic and must stay lossless.
+#[test]
+fn every_prefix_round_trips() {
+    for src in [FIXTURE, SNIPPETS] {
+        for (i, _) in src.char_indices() {
+            let prefix = &src[..i];
+            assert_eq!(
+                parse(prefix).syntax().to_string(),
+                prefix,
+                "prefix of {i} bytes"
+            );
+            analyze(prefix);
+        }
+    }
+}
+
+#[test]
+fn crlf_and_unicode_round_trip() {
+    let src = "@startuml\r\nclass Café {\r\n  +naïve(): Ünï\r\n}\r\nCafé --> Bär\r\n@enduml\r\n";
+    assert_eq!(parse(src).syntax().to_string(), src);
+    let m = analyze(src);
+    assert!(m.element("Café").is_some() && m.element("Bär").is_some());
+    let u16 = m.clone().into_utf16(src);
+    let cafe = u16.element("Café").unwrap();
+    let utf16: Vec<u16> = src.encode_utf16().collect();
+    let decl =
+        String::from_utf16(&utf16[cafe.range.start as usize..cafe.range.end as usize]).unwrap();
+    assert!(decl.starts_with("class Café {"));
+}
+
+#[test]
+fn fixture_model() {
+    let m = analyze(FIXTURE);
+    let errors: Vec<_> = m
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(m.diagnostics.is_empty(), "{:?}", m.diagnostics);
+
+    let repo = m
+        .element("org.example.library.lending.repository.BookRepository")
+        .unwrap();
+    assert_eq!(repo.generics.as_deref(), Some("Book"));
+    let book = m.element("org.example.library.lending.entity.Book").unwrap();
+    assert_eq!(book.kind, ElementKind::Entity);
+    let legacy = m
+        .element("org.example.library.lending.entry.LegacyDocumentService")
+        .unwrap();
+    assert_eq!(legacy.members.len(), 2);
+    assert!(
+        m.elements.iter().all(|e| e.declared),
+        "no implicit elements"
+    );
+
+    // Two DocumentService classes, each reference resolved to the right one.
+    let service_doc = "org.example.library.lending.service.DocumentService";
+    let integration_doc = "org.example.library.integration.catalogmanagement.DocumentService";
+    assert_eq!(m.element(service_doc).unwrap().kind, ElementKind::Interface);
+    assert_eq!(m.element(integration_doc).unwrap().kind, ElementKind::Class);
+    let implementors = m
+        .relations
+        .iter()
+        .filter(|r| r.to == service_doc && r.kind == RelationKind::Implementation)
+        .count();
+    assert_eq!(implementors, 3);
+    assert!(
+        m.relations
+            .iter()
+            .any(|r| r.from == integration_doc && r.to.ends_with("entry.LegacyDocumentService"))
+    );
+}
+
+#[test]
+fn snippet_relations_decode() {
+    let m = analyze(SNIPPETS);
+    let kind = |from: &str| m.relations.iter().find(|r| r.from == from).map(|r| r.kind);
+    assert_eq!(kind("A"), Some(RelationKind::Composition));
+    assert_eq!(kind("C"), Some(RelationKind::Aggregation));
+    assert_eq!(kind("E"), Some(RelationKind::DirectedAssociation));
+    assert_eq!(kind("G"), Some(RelationKind::Implementation));
+    assert_eq!(kind("I"), Some(RelationKind::Association));
+    let a = m.relations.iter().find(|r| r.from == "A").unwrap();
+    assert_eq!(
+        (
+            a.from_card.as_deref(),
+            a.to_card.as_deref(),
+            a.label.as_deref()
+        ),
+        (Some("1"), Some("many"), Some("contains >"))
+    );
+    assert_eq!(m.element("LN").unwrap().name, "Long Name");
+    assert_eq!(m.element("Shape").unwrap().kind, ElementKind::AbstractClass);
+    assert_eq!(m.element("Shape").unwrap().members.len(), 3);
+    assert_eq!(
+        m.element("N1").unwrap().text.as_deref(),
+        Some("multi\nline")
+    );
+    assert!(m.element("P").is_some(), "class inside together block");
+    assert!(
+        m.diagnostics
+            .iter()
+            .all(|d| d.severity == Severity::Warning),
+        "{:?}",
+        m.diagnostics
+    );
+}
+
+#[test]
+fn positions_insert_then_update_in_place() {
+    let mut pos = BTreeMap::new();
+    pos.insert(
+        "org.example.library.lending.entity.Book".to_string(),
+        [120.0, 40.4],
+    );
+    let edits = umlaut_core::set_positions(FIXTURE, &pos);
+    let once = apply(FIXTURE, &edits);
+    assert!(once.ends_with("' @pos org.example.library.lending.entity.Book 120 40\n@enduml\n"));
+    assert_eq!(
+        analyze(&once)
+            .element("org.example.library.lending.entity.Book")
+            .unwrap()
+            .position,
+        Some([120.0, 40.0])
+    );
+
+    pos.insert(
+        "org.example.library.lending.entity.Book".to_string(),
+        [10.0, 20.0],
+    );
+    pos.insert(
+        "org.example.library.lending.entity.Magazine".to_string(),
+        [30.0, 40.0],
+    );
+    let twice = apply(&once, &umlaut_core::set_positions(&once, &pos));
+    assert!(twice.ends_with(
+        "' @pos org.example.library.lending.entity.Book 10 20\n' @pos org.example.library.lending.entity.Magazine 30 40\n@enduml\n"
+    ));
+    assert!(
+        twice.starts_with(&FIXTURE[..FIXTURE.len() - "@enduml\n".len()]),
+        "rest of the file untouched"
+    );
+}
+
+#[test]
+fn relation_kind_rewrites_only_the_arrow() {
+    let m = analyze(FIXTURE);
+    let r = m
+        .relations
+        .iter()
+        .find(|r| r.arrow == "<--" && r.to.ends_with("BookService"))
+        .unwrap();
+    let edits = umlaut_core::set_relation_kind(FIXTURE, r.index, RelationKind::Composition).unwrap();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].insert, "*--");
+    let after = analyze(&apply(FIXTURE, &edits));
+    assert_eq!(after.relations[r.index].kind, RelationKind::Composition);
+
+    let short = m.relations.iter().find(|r| r.arrow == "*-").unwrap();
+    let e = umlaut_core::set_relation_kind(FIXTURE, short.index, RelationKind::Dependency).unwrap();
+    assert_eq!(e[0].insert, "<.", "keeps length and head side");
+
+    let implements = m.relations.iter().find(|r| !r.editable).unwrap();
+    assert!(
+        umlaut_core::set_relation_kind(FIXTURE, implements.index, RelationKind::Composition).is_err()
+    );
+}
+
+#[test]
+fn rewrite_arrow_keeps_direction_and_style() {
+    use umlaut_core::edit::rewrite_arrow;
+    assert_eq!(
+        rewrite_arrow("-left->", RelationKind::Implementation).unwrap(),
+        ".left.|>"
+    );
+    assert_eq!(
+        rewrite_arrow("-[#red]->", RelationKind::Composition).unwrap(),
+        "-[#red]-*"
+    );
+    assert_eq!(
+        rewrite_arrow("--", RelationKind::Aggregation).unwrap(),
+        "o--"
+    );
+    assert_eq!(
+        rewrite_arrow("<|--", RelationKind::Association).unwrap(),
+        "--"
+    );
+}
+
+#[test]
+fn add_relation_uses_short_names_when_unambiguous() {
+    let from = "org.example.library.lending.entry.LegacyShelfService";
+    let to = "org.example.library.lending.service.BookService";
+    let edits =
+        umlaut_core::add_relation(FIXTURE, from, to, RelationKind::DirectedAssociation).unwrap();
+    assert_eq!(
+        edits[0].insert,
+        "            LegacyShelfService --> BookService\n"
+    );
+    let after = apply(FIXTURE, &edits);
+    assert!(after.contains("LegacyPatronService --> AuthorService\n            LegacyShelfService --> BookService\n        }"));
+}
+
+#[test]
+fn add_relation_qualifies_ambiguous_names() {
+    // From the integration DocumentService to the *service* DocumentService: the short name
+    // resolves locally to itself, so the target must be qualified.
+    let from = "org.example.library.integration.catalogmanagement.DocumentService";
+    let to = "org.example.library.lending.service.DocumentService";
+    let edits = umlaut_core::add_relation(FIXTURE, from, to, RelationKind::Dependency).unwrap();
+    assert_eq!(
+        edits[0].insert,
+        "        DocumentService ..> org.example.library.lending.service.DocumentService\n"
+    );
+}
+
+#[test]
+fn add_relation_falls_back_to_root_for_forward_references() {
+    // ShelfService is declared after the entity package: a reference from inside `entity`
+    // would create a new implicit class, so the line goes to the end of the diagram.
+    let from = "org.example.library.lending.entity.Book";
+    let to = "org.example.library.integration.catalogmanagement.ShelfService";
+    let edits = umlaut_core::add_relation(FIXTURE, from, to, RelationKind::Association).unwrap();
+    assert_eq!(edits[0].start as usize, FIXTURE.len() - "@enduml\n".len());
+    let after = analyze(&apply(FIXTURE, &edits));
+    assert!(after.relations.iter().any(|r| r.from == from && r.to == to));
+}

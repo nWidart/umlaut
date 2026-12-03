@@ -1,0 +1,164 @@
+//! Differential test against the reference PlantUML jar (`.tools/plantuml.jar`).
+//!
+//! PlantUML's SVG output carries `data-qualified-name` on entities and `data-entity-1/2` on
+//! links. The test compares those with our model for every fixture, and for fixtures after
+//! applying `add_relation` edits. Skipped (with a message) when java or the jar is missing.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use umlaut_core::model::ElementKind;
+use umlaut_core::{RelationKind, analyze, apply};
+
+const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+fn render_svg(src: &str) -> Option<String> {
+    let jar = Path::new(ROOT).join(".tools/plantuml.jar");
+    if !jar.exists() {
+        return None;
+    }
+    let mut child = Command::new("java")
+        .args(["-Djava.awt.headless=true", "-jar"])
+        .arg(&jar)
+        .args(["-tsvg", "-Playout=smetana", "-pipe"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    child.stdin.take()?.write_all(src.as_bytes()).ok()?;
+    let out = child.wait_with_output().ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    Some(&tag[start..start + tag[start..].find('"')?])
+}
+
+/// (qualified names, links as sorted name pairs)
+fn oracle(svg: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let tags: Vec<&str> = svg
+        .split("<g ")
+        .skip(1)
+        .map(|t| &t[..t.find('>').unwrap_or(t.len())])
+        .collect();
+    let ids: BTreeMap<&str, &str> = tags
+        .iter()
+        .filter_map(|t| Some((attr(t, "id")?, attr(t, "data-qualified-name")?)))
+        .collect();
+    // Anonymous notes get generated names (GMN<n>); ours are `__note<n>`. Both are skipped.
+    let generated = |n: &str| {
+        n.rsplit('.')
+            .next()
+            .unwrap()
+            .strip_prefix("GMN")
+            .is_some_and(|d| d.chars().all(|c| c.is_ascii_digit()))
+    };
+    let mut names: Vec<String> = ids
+        .values()
+        .filter(|n| !generated(n))
+        .map(|s| s.to_string())
+        .collect();
+    names.sort();
+    let mut links: Vec<(String, String)> = tags
+        .iter()
+        .filter_map(|t| {
+            let a = ids.get(attr(t, "data-entity-1")?)?.to_string();
+            let b = ids.get(attr(t, "data-entity-2")?)?.to_string();
+            Some(if a <= b { (a, b) } else { (b, a) })
+        })
+        .collect();
+    links.sort();
+    (names, links)
+}
+
+fn ours(src: &str) -> (Vec<String>, Vec<(String, String)>) {
+    let m = analyze(src);
+    let is_note = |id: &str| m.element(id).is_some_and(|e| e.kind == ElementKind::Note);
+    let mut names: Vec<String> = m
+        .elements
+        .iter()
+        .map(|e| e.id.clone())
+        .filter(|id| !id.rsplit('.').next().unwrap().starts_with("__note"))
+        .chain(m.packages.iter().map(|p| p.id.clone()))
+        .collect();
+    names.sort();
+    let mut links: Vec<(String, String)> = m
+        .relations
+        .iter()
+        .filter(|r| !is_note(&r.from) && !is_note(&r.to) && !r.arrow.contains("[hidden]")) // not drawn in SVG
+        .map(|r| {
+            if r.from <= r.to {
+                (r.from.clone(), r.to.clone())
+            } else {
+                (r.to.clone(), r.from.clone())
+            }
+        })
+        .collect();
+    links.sort();
+    (names, links)
+}
+
+fn check(label: &str, src: &str) -> bool {
+    let Some(svg) = render_svg(src) else {
+        return false;
+    };
+    assert!(svg.contains("<svg"), "{label}: PlantUML produced no SVG");
+    let (o, u) = (oracle(&svg), ours(src));
+    assert_eq!(
+        u.0, o.0,
+        "{label}: entities differ (left = ours, right = PlantUML)"
+    );
+    assert_eq!(
+        u.1, o.1,
+        "{label}: links differ (left = ours, right = PlantUML)"
+    );
+    true
+}
+
+#[test]
+fn fixtures_match_plantuml() {
+    let mut ran = false;
+    for entry in std::fs::read_dir(Path::new(ROOT).join("fixtures")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "puml") {
+            ran |= check(
+                &path.display().to_string(),
+                &std::fs::read_to_string(&path).unwrap(),
+            );
+        }
+    }
+    if !ran {
+        eprintln!("skipped: .tools/plantuml.jar or java not available");
+    }
+}
+
+#[test]
+fn edits_match_plantuml() {
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
+    let cases = [
+        (
+            "org.example.library.lending.entry.LegacyShelfService",
+            "org.example.library.lending.service.BookService",
+        ),
+        (
+            "org.example.library.integration.catalogmanagement.DocumentService",
+            "org.example.library.lending.service.DocumentService",
+        ),
+        (
+            "org.example.library.lending.entity.Book",
+            "org.example.library.integration.catalogmanagement.ShelfService",
+        ),
+    ];
+    for (from, to) in cases {
+        let edits = umlaut_core::add_relation(&src, from, to, RelationKind::Dependency).unwrap();
+        let edited = apply(&src, &edits);
+        if !check(&format!("{from} -> {to}"), &edited) {
+            eprintln!("skipped: .tools/plantuml.jar or java not available");
+            return;
+        }
+    }
+}

@@ -1,0 +1,782 @@
+//! Semantic model extracted from the syntax tree.
+//!
+//! Name resolution follows PlantUML (verified against the reference jar):
+//! - packages are namespaces; `package "a.b"` creates `a` and `a.b`;
+//! - a declaration `class X` (or `class a.X`) is relative to the current package;
+//! - a reference is looked up in the current package, then each ancestor, then as a unique
+//!   short name anywhere; otherwise it implicitly creates a class in the current package;
+//! - a leading `.` makes a name absolute.
+//!
+//! Processing is sequential, like PlantUML: a reference to a class declared later in another
+//! package creates a new implicit class.
+
+use std::collections::{HashMap, HashSet};
+
+use rowan::TextRange;
+use serde::{Deserialize, Serialize};
+
+use crate::parser::{self, LEFT_HEADS, RIGHT_HEADS};
+use crate::syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Range {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl From<TextRange> for Range {
+    fn from(r: TextRange) -> Self {
+        Range {
+            start: r.start().into(),
+            end: r.end().into(),
+        }
+    }
+}
+
+impl Range {
+    pub fn slice<'a>(&self, src: &'a str) -> &'a str {
+        &src[self.start as usize..self.end as usize]
+    }
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ElementKind {
+    Class,
+    AbstractClass,
+    Interface,
+    Enum,
+    Annotation,
+    Entity,
+    Exception,
+    Struct,
+    Record,
+    Protocol,
+    Metaclass,
+    Stereotype,
+    Circle,
+    Diamond,
+    Note,
+}
+
+impl ElementKind {
+    fn from_keyword(kw: &str) -> Self {
+        match kw {
+            "abstract" => Self::AbstractClass,
+            "interface" => Self::Interface,
+            "enum" => Self::Enum,
+            "annotation" => Self::Annotation,
+            "entity" => Self::Entity,
+            "exception" => Self::Exception,
+            "struct" => Self::Struct,
+            "record" => Self::Record,
+            "protocol" => Self::Protocol,
+            "metaclass" => Self::Metaclass,
+            "stereotype" => Self::Stereotype,
+            "circle" => Self::Circle,
+            "diamond" => Self::Diamond,
+            _ => Self::Class,
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Member {
+    pub text: String,
+    pub range: Range,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Element {
+    pub id: String,
+    pub name: String,
+    pub kind: ElementKind,
+    pub package: Option<String>,
+    pub generics: Option<String>,
+    pub stereotypes: Vec<String>,
+    pub members: Vec<Member>,
+    pub text: Option<String>,
+    pub declared: bool,
+    pub range: Range,
+    pub position: Option<[f64; 2]>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Package {
+    pub id: String,
+    pub name: String,
+    pub parent: Option<String>,
+    pub range: Range,
+    /// `}` of the last package statement that ends in this package (insertion point).
+    #[serde(skip)]
+    pub close: Option<Range>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Head {
+    None,
+    Arrow,
+    Triangle,
+    DiamondFilled,
+    DiamondHollow,
+    Square,
+    Cross,
+    Crowfoot,
+    Plus,
+    Caret,
+}
+
+impl Head {
+    fn from_text(s: &str) -> Self {
+        match s {
+            "" => Self::None,
+            "<|" | "|>" => Self::Triangle,
+            "<" | ">" => Self::Arrow,
+            "*" => Self::DiamondFilled,
+            "o" => Self::DiamondHollow,
+            "#" => Self::Square,
+            "x" => Self::Cross,
+            "}" | "{" => Self::Crowfoot,
+            "+" => Self::Plus,
+            _ => Self::Caret,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RelationKind {
+    Extension,
+    Implementation,
+    Composition,
+    Aggregation,
+    Dependency,
+    Association,
+    DirectedAssociation,
+    Link,
+    Other,
+}
+
+impl std::str::FromStr for RelationKind {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        serde_json::from_value(serde_json::Value::String(s.into()))
+            .map_err(|_| format!("unknown relation kind `{s}`"))
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Relation {
+    pub index: usize,
+    pub from: String,
+    pub to: String,
+    pub kind: RelationKind,
+    pub left_head: Head,
+    pub right_head: Head,
+    pub dashed: bool,
+    pub label: Option<String>,
+    pub from_card: Option<String>,
+    pub to_card: Option<String>,
+    pub arrow: String,
+    pub editable: bool,
+    pub range: Range,
+    #[serde(skip)]
+    pub arrow_range: Range,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    pub message: String,
+    pub range: Range,
+}
+
+/// A `' @pos <id> <x> <y>` layout line.
+#[derive(Clone, Debug)]
+pub struct PosLine {
+    pub id: String,
+    pub range: Range,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Model {
+    pub elements: Vec<Element>,
+    pub packages: Vec<Package>,
+    pub relations: Vec<Relation>,
+    pub diagnostics: Vec<Diagnostic>,
+    #[serde(skip)]
+    pub pos_lines: Vec<PosLine>,
+    /// Start of the `@enduml` line.
+    #[serde(skip)]
+    pub enduml: Option<u32>,
+}
+
+impl Model {
+    pub fn element(&self, id: &str) -> Option<&Element> {
+        self.elements.iter().find(|e| e.id == id)
+    }
+
+    pub fn package(&self, id: &str) -> Option<&Package> {
+        self.packages.iter().find(|p| p.id == id)
+    }
+
+    /// Converts every public range from UTF-8 byte offsets to UTF-16 offsets.
+    pub fn into_utf16(mut self, src: &str) -> Self {
+        let map = Utf16Map::new(src);
+        let conv = |r: &mut Range| *r = map.range(*r);
+        for e in &mut self.elements {
+            conv(&mut e.range);
+            e.members.iter_mut().for_each(|m| conv(&mut m.range));
+        }
+        self.packages.iter_mut().for_each(|p| conv(&mut p.range));
+        self.relations.iter_mut().for_each(|r| conv(&mut r.range));
+        self.diagnostics.iter_mut().for_each(|d| conv(&mut d.range));
+        self
+    }
+}
+
+pub struct Utf16Map<'a> {
+    src: &'a str,
+}
+
+impl<'a> Utf16Map<'a> {
+    pub fn new(src: &'a str) -> Self {
+        Utf16Map { src }
+    }
+
+    pub fn offset(&self, byte: u32) -> u32 {
+        let prefix = &self.src[..byte as usize];
+        if prefix.is_ascii() {
+            byte
+        } else {
+            prefix.encode_utf16().count() as u32
+        }
+    }
+
+    pub fn range(&self, r: Range) -> Range {
+        Range {
+            start: self.offset(r.start),
+            end: self.offset(r.end),
+        }
+    }
+}
+
+pub fn analyze(src: &str) -> Model {
+    let parse = parser::parse(src);
+    let mut b = Builder {
+        src,
+        model: Model::default(),
+        index: HashMap::new(),
+        pkgs: HashSet::new(),
+        scope: Vec::new(),
+        anon_notes: 0,
+        positions_pending: Vec::new(),
+    };
+    for e in &parse.errors {
+        b.diag(Severity::Error, e.message.clone(), e.range.into());
+    }
+    b.walk(&parse.syntax());
+    b.finish()
+}
+
+struct Builder<'a> {
+    src: &'a str,
+    model: Model,
+    index: HashMap<String, usize>,
+    pkgs: HashSet<String>,
+    scope: Vec<String>,
+    anon_notes: usize,
+    positions_pending: Vec<(String, [f64; 2], Range)>,
+}
+
+fn join(scope: &str, name: &str) -> String {
+    if scope.is_empty() {
+        name.to_string()
+    } else {
+        format!("{scope}.{name}")
+    }
+}
+
+fn parent_of(id: &str) -> Option<&str> {
+    id.rfind('.').map(|i| &id[..i])
+}
+
+fn short_name(id: &str) -> &str {
+    id.rsplit('.').next().unwrap_or(id)
+}
+
+fn unquote(s: &str) -> &str {
+    s.strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(s)
+}
+
+fn child(node: &SyntaxNode, kind: crate::syntax::SyntaxKind) -> Option<SyntaxNode> {
+    node.children().find(|n| n.kind() == kind)
+}
+
+fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
+    node.children_with_tokens().filter_map(|e| e.into_token())
+}
+
+/// Text of the name token inside a NAME / ALIAS / NAME_REF node.
+fn name_text(node: &SyntaxNode) -> String {
+    tokens(node)
+        .find(|t| matches!(t.kind(), WORD | STRING))
+        .map(|t| unquote(t.text()).to_string())
+        .unwrap_or_default()
+}
+
+/// Splits an arrow into (left head, body, right head).
+pub(crate) fn split_arrow(arrow: &str) -> (&str, &str, &str) {
+    let line = |c: Option<char>| matches!(c, Some('-' | '.'));
+    let left = LEFT_HEADS
+        .iter()
+        .find(|h| arrow.starts_with(**h) && line(arrow[h.len()..].chars().next()))
+        .map_or(0, |h| h.len());
+    let rest = &arrow[left..];
+    let right = RIGHT_HEADS
+        .iter()
+        .find(|h| {
+            rest.len() > h.len()
+                && rest.ends_with(**h)
+                && line(rest[..rest.len() - h.len()].chars().last())
+        })
+        .map_or(0, |h| h.len());
+    (
+        &arrow[..left],
+        &rest[..rest.len() - right],
+        &rest[rest.len() - right..],
+    )
+}
+
+fn body_is_dashed(body: &str) -> bool {
+    let mut in_style = false;
+    body.chars().any(|c| {
+        match c {
+            '[' => in_style = true,
+            ']' => in_style = false,
+            _ => {}
+        }
+        !in_style && c == '.'
+    })
+}
+
+fn classify(left: Head, right: Head, dashed: bool) -> RelationKind {
+    let has = |h| left == h || right == h;
+    if has(Head::Triangle) {
+        if dashed {
+            RelationKind::Implementation
+        } else {
+            RelationKind::Extension
+        }
+    } else if has(Head::DiamondFilled) {
+        RelationKind::Composition
+    } else if has(Head::DiamondHollow) {
+        RelationKind::Aggregation
+    } else if has(Head::Arrow) {
+        if dashed {
+            RelationKind::Dependency
+        } else {
+            RelationKind::DirectedAssociation
+        }
+    } else if left == Head::None && right == Head::None {
+        if dashed {
+            RelationKind::Link
+        } else {
+            RelationKind::Association
+        }
+    } else {
+        RelationKind::Other
+    }
+}
+
+impl Builder<'_> {
+    fn current(&self) -> &str {
+        self.scope.last().map_or("", String::as_str)
+    }
+
+    fn diag(&mut self, severity: Severity, message: String, range: Range) {
+        self.model.diagnostics.push(Diagnostic {
+            severity,
+            message,
+            range,
+        });
+    }
+
+    fn walk(&mut self, node: &SyntaxNode) {
+        for el in node.children_with_tokens() {
+            match el {
+                rowan::NodeOrToken::Token(t) => match t.kind() {
+                    COMMENT => self.pos_comment(&t),
+                    DIRECTIVE if t.text().starts_with("@end") => {
+                        let start = usize::from(t.text_range().start());
+                        let line_start = self.src[..start].rfind('\n').map_or(0, |i| i + 1);
+                        self.model.enduml = Some(line_start as u32);
+                    }
+                    _ => {}
+                },
+                rowan::NodeOrToken::Node(n) => match n.kind() {
+                    PACKAGE => self.package(&n),
+                    CLASS => self.class(&n),
+                    NOTE => self.note(&n),
+                    RELATION => self.relation(&n),
+                    OTHER => {
+                        let text = tokens(&n)
+                            .find(|t| t.kind() == TEXT)
+                            .map(|t| t.text().to_string())
+                            .unwrap_or_default();
+                        self.diag(
+                            Severity::Warning,
+                            format!("not interpreted yet: `{text}`"),
+                            n.text_range().into(),
+                        );
+                        self.walk(&n);
+                    }
+                    _ => {}
+                },
+            }
+        }
+    }
+
+    fn ensure_package(&mut self, id: &str, range: Range) {
+        if id.is_empty() || self.pkgs.contains(id) {
+            return;
+        }
+        let parent = parent_of(id);
+        if let Some(p) = parent {
+            self.ensure_package(p, range);
+        }
+        self.pkgs.insert(id.to_string());
+        self.model.packages.push(Package {
+            id: id.to_string(),
+            name: short_name(id).to_string(),
+            parent: parent.map(str::to_string),
+            range,
+            close: None,
+        });
+    }
+
+    fn package(&mut self, node: &SyntaxNode) {
+        let name = child(node, NAME).map(|n| name_text(&n)).unwrap_or_default();
+        let range: Range = node.text_range().into();
+        let mut id = self.current().to_string();
+        for seg in name.split('.').filter(|s| !s.is_empty()) {
+            id = join(&id, seg);
+        }
+        self.ensure_package(&id, range);
+        if let Some(close) = tokens(node).find(|t| t.kind() == RBRACE)
+            && let Some(p) = self.model.packages.iter_mut().find(|p| p.id == id)
+        {
+            p.close = Some(close.text_range().into());
+        }
+        self.scope.push(id);
+        self.walk(node);
+        self.scope.pop();
+    }
+
+    /// Declares (or completes) an element named `code` relative to the current package.
+    fn declare(&mut self, code: &str, kind: ElementKind, display: &str, range: Range) -> String {
+        let id = match code.strip_prefix('.') {
+            Some(abs) => abs.to_string(),
+            None => join(self.current(), code),
+        };
+        let package = parent_of(&id).map(str::to_string);
+        if let Some(p) = &package {
+            self.ensure_package(p, range);
+        }
+        if let Some(&i) = self.index.get(&id) {
+            let e = &mut self.model.elements[i];
+            if !e.declared {
+                e.range = range;
+            }
+            e.kind = kind;
+            e.declared = true;
+            e.name = display.to_string();
+        } else {
+            self.index.insert(id.clone(), self.model.elements.len());
+            self.model.elements.push(Element {
+                id: id.clone(),
+                name: display.to_string(),
+                kind,
+                package,
+                generics: None,
+                stereotypes: Vec::new(),
+                members: Vec::new(),
+                text: None,
+                declared: true,
+                range,
+                position: None,
+            });
+        }
+        id
+    }
+
+    fn resolve(&mut self, code: &str, range: Range) -> String {
+        if let Some(abs) = code.strip_prefix('.') {
+            if self.index.contains_key(abs) {
+                return abs.to_string();
+            }
+        } else {
+            let mut scope = Some(self.current().to_string());
+            while let Some(s) = scope {
+                let candidate = join(&s, code);
+                if self.index.contains_key(&candidate) {
+                    return candidate;
+                }
+                scope = if s.is_empty() {
+                    None
+                } else {
+                    Some(parent_of(&s).unwrap_or("").to_string())
+                };
+            }
+            if !code.contains('.') {
+                let matches: Vec<&str> = self
+                    .model
+                    .elements
+                    .iter()
+                    .map(|e| e.id.as_str())
+                    .filter(|id| short_name(id) == code)
+                    .collect();
+                if matches.len() == 1 {
+                    return matches[0].to_string();
+                }
+                if matches.len() > 1 {
+                    let msg = format!(
+                        "`{code}` is ambiguous here ({}); PlantUML creates a new class in `{}`",
+                        matches.join(", "),
+                        self.current()
+                    );
+                    self.diag(Severity::Warning, msg, range);
+                }
+            }
+        }
+        let id = self.declare(code, ElementKind::Class, short_name(code), range);
+        self.model.elements[self.index[&id]].declared = false;
+        id
+    }
+
+    fn class(&mut self, node: &SyntaxNode) {
+        let range: Range = node.text_range().into();
+        let kw = tokens(node)
+            .find(|t| t.kind() == WORD)
+            .map(|t| t.text().to_string())
+            .unwrap_or_default();
+        let name = child(node, NAME).map(|n| name_text(&n)).unwrap_or_default();
+        let alias = child(node, ALIAS).map(|n| name_text(&n));
+        let code = alias.clone().unwrap_or_else(|| name.clone());
+        if code.is_empty() {
+            return;
+        }
+        let display = if alias.is_some() {
+            name.clone()
+        } else {
+            short_name(&name).to_string()
+        };
+        let id = self.declare(&code, ElementKind::from_keyword(&kw), &display, range);
+        let i = self.index[&id];
+        for t in tokens(node) {
+            let e = &mut self.model.elements[i];
+            match t.kind() {
+                GENERICS => e.generics = Some(t.text()[1..t.text().len() - 1].to_string()),
+                STEREOTYPE => e
+                    .stereotypes
+                    .push(t.text()[2..t.text().len() - 2].trim().to_string()),
+                _ => {}
+            }
+        }
+        if let Some(body) = child(node, BODY) {
+            let members = body
+                .children()
+                .filter(|m| m.kind() == MEMBER)
+                .map(|m| Member {
+                    text: m.text().to_string().trim().to_string(),
+                    range: m.text_range().into(),
+                });
+            self.model.elements[i].members.extend(members);
+        }
+        for clause in node.children().filter(|n| n.kind() == CLAUSE) {
+            let keyword = tokens(&clause)
+                .next()
+                .map(|t| t.text().to_string())
+                .unwrap_or_default();
+            let kind = if keyword == "implements" {
+                RelationKind::Implementation
+            } else {
+                RelationKind::Extension
+            };
+            for r in clause.children().filter(|n| n.kind() == NAME_REF) {
+                let r_range: Range = r.text_range().into();
+                let target = self.resolve(&name_text(&r), r_range);
+                self.push_relation(Relation {
+                    index: 0,
+                    from: id.clone(),
+                    to: target,
+                    kind,
+                    left_head: Head::None,
+                    right_head: Head::Triangle,
+                    dashed: kind == RelationKind::Implementation,
+                    label: None,
+                    from_card: None,
+                    to_card: None,
+                    arrow: keyword.clone(),
+                    editable: false,
+                    range: r_range,
+                    arrow_range: r_range,
+                });
+            }
+        }
+    }
+
+    fn note(&mut self, node: &SyntaxNode) {
+        let range: Range = node.text_range().into();
+        let text = match tokens(node).find(|t| t.kind() == STRING) {
+            Some(s) => unquote(s.text()).replace("\\n", "\n"),
+            None => tokens(node)
+                .filter(|t| t.kind() == TEXT)
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        let code = child(node, ALIAS)
+            .map(|n| name_text(&n))
+            .unwrap_or_else(|| {
+                self.anon_notes += 1;
+                format!("__note{}", self.anon_notes)
+            });
+        let id = self.declare(&code, ElementKind::Note, &code, range);
+        let i = self.index[&id];
+        self.model.elements[i].text = Some(text);
+        if let Some(target) = child(node, NAME_REF) {
+            let target = self.resolve(&name_text(&target), range);
+            self.push_relation(Relation {
+                index: 0,
+                from: id,
+                to: target,
+                kind: RelationKind::Link,
+                left_head: Head::None,
+                right_head: Head::None,
+                dashed: true,
+                label: None,
+                from_card: None,
+                to_card: None,
+                arrow: "of".into(),
+                editable: false,
+                range,
+                arrow_range: range,
+            });
+        }
+    }
+
+    fn relation(&mut self, node: &SyntaxNode) {
+        let mut names = Vec::new();
+        let (mut from_card, mut to_card, mut arrow) = (None, None, None);
+        for el in node.children_with_tokens() {
+            match el {
+                rowan::NodeOrToken::Token(t) if t.kind() == ARROW => arrow = Some(t),
+                rowan::NodeOrToken::Node(n) if n.kind() == NAME_REF => names.push(n),
+                rowan::NodeOrToken::Node(n) if n.kind() == CARD => {
+                    let card = Some(unquote(&n.text().to_string()).to_string());
+                    if arrow.is_none() {
+                        from_card = card
+                    } else {
+                        to_card = card
+                    }
+                }
+                _ => {}
+            }
+        }
+        let (Some(arrow), [left, right]) = (arrow, names.as_slice()) else {
+            return;
+        };
+        let from = self.resolve(&name_text(left), left.text_range().into());
+        let to = self.resolve(&name_text(right), right.text_range().into());
+        let (lh, body, rh) = split_arrow(arrow.text());
+        let (left_head, right_head, dashed) = (
+            Head::from_text(lh),
+            Head::from_text(rh),
+            body_is_dashed(body),
+        );
+        let label = child(node, LABEL)
+            .and_then(|l| tokens(&l).find(|t| t.kind() == TEXT))
+            .map(|t| t.text().to_string());
+        self.push_relation(Relation {
+            index: 0,
+            from,
+            to,
+            kind: classify(left_head, right_head, dashed),
+            left_head,
+            right_head,
+            dashed,
+            label,
+            from_card,
+            to_card,
+            arrow: arrow.text().to_string(),
+            editable: true,
+            range: node.text_range().into(),
+            arrow_range: arrow.text_range().into(),
+        });
+    }
+
+    fn push_relation(&mut self, mut r: Relation) {
+        r.index = self.model.relations.len();
+        self.model.relations.push(r);
+    }
+
+    fn pos_comment(&mut self, t: &SyntaxToken) {
+        let Some(rest) = t
+            .text()
+            .strip_prefix('\'')
+            .map(str::trim)
+            .and_then(|s| s.strip_prefix("@pos"))
+        else {
+            return;
+        };
+        let rest = rest.trim();
+        let (id, coords) = match rest.strip_prefix('"').and_then(|r| r.split_once('"')) {
+            Some((id, coords)) => (id, coords),
+            None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+        };
+        let nums: Vec<f64> = coords
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        let range: Range = t.text_range().into();
+        let [x, y] = nums[..] else {
+            self.diag(
+                Severity::Warning,
+                "malformed `@pos` line; expected `' @pos <id> <x> <y>`".into(),
+                range,
+            );
+            return;
+        };
+        self.model.pos_lines.push(PosLine {
+            id: id.to_string(),
+            range,
+        });
+        self.positions_pending.push((id.to_string(), [x, y], range));
+    }
+
+    fn finish(mut self) -> Model {
+        for (id, p, range) in std::mem::take(&mut self.positions_pending) {
+            match self.index.get(&id) {
+                Some(&i) => self.model.elements[i].position = Some(p),
+                None => self.diag(
+                    Severity::Warning,
+                    format!("`@pos` for unknown element `{id}`"),
+                    range,
+                ),
+            }
+        }
+        self.model
+    }
+}

@@ -1,0 +1,36 @@
+@startuml
+' comment
+/' block
+   comment '/
+abstract class Shape <<Geometry>> #lightblue {
+  {abstract} +area(): double
+  --
+  -name: String
+}
+abstract Base
+class "Long Name" as LN
+enum Color {
+  RED
+}
+class Foo<T> extends Base implements Comparable, Serializable
+A "1" *-- "many" B : contains >
+C o-- D
+E -left-> F
+G .[#red]up.|> H
+I -[hidden]- J
+K x-- L
+M }-- N
+together {
+  class P
+}
+skinparam class {
+  BackgroundColor Wheat
+}
+hide empty members
+note top of Foo : top note
+note as N1
+  multi
+  line
+end note
+N1 .. Foo
+@enduml

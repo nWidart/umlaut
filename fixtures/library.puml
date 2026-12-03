@@ -1,0 +1,83 @@
+@startuml
+
+package "org.example.library" {
+
+    package "lending"  {
+
+        package "entity" { 
+            interface LibraryItem {}
+            note "Marker Interface" as n2
+            n2 .. LibraryItem
+            entity Book implements LibraryItem
+            entity Magazine implements LibraryItem
+            entity Journal implements LibraryItem
+            entity Author
+        }
+        package "repository" {
+            class BookRepository<Book>
+            class MagazineRepository<Magazine>
+            class JournalRepository<Journal>
+            class AuthorRepository<Author>
+
+            MagazineRepository *- Magazine
+            BookRepository *- Book
+            JournalRepository *- Journal
+            AuthorRepository *- Author
+
+        }
+
+        package "service" {
+            interface DocumentService {
+                +getByCriteria(): Document
+            }
+            class BookService implements DocumentService
+            class MagazineService implements DocumentService
+            class JournalService implements DocumentService
+            class AuthorService
+
+            BookRepository <-- BookService
+            MagazineRepository <-- MagazineService
+            JournalRepository <--JournalService
+            AuthorRepository <-- AuthorService
+
+
+        }
+
+        note "Main entrypoint of the ACL" as n1
+        package "entry" {
+            
+            class LegacyDocumentService {
+                +getItemsForBranchNumber(memberNumber): Uni<List<Document>>
+                +getAllDocumentsForPerson(personId): Uni<List<Document>>
+            }
+            n1 .. LegacyDocumentService
+
+            LegacyDocumentService --> BookService
+            LegacyDocumentService --> MagazineService
+            LegacyDocumentService --> JournalService
+
+            class LegacyShelfService {
+                +getShelfWithBooks(branchNumber): Uni<Shelf>
+            }
+            LegacyShelfService --> JournalService
+
+            class LegacyPatronService {
+                +findByIdWithLoans(partyId): Uni<Patron>
+                +findByCriteriaWithoutLoans(criteria, pageIndex, pageSize): Uni<List<Patron>>
+            }
+            LegacyPatronService --> AuthorService
+        }
+    }
+
+    package "integration.catalogmanagement"  {
+        class DocumentService
+        class ShelfService
+        class PatronService
+
+        DocumentService --> LegacyDocumentService
+        
+        ShelfService --> LegacyShelfService
+        PatronService --> LegacyPatronService
+    }
+}
+@enduml
