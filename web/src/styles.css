@@ -863,3 +863,24 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .file-drop > * { pointer-events: none; }
 .file-drop-card { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-radius: 10px; background: var(--bg-chrome); border: 1px solid var(--accent); color: var(--accent-text); font-size: 14px; font-weight: 600; box-shadow: var(--shadow-pop); }
 .file-drop-card svg { color: var(--accent); }
+
+/* Quick create: a connection dropped on empty canvas asks for the new element's name and kind */
+.quick-create {
+  position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; width: 300px; padding: 8px;
+  background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 10px; box-shadow: var(--shadow-pop);
+  font-size: 13px; color: var(--text-primary);
+}
+.quick-create input:not([type]) {
+  font-family: var(--mono); font-size: 12.5px; height: 30px; padding: 0 8px; min-width: 0;
+  border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary);
+}
+.quick-create input:not([type]):focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
+.quick-create input[aria-invalid='true'] { border-color: var(--danger); }
+.quick-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-sunken); }
+.quick-kinds label { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 2px; border-radius: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.quick-kinds label:hover { color: var(--text-primary); }
+.quick-kinds label.checked { background: var(--surface-elevated); color: var(--text-primary); box-shadow: var(--shadow-node); }
+.quick-kinds label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.quick-kinds input { position: absolute; opacity: 0; width: 0; height: 0; }
+.quick-error { margin: 0; font-size: 12px; color: var(--danger-text); overflow-wrap: anywhere; }
+.quick-foot { margin: 0; font-size: 11px; color: var(--text-secondary); }

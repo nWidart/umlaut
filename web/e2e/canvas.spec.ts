@@ -93,6 +93,47 @@ test('dragging from a handle onto another class adds a relation and selects it',
   await expect(page.locator('.edge-toolbar')).toBeVisible();
 });
 
+test('dropping a connection on empty canvas names a new element; Enter adds it and the relation as one undo step, Escape adds nothing', async ({ page }) => {
+  await open(page);
+  const before = await source(page);
+  const fromId = `${P}.gateway.TerminalBerthService`;
+  const quick = page.getByRole('dialog', { name: 'New element connected from TerminalBerthService' });
+  const connectToEmpty = async () => {
+    await node(page, fromId).hover();
+    const start = await center(node(page, fromId).locator('.react-flow__handle-bottom'));
+    const end = await emptyCanvas(page);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 12 });
+    // The preview line carries the marker of the relation it will add (directed association).
+    await expect(page.locator('.uml-connection-line')).toHaveAttribute('marker-end', 'url(#uml-arrow-accent)');
+    await page.mouse.up();
+    await expect(quick.getByLabel('Name')).toBeFocused();
+  };
+
+  await connectToEmpty();
+  await page.keyboard.type('Berth');
+  await page.keyboard.press('Escape');
+  await expect(quick).toHaveCount(0);
+  expect(await source(page)).toBe(before);
+
+  await connectToEmpty();
+  await page.keyboard.type('Berth-1'); // the core refuses it, inline
+  await expect(quick.getByRole('alert')).toContainText('is not a valid name');
+  await quick.getByLabel('Name').fill('Berth');
+  await expect(quick.getByRole('alert')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
+  await expect(quick.getByRole('radio', { name: 'Interface' })).toBeChecked();
+  await page.keyboard.press('Enter');
+  await expect(quick).toHaveCount(0);
+  await expectSource(page, 'interface Berth\n', 'TerminalBerthService --> Berth\n');
+  await expect(node(page, 'Berth')).toHaveClass(/selected/);
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => source(page)).toBe(before);
+});
+
 test('double-clicking empty canvas starts a new class', async ({ page }) => {
   await open(page);
   const at = await emptyCanvas(page);

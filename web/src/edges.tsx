@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { BaseEdge, EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useStore, type ConnectionLineComponent, type Edge, type EdgeProps, type Node } from '@xyflow/react';
 import * as core from './core';
 import { CloseIcon, MoreIcon, SwapIcon } from './icons';
 import { useInteraction } from './interaction';
@@ -159,6 +159,35 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
 }
 
 export const edgeTypes = { relation: RelationEdgeView };
+
+/** Line drawn while dragging a new connection: the orthogonal path, dash and marker of the
+ *  relation `kind` it will add, so the drop gives no surprise. */
+export function connectionLine<N extends Node>(kind: RelationKind): ConnectionLineComponent<N> {
+  const { head, dashed } = KIND_STYLE[kind];
+  const url = head === 'none' ? undefined : `url(#uml-${head}-accent)`;
+  return function ConnectionLine({ fromX, fromY, fromPosition, toX, toY, toPosition }) {
+    // The decoration sits on the side a new arrow writes it (`--|>` at the target, `*--` at the
+    // source). Asked here, not above: the core has loaded once a drag is under way.
+    const atTarget = /^[-.]/.test(core.rewriteArrow('--', kind));
+    const [path] = getSmoothStepPath({
+      sourceX: fromX, sourceY: fromY, sourcePosition: fromPosition, targetX: toX, targetY: toY, targetPosition: toPosition, borderRadius: 6,
+    });
+    return (
+      <path
+        className="uml-connection-line"
+        d={path}
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeDasharray={dashed ? DASH : undefined}
+        markerStart={atTarget ? undefined : url}
+        markerEnd={atTarget ? url : undefined}
+      />
+    );
+  };
+}
 
 interface HeadShape {
   /** Marker box, from -1 -1 so strokes at the edges are not clipped. */

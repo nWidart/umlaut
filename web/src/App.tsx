@@ -12,12 +12,13 @@ import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NoteDialog, type NoteRequest } from './NoteDialog';
 import { PackageDialog, commonPackage, within, type PackageDialogRequest } from './PackageDialog';
+import { QuickCreate, type QuickCreateRequest } from './QuickCreate';
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
-import { MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
+import { MarkerDefs, connectionLine, edgeTypes, kindLabel, type RelationEdge } from './edges';
 import { EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, elementSize, emptyPackages, freeSlot, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect, type Size } from './geometry';
 import { BackIcon, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
@@ -96,6 +97,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   /** Package frame under a dragged class or package tab; `refused` says why the move is not possible. */
   const [drop, setDrop] = useState<{ pkg: string; refused: string | null } | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
+  const [quick, setQuick] = useState<QuickCreateRequest | null>(null);
   const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
   const { theme } = useTheme();
 
@@ -724,11 +726,21 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     let to = state.toNode?.id;
     if (!to) {
       const p = 'changedTouches' in event ? event.changedTouches[0] : event;
-      to = document.elementFromPoint(p.clientX, p.clientY)?.closest('.react-flow__node')?.getAttribute('data-id') ?? undefined;
+      const hit = document.elementFromPoint(p.clientX, p.clientY);
+      to = hit?.closest('.react-flow__node')?.getAttribute('data-id') ?? undefined;
+      // Dropped on empty canvas (or a package frame): offer a new element there, connected.
+      if (from && (!to || to.startsWith('pkg:')) && hit?.closest('.react-flow__pane, .react-flow__node-package')) {
+        const at = screenToFlowPosition({ x: p.clientX, y: p.clientY });
+        setQuick({
+          from, relation: lastKind, pkg: frameAt(frames, at)?.pkg.id ?? null,
+          anchor: [Math.round(at.x - 60), Math.round(at.y - 15)], screen: { x: p.clientX, y: p.clientY },
+        });
+        return;
+      }
     }
     if (!from || !to || from === to || to.startsWith('pkg:')) return;
     connect(from, to);
-  }, [connect]);
+  }, [connect, screenToFlowPosition, lastKind, frames]);
 
   /** Centres the view on `r`, zoomed in to a readable size if the view is further out. */
   const centreOn = useCallback((r: Rect) => {
@@ -751,6 +763,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     const frame = frames.find((f) => f.pkg.id === id);
     if (frame) centreOn(frame.rect);
   }, [selectPackage, frames, centreOn]);
+
+  const closeQuick = useCallback(() => setQuick(null), []);
+
+  const ConnectionLine = useMemo(() => connectionLine<ElementNode | PackageNode>(lastKind), [lastKind]);
 
   const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
   const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
@@ -784,7 +800,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   // alone, except for actions marked `whileTyping` (⌘\, ⌘K).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog) return;
+    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog || quick) return;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
     if (!action) return;
@@ -814,7 +830,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const hint = drop
       ? drop.refused ? `Can't move into ${drop.pkg}: ${drop.refused}` : `Drop to move into ${drop.pkg}`
       : connecting
-        ? `Release on a class to connect (${kindLabel(lastKind)})`
+        ? `Release on a class to connect (${kindLabel(lastKind)}), or on empty canvas to create one`
       : selectedRel
         ? selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
@@ -939,6 +955,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               }}
               onEdgeDoubleClick={(_, edge) => openRelationEditor((edge as RelationEdge).data!.rel.key)}
               onConnectEnd={onConnectEnd}
+              connectionLineComponent={ConnectionLine}
               onDoubleClick={onDoubleClick}
               connectionMode={ConnectionMode.Loose}
               zoomOnDoubleClick={false}
@@ -976,6 +993,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           onClose={() => setPalette((p) => (p === palette ? null : p))}
         />
       )}
+      {quick && <QuickCreate request={quick} getText={getText} onCreate={saveDialog} onClose={closeQuick} />}
       <ErrorBoundary
         key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}${packageDialog ? 'p' : ''}`}
         onError={(e) => {
