@@ -1,4 +1,4 @@
-import { center, dialog, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, menu, node, open, P, paletteOption, source, test } from './helpers';
+import { center, dialog, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, menu, node, open, P, paletteOption, segment, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** `a` and `a.b` only hold `a.b.c`: drawn as one frame labelled `a.b.c`. */
@@ -12,7 +12,6 @@ Bar --> a.b.c.Foo
 `;
 
 const tab = (page: Page, pkg: string) => frame(page, pkg).locator('.uml-package-tab');
-const segment = (page: Page, pkg: string) => page.locator(`.uml-package-tab [data-pkg="${pkg}"]`);
 const item = (page: Page, text: string | RegExp) => page.locator('.ctx-item', { hasText: text });
 
 test('creates an empty package from the canvas menu, drawn where it was asked for', async ({ page }) => {

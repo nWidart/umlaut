@@ -47,6 +47,9 @@ export interface Host {
   /** Saves an exported file named `name`: a download in the browser, where the user chooses in
    *  the desktop app's save dialog. Resolves false when the user cancelled. */
   saveExport(name: string, data: Blob): Promise<boolean>;
+  /** Saves the open document now; rejects with a message when it could not. Only where saving
+   *  is otherwise automatic (the browser): the desktop app saves from its File menu. */
+  saveNow?(): Promise<void>;
 }
 
 /** Hands `data` to the browser as a download named `name`. */
@@ -95,13 +98,16 @@ async function createBrowserHost(): Promise<Host> {
     clearTimeout(timer);
     const job = unsaved;
     unsaved = null;
-    if (!job) return;
+    if (!job) return true;
     try {
       await library.write(job.path, job.text);
       if (!unsaved && job.path === path) update({ save: 'saved' });
+      return true;
     } catch (e) {
       console.warn('Could not save the diagram:', e);
+      unsaved ??= job; // tried again with the next change or ⌘S
       if (job.path === path) update({ save: 'unsaved' });
+      return false;
     }
   };
 
@@ -151,6 +157,9 @@ async function createBrowserHost(): Promise<Host> {
     openDiagram: (p) => { location.hash = editUrl(p); },
     showLibrary: () => { location.hash = '#/'; },
     renameDocument: (name) => serial(() => rename(name)),
+    saveNow: async () => {
+      if (!(await serial(flush))) throw new Error('The diagram could not be saved. Your changes are kept; try again.');
+    },
     saveExport: async (name, data) => {
       download(name, data);
       return true;

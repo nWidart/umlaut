@@ -3,7 +3,7 @@ import {
   Background, ConnectionMode, NodeToolbar, Position, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow, useStore,
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import { MENUS, actionForKey, actionById, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat } from './actions';
+import { MENUS, actionForKey, actionById, exportScope, scopeSubject, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat, type ExportScope } from './actions';
 import { CanvasDock } from './CanvasDock';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
@@ -29,7 +29,7 @@ import {
 } from './geometry';
 import { BackIcon, Chevron, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
-import { renderSvg, svgToPng, type Background as ExportBackground, type Scene } from './exportImage';
+import { renderPng, renderSvg, type ExportOptions, type Scene } from './exportImage';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
 import { displayName } from './library';
@@ -171,7 +171,7 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
   const far = useStore((s) => s.transform[2] < FAR_ZOOM);
   const { pane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane();
   const { theme } = useTheme();
-  const [exportBackground, setExportBackground] = useState<ExportBackground>(theme);
+  const [exportOptions, setExportOptions] = useState<ExportOptions>({ background: theme, scale: 2, embedFonts: false });
 
   const modelRef = useRef(model);
   modelRef.current = model;
@@ -471,39 +471,55 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
     });
   }, [visibleRelations, routes, hovered, selectedEdge, focused, focus]);
 
-  /** What an export draws: the canvas as laid out now. */
-  const scene = useCallback((): Scene => ({
-    elements: (model?.elements ?? []).flatMap((el) => {
+  /** What an export draws: the part of the canvas `scope` names, as laid out now. A part gets its
+   *  own package frames, around only what it holds. */
+  const scene = useCallback((scope: ExportScope): Scene => {
+    const kept = scope.kind === 'all' ? null : new Set(scope.ids);
+    const elements = (model?.elements ?? []).flatMap((el) => {
       const rect = rects.get(el.id);
-      return rect ? [{ el, rect }] : [];
-    }),
-    frames: frames.map((f) => ({ ...f, empty: placeholders.has(placeholderKey(f.pkg.id)) })),
-    relations: visibleRelations.map((rel) => ({ rel, route: routes.get(rel.key) ?? [] })),
-  }), [model, rects, frames, placeholders, visibleRelations, routes]);
+      return rect && (!kept || kept.has(el.id)) ? [{ el, rect }] : [];
+    });
+    // A package comes with its subpackages, empty ones included; a selection with none of those.
+    const shown = scope.kind === 'all' ? frames : scope.kind === 'package'
+      ? packageFrames((model?.packages ?? []).filter((p) => within(p.id, scope.id)), elements.map((e) => e.el), new Map([...rects, ...placeholders]))
+      : packageFrames(model?.packages ?? [], elements.map((e) => e.el), rects);
+    return {
+      elements,
+      frames: shown.map((f) => ({ ...f, empty: placeholders.has(placeholderKey(f.pkg.id)) })),
+      relations: visibleRelations.filter((r) => !kept || (kept.has(r.from) && kept.has(r.to))).map((rel) => ({ rel, route: routes.get(rel.key) ?? [] })),
+    };
+  }, [model, rects, frames, placeholders, visibleRelations, routes]);
 
-  const exportDiagram = useCallback(async (format: ExportFormat) => {
-    const name = displayName(host.document()?.name ?? 'diagram');
+  const exportDiagram = useCallback(async (format: ExportFormat, scope: ExportScope) => {
+    const doc = displayName(host.document()?.name ?? 'diagram');
+    const name = scope.kind === 'all' ? doc : `${doc} - ${scope.name}`;
     const text = editor.current?.getText() ?? '';
     const save = async (file: string, data: Blob) => {
       if (await host.saveExport(file, data)) showToast(`Exported “${file}”.`);
     };
     try {
-      if (format === 'copy-puml') {
-        await navigator.clipboard.writeText(text);
-        return showToast('Copied the PlantUML source.');
+      switch (format) {
+        case 'copy-puml':
+          await navigator.clipboard.writeText(text);
+          return showToast('Copied the PlantUML source.');
+        case 'puml':
+          return await save(`${name}.puml`, new Blob([text], { type: 'text/plain' }));
+        case 'copy-svg':
+          await navigator.clipboard.writeText(await renderSvg(scene(scope), exportOptions));
+          return showToast('Copied the diagram as SVG.');
+        case 'svg':
+          return await save(`${name}.svg`, new Blob([await renderSvg(scene(scope), exportOptions)], { type: 'image/svg+xml' }));
+        case 'copy-png':
+          // Handed over as a promise, so the clipboard is written within the click (Safari asks).
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderPng(scene(scope), exportOptions) })]);
+          return showToast('Copied the diagram as PNG.');
+        case 'png':
+          return await save(`${name}.png`, await renderPng(scene(scope), exportOptions));
       }
-      if (format === 'puml') return await save(`${name}.puml`, new Blob([text], { type: 'text/plain' }));
-      const svg = renderSvg(scene(), exportBackground);
-      if (format === 'copy-svg') {
-        await navigator.clipboard.writeText(svg);
-        return showToast('Copied the diagram as SVG.');
-      }
-      if (format === 'svg') return await save(`${name}.svg`, new Blob([svg], { type: 'image/svg+xml' }));
-      await save(`${name}.png`, await svgToPng(svg));
     } catch (e) {
       showToast(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [host, scene, exportBackground, showToast]);
+  }, [host, scene, exportOptions, showToast]);
 
   const selectNode = useCallback((id: string | null) => {
     setElementNodes((nds) => nds.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })));
@@ -1256,8 +1272,16 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
     toggleMinimap,
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
-    exportDiagram: (format) => void exportDiagram(format),
-    setExportBackground,
+    exportDiagram: (format, scope) => void exportDiagram(format, scope),
+    setExportOptions: (change) => setExportOptions((o) => ({ ...o, ...change })),
+    saveNow: host.saveNow && (async () => {
+      try {
+        await host.saveNow!();
+        showToast('Saved.');
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e));
+      }
+    }),
   };
   contextFor.current = (target) => ({
     model,
@@ -1271,7 +1295,7 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
     minimap,
     history,
     clipboard,
-    exportBackground,
+    exportOptions,
     app: commands,
     ...target,
   });
@@ -1368,11 +1392,13 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
         <button
           className="export-btn"
           aria-haspopup="menu"
-          aria-expanded={menu?.title === 'Export'}
+          aria-expanded={menu?.id === 'export'}
           title="Copy or download the diagram"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
-            setMenu({ x: r.left, y: r.bottom + 4, title: 'Export', items: buildMenu(MENUS.export, contextFor.current()) });
+            const c = contextFor.current();
+            const subject = scopeSubject(exportScope(c));
+            setMenu({ id: 'export', x: r.left, y: r.bottom + 4, title: subject ? `Export ${subject}` : 'Export', items: buildMenu(MENUS.export, c) });
           }}
         >
           Export<Chevron open />

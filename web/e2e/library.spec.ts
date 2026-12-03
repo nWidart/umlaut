@@ -53,10 +53,23 @@ test('new diagrams open in the editor and save themselves', async ({ page }) => 
   });
   expect(shown).toBe('Saving…');
   await expect(page.locator('.doc-save')).toHaveText('Saved');
+  // ⌘S saves at once, also from the source pane, instead of the browser saving the page.
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass Order\nclass LineItem\nclass Invoice\n@enduml\n'));
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(page.getByRole('status')).toHaveText('Saved.');
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve) => { const r = indexedDB.open('umlaut-library'); r.onsuccess = () => resolve(r.result); });
+    return new Promise<string>((resolve) => {
+      const r = db.transaction('entries').objectStore('entries').get('shop/Orders.puml');
+      r.onsuccess = () => { db.close(); resolve(r.result.text); };
+    });
+  });
+  expect(stored).toContain('class Invoice');
 
   await page.getByRole('button', { name: 'Library' }).click();
   await expect(page.locator('h1')).toHaveText('Library/shop'); // back where it was
-  await expect(page.locator('.card-badge')).toHaveText('2 classes');
+  await expect(page.locator('.card-badge')).toHaveText('3 classes');
 
   // Kept across reloads; the address names the open diagram.
   await page.getByRole('button', { name: 'Open Orders' }).click();

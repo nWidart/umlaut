@@ -106,6 +106,8 @@ export async function expectNotInSource(page: Page, fragment: string) {
 
 export const node = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
 export const frame = (page: Page, pkg: string) => page.locator(`.react-flow__node[data-id="pkg:${pkg}"]`);
+/** The segment of a package tab that stands for `pkg` (a dotted tab names several packages). */
+export const segment = (page: Page, pkg: string) => page.locator(`.uml-package-tab [data-pkg="${pkg}"]`);
 export const dialog = (page: Page) => page.locator('dialog[open]');
 export const menu = (page: Page) => page.locator('.ctx-menu').first();
 

@@ -20,6 +20,8 @@ type Entry = Exclude<MenuItem, { separator: true }>;
 const isEntry = (i: MenuItem): i is Entry => !('separator' in i);
 
 export interface MenuState {
+  /** Names a menu its opener shows as open (the toolbar's Export button). */
+  id?: string;
   x: number;
   y: number;
   items: MenuItem[];

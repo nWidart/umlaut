@@ -1,6 +1,6 @@
 // Export of the diagram as a picture: a standalone SVG drawn from the model and the layout the
 // canvas computed (box sizes, package frames, routed edges), not a screenshot of the page, so it
-// is crisp at any size and needs nothing from the app. PNG is that SVG rasterised at 2×.
+// is crisp at any size and needs nothing from the app. PNG is that SVG rasterised at a chosen scale.
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { DASH, Markers, nearEnd } from './edges';
@@ -24,6 +24,15 @@ export interface Scene {
 /** Light or dark drawing on its canvas colour, or light drawing on nothing. */
 export type Background = 'light' | 'dark' | 'transparent';
 export const BACKGROUNDS: [Background, string][] = [['light', 'Light'], ['dark', 'Dark'], ['transparent', 'Transparent']];
+/** PNG pixels per diagram pixel. */
+export const SCALES = [1, 2, 4] as const;
+
+export interface ExportOptions {
+  background: Background;
+  scale: (typeof SCALES)[number];
+  /** Inline the fonts in SVGs, so they draw exactly the same anywhere (and weigh some 200 KB more). */
+  embedFonts: boolean;
+}
 
 const PAD = 24;
 
@@ -237,8 +246,8 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
   );
 }
 
-/** The scene as a standalone SVG document. */
-export function renderSvg(scene: Scene, background: Background): string {
+/** The scene as a standalone SVG document; with `embedFonts`, the fonts it uses are inlined. */
+export async function renderSvg(scene: Scene, { background, embedFonts }: Pick<ExportOptions, 'background' | 'embedFonts'>): Promise<string> {
   // The tokens of the theme drawn in, from a hidden element that carries it.
   const probe = Object.assign(document.createElement('div'), { hidden: true });
   probe.dataset.theme = background === 'dark' ? 'dark' : 'light';
@@ -248,7 +257,13 @@ export function renderSvg(scene: Scene, background: Background): string {
   const root = createRoot(host);
   try {
     flushSync(() => root.render(<Diagram scene={scene} background={background} t={(name) => style.getPropertyValue(`--${name}`).trim()} />));
-    return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(host.firstElementChild!)}\n`;
+    const svg = host.firstElementChild!;
+    if (embedFonts) {
+      const css = document.createElementNS(svg.namespaceURI, 'style');
+      css.textContent = await embeddedFonts(svg.textContent ?? '');
+      svg.prepend(css);
+    }
+    return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(svg)}\n`;
   } finally {
     root.unmount();
     probe.remove();
@@ -262,7 +277,7 @@ const FAMILIES = new Set(Object.values(FONTS).map((f) => f.match(/"([^"]+)"/)![1
 const inlined = new Map<string, Promise<string>>();
 
 /** The bundled fonts' faces that cover characters of `text`, as `@font-face` rules with the font
- *  inlined: an SVG drawn as an image cannot load the page's fonts. */
+ *  inlined. */
 async function embeddedFonts(text: string): Promise<string> {
   const chars = [...new Set(text)].map((c) => c.codePointAt(0)!);
   const covers = (range: string) => !range || range.split(',').some((part) => {
@@ -309,16 +324,13 @@ async function embeddedFonts(text: string): Promise<string> {
 const MAX_SIDE = 16384;
 const MAX_AREA = 16384 * 8192;
 
-/** The SVG rasterised as a PNG at `scale` (less for a diagram too large for a canvas). */
-export async function svgToPng(svg: string, scale = 2): Promise<Blob> {
-  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
-  const root = doc.documentElement;
-  const style = doc.createElementNS('http://www.w3.org/2000/svg', 'style');
-  style.textContent = await embeddedFonts(root.textContent ?? '');
-  root.insertBefore(style, root.firstChild);
-  const width = Number(root.getAttribute('width')), height = Number(root.getAttribute('height'));
+/** The scene as a PNG at `scale` (less for a diagram too large for a canvas). Fonts are always
+ *  inlined: an SVG drawn as an image cannot load the page's fonts. */
+export async function renderPng(scene: Scene, { background, scale }: ExportOptions): Promise<Blob> {
+  const svg = await renderSvg(scene, { background, embedFonts: true });
+  const { width, height } = bounds(scene);
   const s = Math.min(scale, MAX_SIDE / width, MAX_SIDE / height, Math.sqrt(MAX_AREA / (width * height)));
-  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' }));
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   try {
     const img = new Image();
     img.src = url;

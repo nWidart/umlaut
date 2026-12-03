@@ -2,7 +2,7 @@
 // diagram as an SVG drawn from the model and layout, a PNG of it, or the PlantUML source.
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, open, source, test } from './helpers';
+import { expect, node, open, P, segment, source, test } from './helpers';
 
 test.beforeEach(async ({ context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -10,12 +10,19 @@ test.beforeEach(async ({ context }) => {
 
 const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readText());
 
-/** Runs an Export menu item; `sub` picks it from the Background submenu. */
-async function exportMenu(page: Page, item: string, sub = false) {
+/** Runs an Export menu item, or a setting in its `sub` submenu. */
+async function exportMenu(page: Page, item: string, sub?: 'Background' | 'PNG size') {
   await page.getByRole('button', { name: 'Export' }).click();
-  if (sub) await page.getByRole('menuitem', { name: 'Background' }).hover();
-  await page.getByRole(sub ? 'menuitemcheckbox' : 'menuitem', { name: item, exact: true }).click();
+  if (sub) await page.getByRole('menuitem', { name: sub }).hover();
+  const named = { name: item, exact: true };
+  await page.getByRole('menuitem', named).or(page.getByRole('menuitemcheckbox', named)).click();
 }
+
+/** Width and height of a PNG, from its header. */
+const pngSize = (bytes: Buffer) => {
+  expect(bytes.subarray(1, 4).toString('latin1')).toBe('PNG');
+  return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+};
 
 /** Runs an action from the command palette. */
 async function fromPalette(page: Page, label: string) {
@@ -69,7 +76,7 @@ test('pictures: the SVG draws every class, relation and package on the chosen ba
   // Each background: its own canvas colour, or none.
   const backgrounds: Record<string, string | null> = {};
   for (const bg of ['Dark', 'Transparent', 'Light']) {
-    await exportMenu(page, bg, true);
+    await exportMenu(page, bg, 'Background');
     await exportMenu(page, 'Copy as SVG');
     backgrounds[bg] = (await drawn(page, await clipboard(page))).background;
   }
@@ -79,8 +86,27 @@ test('pictures: the SVG draws every class, relation and package on the chosen ba
 
   const png = await download(page, () => exportMenu(page, 'Download PNG'));
   expect(png.name).toBe('Harbor.png');
-  expect(png.bytes.subarray(1, 4).toString('latin1')).toBe('PNG');
-  expect([png.bytes.readUInt32BE(16), png.bytes.readUInt32BE(20)]).toEqual(light.size.map((n) => 2 * n));
+  expect(pngSize(png.bytes)).toEqual(light.size.map((n) => 2 * n));
+
+  // Copied as PNG; other sizes.
+  await exportMenu(page, 'Copy as PNG');
+  await expect(page.getByRole('status')).toHaveText('Copied the diagram as PNG.');
+  const copied = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    return [...new Uint8Array(await (await item.getType('image/png')).arrayBuffer())];
+  });
+  expect(pngSize(Buffer.from(copied))).toEqual(light.size.map((n) => 2 * n));
+  for (const scale of [1, 4]) {
+    await exportMenu(page, `${scale}×`, 'PNG size');
+    expect(pngSize((await download(page, () => exportMenu(page, 'Download PNG'))).bytes)).toEqual(light.size.map((n) => scale * n));
+  }
+
+  // Fonts are embedded in an SVG only when asked.
+  expect(svg).not.toContain('@font-face');
+  await exportMenu(page, 'Embed fonts in SVG');
+  await exportMenu(page, 'Copy as SVG');
+  await expect.poll(() => clipboard(page)).toContain('@font-face');
+  expect(await clipboard(page)).toContain('src:url(data:font/woff2;base64,');
 
   // Exporting never edits the text.
   expect(await source(page)).toBe(text);
@@ -97,4 +123,31 @@ test('source: Copy PlantUML and Download .puml hand over the exact text', async 
   const file = await download(page, () => fromPalette(page, 'Download .puml'));
   expect(file.name).toBe('Harbor.puml');
   expect(file.bytes.toString('utf8')).toBe(text);
+});
+
+test('with a selection or a package selected, pictures show only it', async ({ page }) => {
+  await open(page);
+  const model = await page.evaluate(() => window.__umlaut.model()!);
+  const inP = model.elements.filter((e) => e.package?.startsWith(P));
+  const ids = new Set(inP.map((e) => e.id));
+  const crate = inP.find((e) => e.name === 'Crate')!;
+  const other = inP.find((e) => e !== crate && e.kind !== 'note')!.name;
+
+  await node(page, crate.id).click();
+  await page.getByRole('button', { name: 'Export' }).click();
+  await expect(page.locator('.ctx-title')).toHaveText('Export Crate');
+  await page.getByRole('menuitem', { name: 'Copy Crate as SVG' }).click();
+  const one = await drawn(page, await clipboard(page));
+  expect(one.texts).toContain('Crate');
+  expect(one.texts).not.toContain(other);
+  expect(one.relations).toBe(0);
+  const file = await download(page, () => fromPalette(page, 'Download Crate as SVG'));
+  expect(file.name).toBe('Harbor - Crate.svg');
+
+  await segment(page, P).click();
+  await exportMenu(page, `Copy package ${P.split('.').pop()} as SVG`);
+  await expect(page.getByRole('status')).toHaveText('Copied the diagram as SVG.');
+  const pkg = await drawn(page, await clipboard(page));
+  expect(new Set(pkg.texts.filter((t) => model.elements.some((e) => e.name === t)))).toEqual(new Set(inP.filter((e) => e.kind !== 'note').map((e) => e.name)));
+  expect(pkg.relations).toBe(model.relations.filter((r) => !r.hidden && ids.has(r.from) && ids.has(r.to)).length);
 });
