@@ -20,8 +20,9 @@ declare global {
   }
 }
 
-/** Installs the fake before the app loads; `startup` hands over `initial` (a path in `files`). */
-async function openDesktop(page: Page, files: Record<string, string>, initial: string | null) {
+/** Installs the fake before the app loads; `startup` hands over `initial` (a path in `files`).
+ *  Without one the app starts on the library; `blank` then opens a new, untitled diagram. */
+async function openDesktop(page: Page, files: Record<string, string>, initial: string | null, blank = true) {
   await page.addInitScript(([files, initial]) => {
     const callbacks = new Map<number, (e: unknown) => void>();
     const listeners = new Map<string, number[]>();
@@ -52,6 +53,15 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
         fake.files[a.path as string] = a.text as string;
         return loaded(a.path as string);
       },
+      // The library folder is /lib: every file under it is listed.
+      library_list: () => ({
+        root: '/lib',
+        starred: [],
+        entries: Object.keys(fake.files).filter((p) => p.startsWith('/lib/')).map((p) => ({
+          path: p.slice(5), kind: 'diagram', modified: 0, created: 0, text: fake.files[p],
+        })),
+      }),
+      library_open: (a) => loaded(`/lib/${a.path}`),
     };
     Object.assign(window, {
       __fake: fake,
@@ -77,7 +87,11 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
     await open(page);
   } else {
     await page.goto('/');
-    await page.waitForFunction(() => window.__umlaut?.ready());
+    await expect(page.getByRole('heading', { name: 'All diagrams' })).toBeVisible();
+    if (blank) {
+      await page.evaluate(() => window.__fake.emit('menu', 'new'));
+      await page.waitForFunction(() => window.__umlaut?.ready());
+    }
   }
 }
 
@@ -200,4 +214,26 @@ test('New asks about unsaved changes, then shows an empty diagram', async ({ pag
   await expect.poll(() => source(page)).toBe('@startuml\n\n@enduml\n');
   expect(await calls(page, 'new_file')).toHaveLength(1);
   await expect(classes(page)).toHaveCount(0);
+});
+
+test('starts on the library; opens its diagrams and goes back, asking about unsaved changes', async ({ page }) => {
+  await openDesktop(page, { '/lib/shop/orders.puml': A }, null, false);
+  await expect(page.getByText('/lib')).toBeVisible();
+  await page.getByRole('button', { name: 'Open orders' }).click();
+  await expect(classes(page)).toHaveCount(1);
+  expect(await calls(page, 'library_open')).toEqual([{ path: 'shop/orders.puml' }]);
+  await expect(page.locator('.doc-name')).toHaveText('orders.puml');
+
+  await setText(page, B);
+  await expect.poll(() => lastDirty(page)).toBe(true);
+  await answer(page, 'Cancel');
+  await page.getByRole('button', { name: 'Library' }).click();
+  await expect.poll(() => calls(page, 'plugin:dialog|message')).toHaveLength(1);
+  await expect(classes(page)).toHaveCount(2); // still editing
+
+  await answer(page, 'Don’t Save');
+  await emit(page, 'menu', 'library');
+  await expect(page.getByRole('heading', { name: 'All diagrams' })).toBeVisible();
+  expect(await calls(page, 'new_file')).toHaveLength(1); // the file is closed and no longer watched
+  expect(await page.evaluate(() => window.__fake.files['/lib/shop/orders.puml'])).toBe(A);
 });

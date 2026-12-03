@@ -2,9 +2,11 @@
 //!
 //! The web app owns the text and decides when to open, save or discard (it asks the user). This
 //! side owns the file: reading and writing it, watching it for changes by other programs, the
-//! recent files list, the menus and the window title.
+//! recent files list, the diagram library (a folder on disk), the menus and the window title.
 
 mod document;
+mod json_file;
+mod library;
 mod recent;
 mod watch;
 
@@ -15,6 +17,7 @@ use tauri::menu::{Menu, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu, 
 use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
 
 use document::{Document, Loaded};
+use library::{Library, Listing};
 use recent::Recent;
 use watch::FileWatch;
 
@@ -27,6 +30,8 @@ struct Shared {
     watch: Option<FileWatch>,
     recent: Recent,
     recent_file: PathBuf,
+    /// Set up at startup.
+    library: Option<Library>,
     /// The web app has started and listens for events.
     started: bool,
     /// File to open once the web app has started (command line, or opened from the OS).
@@ -103,6 +108,67 @@ fn close_window(app: AppHandle) {
     }
 }
 
+fn with_library<T>(
+    app: &AppHandle,
+    f: impl FnOnce(&mut Library) -> std::io::Result<T>,
+) -> Result<T, String> {
+    let mut s = lock(app);
+    let lib = s.library.as_mut().ok_or("The library is not ready.")?;
+    f(lib).map_err(|e| e.to_string())
+}
+
+/// Async, so walking and reading the folder runs off the main thread, and without the state lock.
+#[tauri::command]
+async fn library_list(app: AppHandle) -> Result<Listing, String> {
+    let root = with_library(&app, |l| l.prepare_root())?;
+    let entries = library::scan(&root).map_err(|e| e.to_string())?;
+    with_library(&app, |l| l.listing(&root, entries))
+}
+
+/// Uses another folder (chosen by the user in the web app's folder dialog) as the library.
+#[tauri::command]
+fn library_set_root(app: AppHandle, path: PathBuf) -> Result<(), String> {
+    with_library(&app, |l| l.set_root(&path))
+}
+
+#[tauri::command]
+fn library_create_folder(app: AppHandle, path: String) -> Result<(), String> {
+    with_library(&app, |l| l.create_folder(&path))
+}
+
+/// Creates a diagram named after `name` in `folder` holding `text`; returns its path.
+#[tauri::command]
+fn library_create_diagram(
+    app: AppHandle,
+    folder: String,
+    name: String,
+    text: String,
+) -> Result<String, String> {
+    with_library(&app, |l| l.create_diagram(&folder, &name, &text))
+}
+
+#[tauri::command]
+fn library_rename(app: AppHandle, from: String, to: String) -> Result<(), String> {
+    with_library(&app, |l| l.rename(&from, &to))
+}
+
+#[tauri::command]
+fn library_trash(app: AppHandle, path: String) -> Result<(), String> {
+    with_library(&app, |l| l.trash(&path))
+}
+
+#[tauri::command]
+fn library_set_starred(app: AppHandle, path: String, starred: bool) -> Result<(), String> {
+    with_library(&app, |l| l.set_starred(&path, starred))
+}
+
+/// Opens a library diagram as the document.
+#[tauri::command]
+fn library_open(app: AppHandle, path: String) -> Result<Loaded, String> {
+    let file = with_library(&app, |l| l.resolve(&path))?;
+    open_path(&app, &file)
+}
+
 fn open_path<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<Loaded, String> {
     let mut s = lock(app);
     match s.doc.open(path) {
@@ -172,6 +238,8 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let quit = item("quit", "Quit umlaut", "CmdOrCtrl+Q")?;
     let recent = SubmenuBuilder::with_id(app, RECENT_MENU, "Open Recent").build()?;
     let file = SubmenuBuilder::new(app, "File")
+        .item(&item("library", "Library", "CmdOrCtrl+Shift+L")?)
+        .separator()
         .item(&item("new", "New", "CmdOrCtrl+N")?)
         .item(&item("open", "Open…", "CmdOrCtrl+O")?)
         .item(&recent)
@@ -266,7 +334,7 @@ fn rebuild_recent_menu<R: Runtime>(app: &AppHandle<R>, recent: &Recent) {
 
 fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
     match id {
-        "new" | "open" | "save" | "save-as" => {
+        "library" | "new" | "open" | "save" | "save-as" => {
             let _ = app.emit("menu", id);
         }
         "close" | "quit" => {
@@ -335,7 +403,15 @@ pub fn run() {
             save_file,
             new_file,
             set_dirty,
-            close_window
+            close_window,
+            library_list,
+            library_set_root,
+            library_create_folder,
+            library_create_diagram,
+            library_rename,
+            library_trash,
+            library_set_starred,
+            library_open
         ])
         .setup(|app| {
             let handle = app.handle();
@@ -345,7 +421,12 @@ pub fn run() {
             let recent_file = app.path().app_config_dir()?.join("recent.json");
             let mut recent = Recent::load(&recent_file);
             recent.prune();
+            let library = Library::load(
+                app.path().app_config_dir()?.join("library.json"),
+                app.path().document_dir()?.join("umlaut"),
+            );
             let mut s = lock(handle);
+            s.library = Some(library);
             s.recent_file = recent_file;
             s.recent = recent;
             save_recent(handle, &s);

@@ -1,8 +1,9 @@
 //! Recently opened files, newest first, persisted as a JSON list of paths.
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+use crate::json_file;
 
 const MAX: usize = 10;
 
@@ -14,18 +15,13 @@ pub struct Recent {
 impl Recent {
     /// Loads the list; a missing or unreadable list is empty.
     pub fn load(file: &Path) -> Self {
-        let paths = fs::read(file)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
-        Recent { paths }
+        Recent {
+            paths: json_file::load(file),
+        }
     }
 
     pub fn save(&self, file: &Path) -> io::Result<()> {
-        if let Some(dir) = file.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(file, serde_json::to_vec_pretty(&self.paths)?)
+        json_file::save(file, &self.paths)
     }
 
     pub fn paths(&self) -> &[PathBuf] {
@@ -58,6 +54,7 @@ impl Recent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn paths(r: &Recent) -> Vec<&str> {
         r.paths().iter().map(|p| p.to_str().unwrap()).collect()

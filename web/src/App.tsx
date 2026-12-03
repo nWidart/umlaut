@@ -3,7 +3,7 @@ import {
   Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, applyNodeChanges, useReactFlow,
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import { MENUS, actionForKey, buildMenu, hintOf, isMac, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { MENUS, actionForKey, buildMenu, hintOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
@@ -18,11 +18,13 @@ import type { Host } from './host';
 import { MarkerDefs, edgeTypes, type RelationEdge } from './edges';
 import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
 import { InteractionContext, type Interaction } from './interaction';
+import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
 import type { Element, ElementKind, Model, Package, Range, RelationKind } from './model';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes } from './routing';
 import { Splitter, useSourcePane } from './Splitter';
+import { useToast } from './toast';
 import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, sequence, type Step } from './textEdits';
 
@@ -39,25 +41,23 @@ function frameAt(frames: PackageFrame[], p: XYPosition): PackageFrame | undefine
     .sort((a, b) => b.depth - a.depth)[0];
 }
 
-const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
-
 export function App({ host }: { host: Host }) {
   // Loading another file starts a fresh workspace (editor history, layout, selection).
   const doc = useSyncExternalStore(host.subscribe, host.document);
+  if (!doc) return <LibraryPage host={host} />;
   return (
     <ReactFlowProvider key={doc.id}>
-      <Workspace host={host} initial={doc.text} />
+      <Workspace host={host} initial={doc.text} name={doc.name} />
     </ReactFlowProvider>
   );
 }
 
-function Workspace({ host, initial }: { host: Host; initial: string }) {
+function Workspace({ host, initial, name }: { host: Host; initial: string; name: string }) {
   const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState<Model | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, showToast] = useToast();
   const [fallback, setFallback] = useState<Positions>(new Map());
   const [elementNodes, setElementNodes] = useState<ElementNode[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
@@ -85,14 +85,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   /** Element to select as soon as its node exists (after it was created or renamed). */
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
-  const toastTimer = useRef<number | undefined>(undefined);
   const { fitView, screenToFlowPosition } = useReactFlow();
-
-  const showToast = useCallback((message: string) => {
-    setToast(message);
-    clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 4000);
-  }, []);
 
   /** Stable relation keys, following every change to the text (see relationIds.ts). */
   const relationIds = useRef(new RelationIds()).current;
@@ -694,7 +687,12 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   return (
     <div className="app">
       <header className="toolbar">
-        <strong className="brand">umlaut</strong>
+        <button className="back" onClick={() => host.showLibrary()} title="Back to the library">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m10 3-5 5 5 5" /></svg>
+          Library
+        </button>
+        <strong className="doc-name" title={name}>{name}</strong>
+        <span className="toolbar-sep" />
         <button className={pane.collapsed ? '' : 'on'} onClick={togglePane} title={`Show or hide the source (${hintOf('view.toggleSource')})`}>
           Source
         </button>

@@ -60,8 +60,19 @@ The window title shows the file name, with a dot while there are unsaved changes
 quitting with ⌘Q, opening another file or New asks first. When another program changes the open
 file, the app reloads it as an undoable edit, or asks first if there are unsaved changes.
 
-In the browser, the web app opens the sample diagram and has no file commands; `web/src/host.ts`
-picks the desktop behaviour (`web/src/tauriHost.ts`) only inside the app.
+## Library
+
+The app starts on the library: every saved diagram, with folders, search (names and diagram text),
+stars, sorting and a grid of live previews. ⇧⌘L (File → Library) or the Library button returns to it.
+
+- Desktop: the library is a folder on disk, `~/Documents/umlaut` unless you choose another one.
+  Its subfolders are the library's folders and its `.puml` files are the diagrams, so it works
+  with git or a sync folder. Deleting moves to the system Trash. Stars and the chosen folder are
+  kept in `library.json` in the app's config folder.
+- Browser: the library is kept in IndexedDB, private to that browser, and edits save themselves.
+  The address names the open diagram (`#/edit/<path>`), so reloading and the back button work.
+
+`web/src/host.ts` picks the desktop behaviour (`web/src/tauriHost.ts`) only inside the app.
 
 ## Test
 
