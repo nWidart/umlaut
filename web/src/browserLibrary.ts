@@ -114,6 +114,7 @@ export class BrowserLibrary implements Library {
     await done(tx);
   }
 
+  /** Keeps LF line endings, as the editor expects (the desktop app converts when it loads a file). */
   async createDiagram(folder: string, name: string, text: string): Promise<string> {
     const tx = this.db.transaction(ENTRIES, 'readwrite');
     const store = tx.objectStore(ENTRIES);
@@ -121,7 +122,7 @@ export class BrowserLibrary implements Library {
     const path = freeName((await request(store.getAllKeys())) as string[], folder, name, '.puml');
     await this.checkNew(store, path);
     const now = Date.now();
-    store.put({ path, kind: 'diagram', modified: now, created: now, text } satisfies LibraryEntry);
+    store.put({ path, kind: 'diagram', modified: now, created: now, text: text.replace(/\r\n/g, '\n') } satisfies LibraryEntry);
     await done(tx);
     return path;
   }

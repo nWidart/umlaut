@@ -130,11 +130,16 @@ export const parentOf = (path: string) => (path.includes('/') ? path.slice(0, pa
 export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 export const isInside = (path: string, folder: string) => !folder || path.startsWith(`${folder}/`);
 
+/** Whether a file name ends in a PlantUML extension. */
+export function isDiagramFile(name: string): boolean {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && EXTENSIONS.includes(name.slice(dot + 1).toLowerCase());
+}
+
 /** File name without its PlantUML extension: what the library shows as a diagram's name. */
 export function displayName(path: string): string {
   const name = baseName(path);
-  const dot = name.lastIndexOf('.');
-  return dot > 0 && EXTENSIONS.includes(name.slice(dot + 1).toLowerCase()) ? name.slice(0, dot) : name;
+  return isDiagramFile(name) ? name.slice(0, name.lastIndexOf('.')) : name;
 }
 
 /** The extension (with its dot) a renamed diagram keeps. */

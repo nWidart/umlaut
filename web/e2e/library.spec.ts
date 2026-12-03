@@ -127,6 +127,56 @@ test('a new diagram starts from a template', async ({ page }) => {
   await expect(page.getByText('No problems')).toBeVisible();
 });
 
+test('the Import button copies a PlantUML file into the library with LF line endings and opens it', async ({ page }) => {
+  await openLibrary(page);
+  await page.getByLabel('Import files').setInputFiles({
+    name: 'food.puml',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('@startuml\r\nclass Dish\r\n@enduml\r\n'),
+  });
+  await expect(page).toHaveURL(/#\/edit\/food\.puml$/);
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  expect(await source(page)).toBe('@startuml\nclass Dish\n@enduml\n');
+
+  await page.getByRole('button', { name: 'Library' }).click();
+  await expect(cards(page).first()).toHaveText('food');
+});
+
+test('files dropped on the library import into the current folder; other drops do nothing', async ({ page }) => {
+  await openLibrary(page);
+  await create(page, 'New folder', 'menus');
+  await page.getByRole('treeitem', { name: 'menus' }).getByRole('button').click();
+  const files = await page.evaluateHandle(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['@startuml\nclass Dish\n@enduml\n'], 'dishes.puml'));
+    dt.items.add(new File(['@startuml\nclass Drink\nclass Glass\n@enduml\n'], 'drinks.plantuml'));
+    dt.items.add(new File(['not a diagram'], 'notes.txt'));
+    return dt;
+  });
+  await page.locator('.lib-content').dispatchEvent('dragenter', { dataTransfer: files });
+  await expect(page.getByText('Drop to import into “menus”')).toBeVisible();
+  await page.locator('.file-drop').dispatchEvent('drop', { dataTransfer: files });
+  await expect(page.locator('.file-drop')).toHaveCount(0);
+  await expect(page.getByRole('status')).toHaveText('Imported 2 diagrams. Skipped 1 file that is not PlantUML.');
+  await page.getByRole('combobox').selectOption('name');
+  await expect(cards(page)).toHaveText(['dishes', 'drinks']);
+  await expect(page.locator('.card-badge')).toHaveText(['1 class', '2 classes']);
+
+  // A drag that leaves without dropping imports nothing, and a file dropped on the editor does
+  // not replace the app.
+  await page.locator('.lib-content').dispatchEvent('dragenter', { dataTransfer: files });
+  await page.locator('.file-drop').dispatchEvent('dragleave', { dataTransfer: files });
+  await expect(page.locator('.file-drop')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open dishes' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  const dropped = await page.evaluate((dt) => {
+    const e = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+    document.querySelector('.react-flow__pane')!.dispatchEvent(e);
+    return e.defaultPrevented;
+  }, files);
+  expect(dropped).toBe(true);
+});
+
 test('the theme toggle is reachable in a narrow window', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 900 });
   await openLibrary(page);
