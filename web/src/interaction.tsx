@@ -4,6 +4,7 @@ import type { RelationKind } from './model';
 /** Canvas actions available to node and edge components. */
 export interface Interaction {
   openEditor(id: string): void;
+  openRelationEditor(index: number): void;
   openKindMenu(id: string, x: number, y: number): void;
   setRelationKind(index: number, kind: RelationKind): void;
   deleteRelation(index: number): void;

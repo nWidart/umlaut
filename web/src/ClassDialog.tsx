@@ -1,12 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import * as core from './core';
+import {
+  ChipInput, ELEMENT_KINDS, EditorDialog, PackageOptions, TypeRefs, join, shortName,
+  type Creation, type RefItem,
+} from './EditorDialog';
 import type { ElementKind, Model } from './model';
 import { sequence, type Step } from './textEdits';
 
-export const ELEMENT_KINDS: [ElementKind, string][] = [
-  ['class', 'Class'], ['interface', 'Interface'], ['abstract_class', 'Abstract class'], ['enum', 'Enum'],
-  ['entity', 'Entity'], ['annotation', 'Annotation'], ['record', 'Record'], ['exception', 'Exception'],
-];
+export { ELEMENT_KINDS };
 
 export type DialogRequest =
   | { mode: 'edit'; id: string; anchor: [number, number] }
@@ -27,28 +28,32 @@ interface Draft {
   pkg: string | null;
   generics: string;
   stereotypes: string;
+  extends: string[];
+  implements: string[];
   members: { key: number; text: string }[];
 }
 
-/** A missing type the user chose to create on save. */
-interface Creation {
-  kind: ElementKind;
-  pkg: string | null;
-}
-
 const NAME = /^[\p{L}_$][\p{L}\p{N}_$]*$/u;
-const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
-const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
-const tail = (id: string) => id.split('.').slice(-2).join('.');
 const VISIBILITY = ['+', '-', '#', '~', ''];
 let nextKey = 0;
 
-function initialDraft(request: DialogRequest, model: Model): Draft {
+const splitList = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+
+/** The shortest way to write `id` from inside `pkg`: its short name when that resolves to it. */
+function displayNames(text: string, pkg: string | null, ids: string[]): string[] {
+  const found = core.lookup(text, pkg, ids.map(shortName));
+  return ids.map((id, i) => {
+    const r = found[i];
+    return r.status === 'found' && r.id === id ? shortName(id) : id;
+  });
+}
+
+function initialDraft(request: DialogRequest, model: Model, text: string): Draft {
   if (request.mode === 'create') {
     let name = `New${ELEMENT_KINDS.find(([k]) => k === request.kind)![1].replace(/\s/g, '')}`;
     const base = name;
     for (let i = 2; model.elements.some((e) => e.id === join(request.pkg, name)); i++) name = `${base}${i}`;
-    return { kind: request.kind, name, pkg: request.pkg, generics: '', stereotypes: '', members: [] };
+    return { kind: request.kind, name, pkg: request.pkg, generics: '', stereotypes: '', extends: [], implements: [], members: [] };
   }
   const el = model.elements.find((e) => e.id === request.id)!;
   return {
@@ -57,35 +62,28 @@ function initialDraft(request: DialogRequest, model: Model): Draft {
     pkg: el.package,
     generics: el.generics ?? '',
     stereotypes: el.stereotypes.join(', '),
+    extends: displayNames(text, el.package, el.extends),
+    implements: displayNames(text, el.package, el.implements),
     members: el.members.map((m) => ({ key: nextKey++, text: m.text })),
   };
 }
 
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 const sameDraft = (a: Draft, b: Draft) =>
   a.kind === b.kind && a.name === b.name && a.pkg === b.pkg && a.generics === b.generics && a.stereotypes === b.stereotypes &&
-  a.members.length === b.members.length && a.members.every((m, i) => m.text === b.members[i].text);
-
-const splitList = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+  sameList(a.extends, b.extends) && sameList(a.implements, b.implements) &&
+  sameList(a.members.map((m) => m.text), b.members.map((m) => m.text));
 
 /** Modal editor for one class: every field is validated by running the edit against the core. */
 export function ClassDialog({ request, model, getText, onSave, onClose }: Props) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const initial = useMemo(() => initialDraft(request, model), [request]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fieldId = useId();
+  const initial = useMemo(() => initialDraft(request, model, getText()), [request]); // eslint-disable-line react-hooks/exhaustive-deps
   const [draft, setDraft] = useState(initial);
   const [creations, setCreations] = useState<Map<string, Creation>>(new Map());
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const memberInputs = useRef(new Map<number, HTMLInputElement>());
   const focusKey = useRef<number | null>(null);
-  const editing = request.mode === 'edit' ? model.elements.find((e) => e.id === request.id) : undefined;
-
   const nameInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    ref.current?.showModal();
-    // React does not render `autofocus`, so focus the name field once the dialog is modal.
-    nameInput.current?.focus();
-    if (request.mode === 'create') nameInput.current?.select();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const editing = request.mode === 'edit' ? model.elements.find((e) => e.id === request.id) : undefined;
 
   useLayoutEffect(() => {
     if (focusKey.current === null) return;
@@ -93,24 +91,39 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
     focusKey.current = null;
   });
 
-  const update = (patch: Partial<Draft>) => {
-    setDraft((d) => ({ ...d, ...patch }));
-    setConfirmDiscard(false);
-  };
+  const update = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
   const setMembers = (members: Draft['members'], focus?: number) => {
     if (focus !== undefined) focusKey.current = focus;
     update({ members });
   };
+  const setCreation = (name: string, c: Creation | null) =>
+    setCreations((m) => {
+      const copy = new Map(m);
+      if (c) copy.set(name, c);
+      else copy.delete(name);
+      return copy;
+    });
 
-  // Type names mentioned in the type parameters and members, and how they resolve.
+  // Every type name the class mentions, grouped by the field it comes from, and how it resolves.
   const refs = useMemo(() => {
-    const fromGenerics = core.genericRefs(draft.generics);
-    const fromMembers = draft.kind === 'enum' ? [] : draft.members.flatMap((m) => core.memberRefs(m.text, draft.generics));
-    const names = [...new Set([...fromGenerics, ...fromMembers])].filter((n) => n !== draft.name);
-    const results = core.lookup(getText(), draft.pkg, names);
-    const all = names.map((name, i) => ({ name, result: results[i], inGenerics: fromGenerics.includes(name) }));
-    return { generics: all.filter((r) => r.inGenerics), members: all.filter((r) => !r.inGenerics) };
+    const seen = new Set<string>([draft.name]);
+    const group = (names: string[], defaultKind: (n: string) => ElementKind): RefItem[] => {
+      const fresh = names.filter((n) => !seen.has(n) && seen.add(n));
+      const results = core.lookup(getText(), draft.pkg, fresh);
+      return fresh.map((name, i) => ({ name, result: results[i], defaultKind: defaultKind(name) }));
+    };
+    const generics = group(core.genericRefs(draft.generics), () => 'class');
+    const supers = group([...draft.extends, ...draft.implements], (n) =>
+      draft.implements.includes(n) || draft.kind === 'interface' ? 'interface' : 'class');
+    const members = group(draft.kind === 'enum' ? [] : draft.members.flatMap((m) => core.memberRefs(m.text, draft.generics)), () => 'class');
+    return { generics, supers, members };
   }, [draft, getText]);
+
+  // Names offered in the extends / implements fields.
+  const suggestions = useMemo(() => {
+    const ids = model.elements.filter((e) => e.kind !== 'note' && e.id !== editing?.id).map((e) => e.id);
+    return displayNames(getText(), draft.pkg, ids);
+  }, [model, draft.pkg, editing, getText]);
 
   const finalId = join(draft.pkg, draft.name);
   const nameValid = NAME.test(draft.name);
@@ -120,7 +133,7 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
     const [ax, ay] = request.anchor;
     // Missing types the user chose to create, laid out under the edited class.
     let i = 0;
-    for (const { name, result } of [...refs.generics, ...refs.members]) {
+    for (const { name, result } of [...refs.generics, ...refs.supers, ...refs.members]) {
       const c = creations.get(name);
       if (!c || result.status !== 'missing') continue;
       const pos: [number, number] = [ax + 200 * i++, ay + 160];
@@ -139,6 +152,18 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
     const target = id;
     out.push((t) => core.setGenerics(t, target, draft.generics));
     out.push((t) => core.setStereotypes(t, target, splitList(draft.stereotypes)));
+    if (!sameList(draft.extends, initial.extends) || !sameList(draft.implements, initial.implements)) {
+      out.push((t) => {
+        const names = [...draft.extends, ...draft.implements];
+        const ids = core.lookup(t, draft.pkg, names).map((r, n) => {
+          if (r.status === 'found') return r.id;
+          throw new Error(r.status === 'missing'
+            ? `${names[n]} is not in the diagram: create it or pick an existing class`
+            : `${names[n]} is ambiguous: write its full name`);
+        });
+        return core.setSupertypes(t, target, ids.slice(0, draft.extends.length), ids.slice(draft.extends.length));
+      });
+    }
     out.push((t) => core.setMembers(t, target, draft.members.map((m) => m.text)));
     if (request.mode === 'edit') {
       if (draft.name !== shortName(id)) {
@@ -152,15 +177,14 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
       }
     }
     return out;
-  }, [draft, creations, refs, request, editing, finalId]);
+  }, [draft, initial, creations, refs, request, editing, finalId]);
 
   // Dry run: the exact source the save would produce, or the reason it would be refused.
   const dryRun = useMemo(() => {
     if (!nameValid) return { error: null, preview: '' };
     try {
       const { text } = sequence(getText(), steps);
-      const after = core.parse(text);
-      const el = after.elements.find((e) => e.id === finalId);
+      const el = core.parse(text).elements.find((e) => e.id === finalId);
       return { error: null, preview: el ? text.slice(el.range.start, el.range.end) : '' };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), preview: '' };
@@ -168,13 +192,6 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
   }, [steps, getText, finalId, nameValid]);
 
   const dirty = !sameDraft(draft, initial) || creations.size > 0;
-  const canSave = nameValid && !dryRun.error && (dirty || request.mode === 'create');
-
-  const save = () => {
-    if (!canSave) return;
-    if (!dirty && request.mode === 'edit') return ref.current?.close();
-    if (onSave(steps, finalId)) ref.current?.close();
-  };
 
   const memberKeys = (e: KeyboardEvent<HTMLInputElement>, index: number) => {
     const ms = draft.members;
@@ -223,234 +240,164 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
     setMembers(updated);
   };
 
-  const packages = [...model.packages].sort((a, b) => a.id.localeCompare(b.id));
-  const packageOptions = (
-    <>
-      <option value="">(diagram root)</option>
-      {packages.map((p) => <option key={p.id} value={p.id}>{p.id}</option>)}
-    </>
+  const refList = (items: RefItem[]) => (
+    <TypeRefs items={items} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
   );
-
-  // A plain render function (not a component) so its selects keep focus across renders.
-  const refList = (items: typeof refs.generics) =>
-    items.length ? (
-      <ul className="refs">
-        {items.map(({ name, result }) => {
-          if (result.status === 'found') {
-            return <li key={name} className="ref found"><span aria-hidden>✓</span> <code>{name}</code> → {tail(result.id)}</li>;
-          }
-          if (result.status === 'ambiguous') {
-            return (
-              <li key={name} className="ref warn">
-                <span role="img" aria-label="Warning">⚠</span> <code>{name}</code> matches {result.ids.map(tail).join(' and ')}; qualify it (for example <code>{result.ids[0]}</code>).
-              </li>
-            );
-          }
-          const c = creations.get(name);
-          const set = (next: Creation | null) => setCreations((m) => {
-            const copy = new Map(m);
-            if (next) copy.set(name, next);
-            else copy.delete(name);
-            return copy;
-          });
-          return (
-            <li key={name} className={`ref missing${c ? ' creating' : ''}`}>
-              <label className="ref-toggle">
-                <input type="checkbox" checked={!!c} onChange={(e) => set(e.target.checked ? { kind: 'class', pkg: draft.pkg } : null)} />
-                {c ? 'Create' : <><code>{name}</code> is not in the diagram. Create it?</>}
-              </label>
-              {c && (
-                <>
-                  <code>{name}</code> as
-                  <select aria-label={`Kind of ${name}`} value={c.kind} onChange={(e) => set({ ...c, kind: e.target.value as ElementKind })}>
-                    {ELEMENT_KINDS.map(([k, label]) => <option key={k} value={k}>{label.toLowerCase()}</option>)}
-                  </select>
-                  in
-                  <select aria-label={`Package of ${name}`} value={c.pkg ?? ''} onChange={(e) => set({ ...c, pkg: e.target.value || null })}>
-                    {packageOptions}
-                  </select>
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    ) : null;
-
-  const title = request.mode === 'create' ? `New ${ELEMENT_KINDS.find(([k]) => k === draft.kind)![1].toLowerCase()}` : `Edit ${shortName(request.id)}`;
+  const kindLabel = ELEMENT_KINDS.find(([k]) => k === draft.kind)![1].toLowerCase();
 
   return (
-    <dialog
-      ref={ref}
-      className="class-dialog"
-      aria-labelledby={titleId}
-      onCancel={(e) => {
-        if (dirty && !confirmDiscard) {
-          e.preventDefault();
-          setConfirmDiscard(true);
-        }
-      }}
+    <EditorDialog
+      title={request.mode === 'create' ? `New ${kindLabel}` : `Edit ${shortName(request.id)}`}
+      note={editing && !editing.declared && <span className="badge-note">only used by relations; saving declares it</span>}
+      dirty={dirty}
+      canSave={nameValid && !dryRun.error && (dirty || request.mode === 'create')}
+      error={dryRun.error}
+      preview={dryRun.preview}
+      saveLabel={request.mode === 'create' ? 'Create' : 'Save'}
+      onSave={() => onSave(steps, finalId)}
       onClose={onClose}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          save();
-        }
-      }}
+      initialFocus={nameInput}
+      selectInitial={request.mode === 'create'}
     >
-      <form
-        method="dialog"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save();
-        }}
-      >
-        <header className="dialog-head">
-          <h1 id={titleId}>{title}</h1>
-          {editing && !editing.declared && <span className="badge-note">only used by relations; saving declares it</span>}
-        </header>
+      <fieldset className="kind-picker">
+        <legend>Kind</legend>
+        {ELEMENT_KINDS.map(([k, label]) => (
+          <label key={k} className={draft.kind === k ? 'checked' : ''}>
+            <input type="radio" name="kind" value={k} checked={draft.kind === k} onChange={() => update({ kind: k })} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
 
-        <fieldset className="kind-picker">
-          <legend>Kind</legend>
-          {ELEMENT_KINDS.map(([k, label]) => (
-            <label key={k} className={draft.kind === k ? 'checked' : ''}>
-              <input type="radio" name="kind" value={k} checked={draft.kind === k} onChange={() => update({ kind: k })} />
-              {label}
-            </label>
-          ))}
-        </fieldset>
+      <div className="row">
+        <div className="field grow">
+          <label htmlFor={`${fieldId}-name`}>Name</label>
+          <input
+            id={`${fieldId}-name`}
+            ref={nameInput}
+            className="mono"
+            value={draft.name}
+            required
+            pattern="[\p{L}_$][\p{L}\p{N}_$]*"
+            spellCheck={false}
+            aria-describedby={nameValid ? undefined : `${fieldId}-name-error`}
+            aria-invalid={!nameValid}
+            onChange={(e) => update({ name: e.target.value.trim() })}
+          />
+          <p id={`${fieldId}-name-error`} className="field-error">
+            Use letters, digits, <code>_</code> or <code>$</code>, not starting with a digit.
+          </p>
+        </div>
+        <div className="field grow">
+          <label htmlFor={`${fieldId}-pkg`}>Package</label>
+          <select id={`${fieldId}-pkg`} value={draft.pkg ?? ''} onChange={(e) => update({ pkg: e.target.value || null })}>
+            <PackageOptions packages={model.packages} />
+          </select>
+        </div>
+      </div>
 
-        <div className="row">
-          <div className="field grow">
-            <label htmlFor={`${titleId}-name`}>Name</label>
+      <div className="row">
+        <div className="field grow">
+          <label htmlFor={`${fieldId}-generics`}>Type parameters</label>
+          <div className="affix mono">
+            <span aria-hidden>&lt;</span>
             <input
-              id={`${titleId}-name`}
-              ref={nameInput}
+              id={`${fieldId}-generics`}
               className="mono"
-              value={draft.name}
-              required
-              pattern="[\p{L}_$][\p{L}\p{N}_$]*"
+              value={draft.generics}
+              placeholder="T, or Book"
               spellCheck={false}
-              aria-describedby={nameValid ? undefined : `${titleId}-name-error`}
-              aria-invalid={!nameValid}
-              onChange={(e) => update({ name: e.target.value.trim() })}
+              onChange={(e) => update({ generics: e.target.value })}
             />
-            <p id={`${titleId}-name-error`} className="field-error">
-              Use letters, digits, <code>_</code> or <code>$</code>, not starting with a digit.
-            </p>
-          </div>
-          <div className="field grow">
-            <label htmlFor={`${titleId}-pkg`}>Package</label>
-            <select id={`${titleId}-pkg`} value={draft.pkg ?? ''} onChange={(e) => update({ pkg: e.target.value || null })}>
-              {packageOptions}
-            </select>
+            <span aria-hidden>&gt;</span>
           </div>
         </div>
-
-        <div className="row">
-          <div className="field grow">
-            <label htmlFor={`${titleId}-generics`}>Type parameters</label>
-            <div className="affix mono">
-              <span aria-hidden>&lt;</span>
-              <input
-                id={`${titleId}-generics`}
-                className="mono"
-                value={draft.generics}
-                placeholder="T, or Book"
-                spellCheck={false}
-                onChange={(e) => update({ generics: e.target.value })}
-              />
-              <span aria-hidden>&gt;</span>
-            </div>
-          </div>
-          <div className="field grow">
-            <label htmlFor={`${titleId}-stereo`}>Stereotypes</label>
-            <input
-              id={`${titleId}-stereo`}
-              value={draft.stereotypes}
-              placeholder="Service, Legacy"
-              spellCheck={false}
-              onChange={(e) => update({ stereotypes: e.target.value })}
-            />
-          </div>
+        <div className="field grow">
+          <label htmlFor={`${fieldId}-stereo`}>Stereotypes</label>
+          <input
+            id={`${fieldId}-stereo`}
+            value={draft.stereotypes}
+            placeholder="Service, Legacy"
+            spellCheck={false}
+            onChange={(e) => update({ stereotypes: e.target.value })}
+          />
         </div>
-        {refList(refs.generics)}
+      </div>
+      {refList(refs.generics)}
 
-        <div className="field">
-          <div className="members-head">
-            <span className="label">{draft.kind === 'enum' ? 'Values' : 'Members'}</span>
-            <span className="hint">Enter adds a line · ⌫ on an empty line removes it · ⌥↑/↓ reorders · paste several lines at once</span>
-          </div>
-          <ol className="members">
-            {draft.members.map((m, i) => {
-              const vis = VISIBILITY.find((v) => v && m.text.startsWith(v)) ?? '';
-              return (
-                <li key={m.key}>
-                  {draft.kind !== 'enum' && (
-                    <button type="button" className="vis" title="Visibility: + public, - private, # protected, ~ package" onClick={() => cycleVisibility(i)}>
-                      {vis || '·'}
-                    </button>
-                  )}
-                  <input
-                    ref={(el) => { if (el) memberInputs.current.set(m.key, el); else memberInputs.current.delete(m.key); }}
-                    className="mono"
-                    aria-label={`Member ${i + 1}`}
-                    value={m.text}
-                    placeholder={draft.kind === 'enum' ? 'VALUE' : '+name: Type  or  +method(arg: Type): Type'}
-                    spellCheck={false}
-                    onChange={(e) => {
-                      const updated = [...draft.members];
-                      updated[i] = { ...m, text: e.target.value };
-                      setMembers(updated);
-                    }}
-                    onKeyDown={(e) => memberKeys(e, i)}
-                    onPaste={(e) => memberPaste(e, i)}
-                  />
-                  <button type="button" className="remove" aria-label={`Remove member ${i + 1}`} onClick={() => setMembers(draft.members.filter((_, j) => j !== i))}>
-                    ✕
+      <div className="row">
+        <div className="field grow">
+          <label htmlFor={`${fieldId}-extends`}>Extends</label>
+          <ChipInput
+            id={`${fieldId}-extends`}
+            values={draft.extends}
+            onChange={(v) => update({ extends: v })}
+            suggestions={suggestions}
+            placeholder="Base class"
+          />
+        </div>
+        <div className="field grow">
+          <label htmlFor={`${fieldId}-implements`}>Implements</label>
+          <ChipInput
+            id={`${fieldId}-implements`}
+            values={draft.implements}
+            onChange={(v) => update({ implements: v })}
+            suggestions={suggestions}
+            placeholder="Interfaces"
+          />
+        </div>
+      </div>
+      {refList(refs.supers)}
+
+      <div className="field">
+        <div className="members-head">
+          <span className="label">{draft.kind === 'enum' ? 'Values' : 'Members'}</span>
+          <span className="hint">Enter adds a line · ⌫ on an empty line removes it · ⌥↑/↓ reorders · paste several lines at once</span>
+        </div>
+        <ol className="members">
+          {draft.members.map((m, i) => {
+            const vis = VISIBILITY.find((v) => v && m.text.startsWith(v)) ?? '';
+            return (
+              <li key={m.key}>
+                {draft.kind !== 'enum' && (
+                  <button type="button" className="vis" title="Visibility: + public, - private, # protected, ~ package" onClick={() => cycleVisibility(i)}>
+                    {vis || '·'}
                   </button>
-                </li>
-              );
-            })}
-          </ol>
-          <button
-            type="button"
-            className="add-member"
-            onClick={() => {
-              const added = { key: nextKey++, text: '' };
-              setMembers([...draft.members, added], added.key);
-            }}
-          >
-            + Add {draft.kind === 'enum' ? 'value' : 'member'}
-          </button>
-          {refList(refs.members)}
-        </div>
-
-        <details className="preview" open>
-          <summary>PlantUML</summary>
-          <pre>{dryRun.preview || ' '}</pre>
-        </details>
-
-        <p className="dialog-error" role="alert">{dryRun.error ?? ''}</p>
-
-        <footer className="dialog-foot">
-          <p className={`discard-msg${confirmDiscard ? ' shown' : ''}`} id={`${titleId}-discard`}>Discard your changes?</p>
-          {confirmDiscard && (
-            <button type="button" className="danger" aria-describedby={`${titleId}-discard`} onClick={() => ref.current?.close()}>
-              Discard
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => (confirmDiscard ? setConfirmDiscard(false) : dirty ? setConfirmDiscard(true) : ref.current?.close())}
-          >
-            {confirmDiscard ? 'Keep editing' : 'Cancel'}
-          </button>
-          <button type="submit" className="primary" disabled={!canSave} title="Save (⌘↵)">
-            {request.mode === 'create' ? 'Create' : 'Save'}
-          </button>
-        </footer>
-      </form>
-    </dialog>
+                )}
+                <input
+                  ref={(el) => { if (el) memberInputs.current.set(m.key, el); else memberInputs.current.delete(m.key); }}
+                  className="mono"
+                  aria-label={`Member ${i + 1}`}
+                  value={m.text}
+                  placeholder={draft.kind === 'enum' ? 'VALUE' : '+name: Type  or  +method(arg: Type): Type'}
+                  spellCheck={false}
+                  onChange={(e) => {
+                    const updated = [...draft.members];
+                    updated[i] = { ...m, text: e.target.value };
+                    setMembers(updated);
+                  }}
+                  onKeyDown={(e) => memberKeys(e, i)}
+                  onPaste={(e) => memberPaste(e, i)}
+                />
+                <button type="button" className="remove" aria-label={`Remove member ${i + 1}`} onClick={() => setMembers(draft.members.filter((_, j) => j !== i))}>
+                  ✕
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+        <button
+          type="button"
+          className="add-member"
+          onClick={() => {
+            const added = { key: nextKey++, text: '' };
+            setMembers([...draft.members, added], added.key);
+          }}
+        >
+          + Add {draft.kind === 'enum' ? 'value' : 'member'}
+        </button>
+        {refList(refs.members)}
+      </div>
+    </EditorDialog>
   );
 }

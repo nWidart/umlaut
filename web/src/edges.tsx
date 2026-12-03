@@ -15,7 +15,7 @@ export const kindLabel = (k: RelationKind) => k.replace('_', ' ');
 
 /** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
 function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
-  const { setRelationKind, deleteRelation } = useInteraction();
+  const { setRelationKind, deleteRelation, openRelationEditor } = useInteraction();
   const zoom = useStore((s) => s.transform[2]);
   return (
     <div
@@ -36,6 +36,9 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
         ))
       ) : (
         <span className="edge-toolbar-note">{rel.arrow === 'of' ? 'note link' : `declared by \`${rel.arrow}\``}</span>
+      )}
+      {rel.arrow !== 'of' && (
+        <button title="Edit… (↵)" onClick={() => openRelationEditor(rel.index)}>⋯</button>
       )}
       {rel.arrow !== 'of' && (
         <button className="danger" title="Delete (⌫)" onClick={() => deleteRelation(rel.index)}>✕</button>

@@ -6,6 +6,7 @@ import {
 import fixture from '../../fixtures/library.puml?raw';
 import { ClassDialog, ELEMENT_KINDS, type DialogRequest } from './ClassDialog';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
+import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
 import { KIND_ARROWS, MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
@@ -55,6 +56,7 @@ function Workspace() {
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
+  const [relationDialog, setRelationDialog] = useState<number | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
@@ -321,6 +323,16 @@ function Workspace() {
 
   const getText = useCallback(() => editor.current?.getText() ?? '', []);
 
+  // Relation statements open the relation editor; extends/implements clauses are edited on the class.
+  const openRelationEditor = useCallback((index: number) => {
+    const rel = modelRef.current?.relations[index];
+    if (!rel) return;
+    setMenu(null);
+    if (rel.editable) setRelationDialog(index);
+    else if (rel.arrow === 'extends' || rel.arrow === 'implements') openEditor(rel.from);
+    else showToast('This link belongs to the note; edit it in the source');
+  }, [openEditor, showToast]);
+
   const saveDialog = useCallback((steps: Step[], selectId: string) => {
     if (!runEdit(steps)) return false;
     pendingSelect.current = selectId;
@@ -353,6 +365,7 @@ function Workspace() {
 
   const interaction = useMemo((): Interaction => ({
     openEditor,
+    openRelationEditor,
     openKindMenu: (id, x, y) => setMenu({ x, y, title: 'Kind', items: kindItems(id) }),
     setRelationKind: (index, kind) => {
       if (runEdit((t) => core.setRelationKind(t, index, kind))) setLastKind(kind);
@@ -360,7 +373,7 @@ function Workspace() {
     deleteRelation: (index) => {
       if (runEdit((t) => core.deleteRelation(t, index))) setSelectedEdge(null);
     },
-  }), [openEditor, runEdit, kindItems]);
+  }), [openEditor, openRelationEditor, runEdit, kindItems]);
 
   const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
     const from = state.fromNode?.id;
@@ -420,6 +433,8 @@ function Workspace() {
   const edgeMenu = (index: number): MenuItem[] => {
     const rel = modelRef.current!.relations[index];
     return [
+      { label: 'Edit…', hint: '↵', action: () => openRelationEditor(index) },
+      { separator: true },
       ...EDITABLE_KINDS.map((k, i): MenuItem => ({
         label: `${KIND_ARROWS[k].padEnd(5, ' ')} ${kindLabel(k)}`,
         hint: String(i + 1),
@@ -444,7 +459,7 @@ function Workspace() {
       togglePane();
       return;
     }
-    if (isTyping(e.target) || menu || dialog) return;
+    if (isTyping(e.target) || menu || dialog || relationDialog !== null) return;
     const edgeIndex = selectedEdge ? Number(selectedEdge.slice(1)) : null;
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -457,6 +472,9 @@ function Workspace() {
       e.preventDefault();
       if (edgeIndex !== null) interaction.deleteRelation(edgeIndex);
       else if (selectedIds.length) deleteElements(selectedIds);
+    } else if ((e.key === 'Enter' || e.key === 'F2') && edgeIndex !== null) {
+      e.preventDefault();
+      openRelationEditor(edgeIndex);
     } else if ((e.key === 'Enter' || e.key === 'F2') && selectedIds.length === 1) {
       e.preventDefault();
       openEditor(selectedIds[0]);
@@ -474,7 +492,9 @@ function Workspace() {
   }, []);
 
   const onDoubleClick = (e: ReactMouseEvent) => {
-    if (!(e.target as HTMLElement).closest('.react-flow__pane')) return;
+    const target = e.target as HTMLElement;
+    // Only empty canvas: nodes, edges and their labels sit inside the pane too.
+    if (!target.closest('.react-flow__pane') || target.closest('.react-flow__node, .react-flow__edge, .react-flow__edgelabel-renderer')) return;
     const at = screenToFlowPosition({ x: e.clientX, y: e.clientY });
     createElement('class', frameAt(frames, at)?.pkg.id ?? null, at);
   };
@@ -484,7 +504,7 @@ function Workspace() {
   const hint = dropTarget
       ? `Drop to move into ${dropTarget}`
       : selectedEdge
-        ? '1–8 change type · ⌫ delete · right-click for more'
+        ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
         : selectedIds.length
           ? 'Enter or double-click to edit · ⌫ delete · drag onto a package to move · right-click for more'
           : 'Double-click to add a class · drag from a dot to connect · right-click for more';
@@ -564,6 +584,7 @@ function Workspace() {
                 selectEdge(edge.id);
                 setMenu({ x: e.clientX, y: e.clientY, title: 'Relation', items: edgeMenu(rel.index) });
               }}
+              onEdgeDoubleClick={(_, edge) => openRelationEditor((edge as RelationEdge).data!.rel.index)}
               onConnectEnd={onConnectEnd}
               onDoubleClick={onDoubleClick}
               connectionMode={ConnectionMode.Loose}
@@ -581,6 +602,15 @@ function Workspace() {
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {relationDialog !== null && model && (
+        <RelationDialog
+          index={relationDialog}
+          model={model}
+          getText={getText}
+          onSave={(steps) => runEdit(steps) !== null}
+          onClose={() => setRelationDialog(null)}
+        />
+      )}
       {dialog && model && (
         <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
       )}
