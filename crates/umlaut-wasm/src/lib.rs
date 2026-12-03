@@ -207,3 +207,30 @@ pub fn rewrite_arrow(arrow: &str, relation_kind: &str) -> Result<String, JsError
         kind(relation_kind)?,
     )?)
 }
+
+/// `parent`: empty for the root. `x`/`y`: NaN to skip the layout line.
+#[wasm_bindgen]
+pub fn add_package(src: &str, parent: &str, name: &str, x: f64, y: f64) -> Result<String, JsError> {
+    let position = (!x.is_nan() && !y.is_nan()).then_some([x, y]);
+    let parent = Some(parent).filter(|p| !p.is_empty());
+    edits(src, umlaut_core::add_package(src, parent, name, position))
+}
+
+#[wasm_bindgen]
+pub fn rename_package(src: &str, id: &str, name: &str) -> Result<String, JsError> {
+    edits(src, umlaut_core::rename_package(src, id, name))
+}
+
+/// `target`: package id, or empty for the diagram root.
+#[wasm_bindgen]
+pub fn move_package(src: &str, id: &str, target: &str) -> Result<String, JsError> {
+    edits(
+        src,
+        umlaut_core::move_package(src, id, Some(target).filter(|t| !t.is_empty())),
+    )
+}
+
+#[wasm_bindgen]
+pub fn delete_package(src: &str, id: &str) -> Result<String, JsError> {
+    edits(src, umlaut_core::delete_package(src, id))
+}
