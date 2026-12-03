@@ -8,13 +8,28 @@ async function selectEdge(page: import('@playwright/test').Page, from: string, t
   return key;
 }
 
-test('the toolbar shows arrows as they will be written and changes the type', async ({ page }) => {
+test('the toolbar names arrows as they will be written and changes the type', async ({ page }) => {
   await open(page);
   await selectEdge(page, 'BookRepository', 'BookService');
   const buttons = page.locator('.edge-toolbar button');
-  await expect(buttons.first()).toHaveText('<|--'); // head stays on the left, as written
-  await page.locator('.edge-toolbar button', { hasText: '*--' }).click();
+  await expect(buttons.first()).toHaveAccessibleName('Inheritance (<|--) · 1'); // head stays on the left, as written
+  await page.getByRole('button', { name: 'Composition (*--) · 3' }).click();
   await expectSource(page, '            BookRepository *-- BookService\n');
+});
+
+test('every relation button shows a preview, names its syntax, and one is active', async ({ page }) => {
+  await open(page);
+  await selectEdge(page, 'BookRepository', 'BookService');
+  const kinds = page.locator('.edge-toolbar button:has(> svg.relation-preview)');
+  await expect(kinds).toHaveCount(8);
+  const arrows = ['<|--', '<|..', '*--', 'o--', '<..', '--', '<--', '..'];
+  for (const [i, arrow] of arrows.entries()) {
+    const button = kinds.nth(i);
+    await expect(button.locator('svg.relation-preview')).toBeVisible();
+    await expect(button).toHaveAccessibleName(new RegExp(`\\(${arrow.replace(/[.*|]/g, '\\$&')}\\) · ${i + 1}$`));
+  }
+  await expect(page.locator('.edge-toolbar button.active')).toHaveCount(1);
+  await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveAccessibleName('Directed association (<--) · 7');
 });
 
 test('number keys change the type of the selected relation', async ({ page }) => {

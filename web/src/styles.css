@@ -849,3 +849,7 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
   .empty-canvas { animation: empty-canvas-in 240ms ease-out both; }
   @keyframes empty-canvas-in { from { opacity: 0; transform: translateY(6px); } }
 }
+
+/* Relation previews in the selected-edge toolbar: drawn in the button colour. */
+.edge-toolbar button:has(> .relation-preview) { padding: 4px 5px; }
+.relation-preview { display: block; flex: none; overflow: visible; }

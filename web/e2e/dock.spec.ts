@@ -225,7 +225,7 @@ test('the edge toolbar stays clickable where it overlaps a class', async ({ page
   await open(page, "@startuml\nclass A\nclass B\nclass C\nA --> B\n' @pos A 0 100\n' @pos B 500 100\n' @pos C 210 72\n@enduml\n");
   const p = await edgePoint(page, await relationKey(page, 'A', 'B'));
   await page.mouse.click(p.x, p.y);
-  const button = page.locator('.edge-toolbar button', { hasText: '--*' });
+  const button = page.getByRole('button', { name: 'Composition (--*) · 3' });
   const b = (await button.boundingBox())!, c = (await node(page, 'C').boundingBox())!;
   const mid = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   expect(mid.x > c.x && mid.x < c.x + c.width && mid.y > c.y && mid.y < c.y + c.height, 'button over C').toBe(true);
