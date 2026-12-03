@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 5299;
+// Set PORT when another checkout's dev server already uses the default.
+const PORT = Number(process.env.PORT) || 5299;
 
 // Runs against the dev server (which builds the wasm core first). Uses the installed Google
 // Chrome by default; set PW_CHANNEL=chromium after `npx playwright install chromium` instead.
