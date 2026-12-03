@@ -2,6 +2,10 @@
 
 The release workflow uses the section for a release as its GitHub Release notes.
 
+## 0.1.0-rc.1
+
+Release candidate for 0.1.0, to test the release pipeline.
+
 ## 0.1.0
 
 First release.

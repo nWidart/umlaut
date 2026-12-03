@@ -12,8 +12,9 @@ if (!dir || !tag || !repo) {
 }
 
 const files = readdirSync(dir);
-const signed = (suffix) => {
+const signed = (suffix, optional = false) => {
   const matches = files.filter((f) => f.endsWith(suffix) && files.includes(`${f}.sig`));
+  if (optional && matches.length === 0) return undefined;
   if (matches.length !== 1) {
     throw new Error(`expected one signed *${suffix} in ${dir}, found ${matches.length}`);
   }
@@ -27,7 +28,8 @@ const signed = (suffix) => {
 // The updater looks for `<os>-<arch>-<installer>` first, then `<os>-<arch>`.
 const mac = signed('_universal.app.tar.gz');
 const nsis = signed('-setup.exe');
-const msi = signed('.msi');
+// Prereleases have no MSI (see desktop-bundles.yml).
+const msi = signed('.msi', true);
 const appimage = signed('.AppImage');
 
 const manifest = {
@@ -46,4 +48,5 @@ const manifest = {
     'linux-x86_64-appimage': appimage,
   },
 };
+if (!msi) delete manifest.platforms['windows-x86_64-msi'];
 process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`);
