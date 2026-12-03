@@ -25,11 +25,12 @@ import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
 import type { Element, ElementKind, Model, Package, Range, RelationKind } from './model';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
-import { computeRoutes } from './routing';
+import type { RouteInput } from './routing';
 import { Splitter, useSourcePane } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { useTheme } from './theme';
 import { useToast } from './toast';
+import { useRoutes } from './useRoutes';
 import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, sequence, type Step } from './textEdits';
 import { ViewportPill } from './ViewportPill';
@@ -219,10 +220,23 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const placeholdersRef = useRef(placeholders);
   placeholdersRef.current = placeholders;
 
+  // Element boxes by id: the same Map until a box moves or resizes, so selecting or measuring
+  // nodes neither rebuilds the frames nor reroutes the edges.
+  const rectsRef = useRef(new Map<string, Rect>());
+  const rects = useMemo(() => {
+    const next = new Map(elementNodes.map((n): [string, Rect] => [n.id, rectOf(n)]));
+    const prev = rectsRef.current;
+    const same = next.size === prev.size && [...next].every(([id, r]) => {
+      const p = prev.get(id);
+      return p !== undefined && p.x === r.x && p.y === r.y && p.width === r.width && p.height === r.height;
+    });
+    return same ? prev : (rectsRef.current = next);
+  }, [elementNodes]);
+
   const frames = useMemo(() => {
     if (!model) return [];
-    return packageFrames(model.packages, model.elements, new Map([...elementNodes.map((n): [string, Rect] => [n.id, rectOf(n)]), ...placeholders]));
-  }, [model, elementNodes, placeholders]);
+    return packageFrames(model.packages, model.elements, new Map([...rects, ...placeholders]));
+  }, [model, rects, placeholders]);
 
   const packageNodes = useMemo((): PackageNode[] => frames.map(({ pkg, label, rect, depth }) => ({
     id: `pkg:${pkg.id}`, type: 'package', position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height,
@@ -232,17 +246,18 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
 
-  const visibleRelations = useMemo(() => {
-    const shown = new Set(elementNodes.map((n) => n.id));
-    return (model?.relations ?? []).filter((r) => r.hidden !== true && shown.has(r.from) && shown.has(r.to));
-  }, [model, elementNodes]);
+  const visibleRelations = useMemo(
+    () => (model?.relations ?? []).filter((r) => r.hidden !== true && rects.has(r.from) && rects.has(r.to)),
+    [model, rects],
+  );
 
   // Routed globally (ports are shared per box side); recomputed live while dragging.
-  const routes = useMemo(() => {
-    const rects = new Map<string, Rect>(elementNodes.map((n) => [n.id, rectOf(n)]));
-    const pkgs = { tabs: frames.map(tabRect), frames: frames.map((f) => f.rect) };
-    return computeRoutes(rects, visibleRelations.map((r) => ({ key: r.key, from: r.from, to: r.to })), pkgs);
-  }, [elementNodes, visibleRelations, frames]);
+  const routeInput = useMemo((): RouteInput => ({
+    rects,
+    edges: visibleRelations.map((r) => ({ key: r.key, from: r.from, to: r.to })),
+    pkgs: { tabs: frames.map(tabRect), frames: frames.map((f) => f.rect) },
+  }), [rects, visibleRelations, frames]);
+  const routes = useRoutes(routeInput);
 
   const edges = useMemo((): RelationEdge[] => visibleRelations.map((rel) => {
     const id = rel.key;

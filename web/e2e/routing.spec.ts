@@ -1,4 +1,4 @@
-import { header, expect, node, open, test } from './helpers';
+import { drag, header, expect, node, open, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 type Pt = { x: number; y: number };
@@ -114,4 +114,42 @@ test('routing 25 classes and 30 relations is fast enough to run on every drag fr
     return (performance.now() - t0) / 10;
   });
   expect(ms).toBeLessThan(30);
+});
+
+test('a diagram too big to route every frame routes in a worker, and edges follow a dragged class', async ({ page }) => {
+  // Four long rows of classes with relations between far ones.
+  const n = 200, cols = 50;
+  const rels = Array.from({ length: 120 }, (_, k) => [`C${k % n}`, `C${(k * 37 + 11) % n}`]).filter(([a, b]) => a !== b);
+  await page.setViewportSize({ width: 3600, height: 1400 }); // classes big enough to grab
+  await open(page, [
+    '@startuml',
+    ...Array.from({ length: n }, (_, i) => `class C${i}`),
+    ...rels.map(([a, b]) => `${a} --> ${b}`),
+    ...Array.from({ length: n }, (_, i) => `' @pos C${i} ${(i % cols) * 180} ${Math.floor(i / cols) * 120}`),
+    '@enduml', '',
+  ].join('\n'));
+  const edgePaths = page.locator('.react-flow__edge path.react-flow__edge-path');
+  await expect(edgePaths).toHaveCount(rels.length);
+
+  const moved = 'C0';
+  const degree = rels.filter((r) => r.includes(moved)).length;
+  /** Edge ends on the border of the moved class. */
+  const endsOnMoved = async () => {
+    const b = (await node(page, moved).locator('.uml-class').boundingBox())!;
+    const near = (v: number, lo: number, hi: number) => v > lo - 2 && v < hi + 2;
+    const onBorder = (p: Pt) =>
+      ((Math.abs(p.x - b.x) < 2 || Math.abs(p.x - b.x - b.width) < 2) && near(p.y, b.y, b.y + b.height)) ||
+      ((Math.abs(p.y - b.y) < 2 || Math.abs(p.y - b.y - b.height) < 2) && near(p.x, b.x, b.x + b.width));
+    const ends = await page.evaluate(() => [...document.querySelectorAll<SVGPathElement>('.react-flow__edge path.react-flow__edge-path')].flatMap((path) => {
+      const m = path.getScreenCTM()!;
+      return [0, path.getTotalLength()].map((d) => path.getPointAtLength(d)).map((p) => ({ x: p.x * m.a + m.e, y: p.y * m.d + m.f }));
+    }));
+    return ends.filter(onBorder).length;
+  };
+  expect(await endsOnMoved()).toBe(degree);
+
+  const from = await header(page, moved);
+  await drag(page, from, { x: from.x + 40, y: from.y + 200 }); // below the rows
+  await expect.poll(endsOnMoved).toBe(degree);
+  expect(page.workers()).toHaveLength(1);
 });
