@@ -110,7 +110,7 @@ test('a selected relation stays the same relation when the source changes around
   await expectSource(page, 'PalletRepository ..> CrateService\n            CrateRepository *-- CrateService');
 });
 
-test('Connect to… (R or the palette) adds a relation of the last used type to the picked element, in one undo step, and selects it', async ({ page }) => {
+test('Connect to… (R or the palette) adds a relation of the last used type to the picked element, in one undo step, and selects it, named by short names', async ({ page }) => {
   await open(page);
   const picker = page.getByRole('dialog', { name: 'Connect to' });
   await node(page, `${P}.entity.Vessel`).click();
@@ -127,6 +127,7 @@ test('Connect to… (R or the palette) adds a relation of the last used type to 
   await expectSource(page, 'Vessel --> TankService\n');
   const key = await relationKey(page, 'entity.Vessel', 'TankService');
   await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveClass(/selected/);
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveAttribute('aria-label', 'Relation from Vessel to TankService');
   await page.keyboard.press('3');
   await expectSource(page, 'Vessel --* TankService\n');
   await page.keyboard.press('ControlOrMeta+z');

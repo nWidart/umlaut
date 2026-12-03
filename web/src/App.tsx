@@ -265,6 +265,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     const highlight = hovered !== null && (rel.from === hovered || rel.to === hovered);
     return {
       id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
+      // xyflow's default names the ends by full id ("Edge from org.example…").
+      ariaLabel: `Relation from ${shortName(rel.from)} to ${shortName(rel.to)}`,
       data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null && !highlight },
     };
   }), [visibleRelations, routes, hovered, selectedEdge]);
