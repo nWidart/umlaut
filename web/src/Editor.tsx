@@ -2,7 +2,9 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { ChangeSet, type ChangeDesc } from '@codemirror/state';
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
-import type { Range, TextEdit } from './model';
+import { lintGutter, setDiagnostics } from '@codemirror/lint';
+import type { Diagnostic, Range, TextEdit } from './model';
+import { plantumlSupport } from './pumlLang';
 
 export interface EditorHandle {
   getText(): string;
@@ -10,6 +12,8 @@ export interface EditorHandle {
    *  the previous batches. */
   applyEdits(batches: TextEdit[][]): void;
   select(range: Range): void;
+  /** Shows diagnostics of the current text inline; they follow later edits until replaced. */
+  setDiagnostics(diagnostics: Diagnostic[]): void;
   undo(): void;
   redo(): void;
 }
@@ -71,6 +75,8 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
       extensions: [
         basicSetup,
         tokens,
+        plantumlSupport,
+        lintGutter(),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
             onChangeRef.current(u.state.doc.toString(), u.changes);
@@ -105,6 +111,13 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         length = next.newLength;
       }
       if (changes) v.dispatch({ changes, userEvent: 'input.canvas' });
+    },
+    setDiagnostics: (diagnostics) => {
+      const v = view.current!;
+      const len = v.state.doc.length;
+      v.dispatch(setDiagnostics(v.state, diagnostics.map((d) => ({
+        from: Math.min(d.range.start, len), to: Math.min(d.range.end, len), severity: d.severity, message: d.message,
+      }))));
     },
     undo: () => undo(view.current!),
     redo: () => redo(view.current!),

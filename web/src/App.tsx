@@ -102,7 +102,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const reparse = useCallback((text: string) => {
     if (!ready) return;
     try {
-      setModel(parse(text));
+      const m = parse(text);
+      setModel(m);
+      editor.current?.setDiagnostics(m.diagnostics); // now, while the editor still holds `text`
       setParseError(null);
     } catch (e) {
       setParseError(e instanceof Error ? e.message : String(e)); // keep the last good model on screen
@@ -132,6 +134,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       pending.current = undefined;
       const m = parse(text);
       setModel(m);
+      editor.current?.setDiagnostics(m.diagnostics);
       setParseError(null);
       return m;
     } catch (e) {
@@ -729,15 +732,21 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       <div className="split">
         <aside className="source-pane" style={{ width: pane.collapsed ? 0 : pane.width }} inert={pane.collapsed}>
           <Editor ref={editor} initial={initial} onChange={onTextChange} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
-          <div className="diagnostics">
-            {parseError && <div className="diag error">Parse failed: {parseError}</div>}
-            {diagnostics.map((d, i) => (
-              <button key={i} className={`diag ${d.severity}`} onClick={() => select(d.range)}>
-                {d.severity}: {d.message}
-              </button>
-            ))}
-            {!parseError && !diagnostics.length && <div className="muted">No diagnostics</div>}
-          </div>
+          {(parseError || diagnostics.length > 0) && (
+            <details className="diagnostics" open>
+              <summary>
+                Problems <span className="diag-total">{diagnostics.length + (parseError ? 1 : 0)}</span>
+              </summary>
+              <div className="diag-list">
+                {parseError && <div className="diag error">Parse failed: {parseError}</div>}
+                {diagnostics.map((d, i) => (
+                  <button key={i} className={`diag ${d.severity}`} onClick={() => select(d.range)}>
+                    {d.severity}: {d.message}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
         </aside>
         <Splitter pane={pane} setPane={setPane} toggle={togglePane} />
         <main className="canvas" ref={canvasEl}>
