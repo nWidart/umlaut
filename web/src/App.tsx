@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, applyNodeChanges, useReactFlow,
   type NodeChange, type OnConnectEnd, type OnNodeDrag,
@@ -11,6 +11,7 @@ import { elementSize, packageFrames, type Rect } from './geometry';
 import { elkLayout } from './layout';
 import { EDITABLE_KINDS, type Model, type Range, type RelationKind, type TextEdit } from './model';
 import { nodeTypes, type ElementNode, type PackageNode } from './nodes';
+import { computeRoutes } from './routing';
 
 const KIND_ARROWS: Record<RelationKind, string> = {
   extension: '--|>', implementation: '..|>', composition: '*--', aggregation: 'o--', dependency: '..>',
@@ -38,8 +39,17 @@ function Workspace() {
   const [fallback, setFallback] = useState<Positions>(new Map());
   const [elementNodes, setElementNodes] = useState<ElementNode[]>([]);
   const [popover, setPopover] = useState<Popover | null>(null);
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const nodesRef = useRef(elementNodes);
+  nodesRef.current = elementNodes;
+  // Set below once commitPositions exists; package tabs call it through a stable wrapper.
+  const grabPackage = useRef<(pkg: string, e: ReactPointerEvent) => void>(() => {});
+  const onGrab = useCallback((pkg: string, e: ReactPointerEvent) => grabPackage.current(pkg, e), []);
   const pending = useRef<number | undefined>(undefined);
-  const { fitView } = useReactFlow();
+  const { fitView, screenToFlowPosition } = useReactFlow();
 
   const reparse = useCallback((text: string) => {
     if (!ready) return;
@@ -116,19 +126,45 @@ function Workspace() {
     const rects = new Map<string, Rect>(elementNodes.map((n) => [n.id, { ...n.position, width: n.width!, height: n.height! }]));
     return packageFrames(model.packages, model.elements, rects).map(({ pkg, rect, depth }) => ({
       id: `pkg:${pkg.id}`, type: 'package', position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height,
-      data: { pkg }, draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
+      data: { pkg, onGrab }, draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
     }));
-  }, [model, elementNodes]);
+  }, [model, elementNodes, onGrab]);
 
   const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
 
-  const edges = useMemo((): RelationEdge[] => {
-    if (!model) return [];
+  const visibleRelations = useMemo(() => {
     const shown = new Set(elementNodes.map((n) => n.id));
-    return model.relations
-      .filter((r) => shown.has(r.from) && shown.has(r.to))
-      .map((rel) => ({ id: `r${rel.index}`, type: 'relation', source: rel.from, target: rel.to, data: { rel } }));
+    return (model?.relations ?? []).filter((r) => r.hidden !== true && shown.has(r.from) && shown.has(r.to));
   }, [model, elementNodes]);
+
+  // Routed globally (ports are shared per box side); recomputed live while dragging.
+  const routes = useMemo(() => {
+    const rects = new Map<string, Rect>(elementNodes.map((n) => [n.id, { ...n.position, width: n.width!, height: n.height! }]));
+    return computeRoutes(rects, visibleRelations.map((r) => ({ key: `r${r.index}`, from: r.from, to: r.to })));
+  }, [elementNodes, visibleRelations]);
+
+  const edges = useMemo((): RelationEdge[] => visibleRelations.map((rel) => {
+    const id = `r${rel.index}`;
+    const highlight = hovered !== null && (rel.from === hovered || rel.to === hovered);
+    return {
+      id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight ? 1 : 0,
+      data: { rel, route: routes.get(id) ?? [], highlight },
+    };
+  }), [visibleRelations, routes, hovered, selectedEdge]);
+
+  // Editor cursor -> canvas selection: innermost element containing the cursor, else a relation.
+  const onCursor = useCallback((offset: number) => {
+    const m = modelRef.current;
+    if (!m) return;
+    const inside = (r: Range) => r.start <= offset && offset <= r.end;
+    const el = m.elements
+      .filter((e) => inside(e.range))
+      .sort((a, b) => a.range.end - a.range.start - (b.range.end - b.range.start))[0];
+    const rel = el ? undefined : m.relations.find((r) => inside(r.range));
+    setElementNodes((nds) => nds.map((n) => (n.selected === (n.id === el?.id) ? n : { ...n, selected: n.id === el?.id })));
+    setSelectedEdge(rel ? `r${rel.index}` : null);
+    setPopover(null);
+  }, []);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const own = changes.filter((c) => c.type !== 'add' && !c.id.startsWith('pkg:')) as NodeChange<ElementNode>[];
@@ -138,6 +174,35 @@ function Workspace() {
   const commitPositions = useCallback((positions: Record<string, [number, number]>) => {
     runEdit((text) => core.setPositions(text, positions));
   }, [runEdit]);
+
+  // Dragging a package tab moves every element in the package (and its subpackages) by the same
+  // delta, live, then commits all positions in one edit.
+  grabPackage.current = (pkg, e) => {
+    const m = modelRef.current;
+    if (!m || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const inPkg = new Set(m.elements.filter((el) => el.package === pkg || el.package?.startsWith(`${pkg}.`)).map((el) => el.id));
+    const start = new Map(nodesRef.current.filter((n) => inPkg.has(n.id)).map((n) => [n.id, n.position]));
+    const origin = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    let delta = { x: 0, y: 0 };
+    const move = (ev: PointerEvent) => {
+      const p = screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+      delta = { x: p.x - origin.x, y: p.y - origin.y };
+      setElementNodes((nds) => nds.map((n) => {
+        const s0 = start.get(n.id);
+        return s0 ? { ...n, position: { x: s0.x + delta.x, y: s0.y + delta.y } } : n;
+      }));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (!delta.x && !delta.y) return;
+      commitPositions(Object.fromEntries([...start].map(([id, p]) => [id, [Math.round(p.x + delta.x), Math.round(p.y + delta.y)]])));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
 
   const onNodeDragStop: OnNodeDrag<ElementNode | PackageNode> = useCallback((_event, _node, dragged) => {
     const moved = dragged.filter((n) => n.type === 'element');
@@ -182,7 +247,7 @@ function Workspace() {
       </header>
       <div className="split">
         <aside className="source-pane">
-          <Editor ref={editor} initial={fixture} onChange={onTextChange} />
+          <Editor ref={editor} initial={fixture} onChange={onTextChange} onCursor={onCursor} />
           <div className="diagnostics">
             {parseError && <div className="diag error">Parse failed: {parseError}</div>}
             {diagnostics.map((d, i) => (
@@ -202,14 +267,21 @@ function Workspace() {
             edgeTypes={edgeTypes}
             onNodesChange={onNodesChange}
             onNodeDragStop={onNodeDragStop}
-            onNodeClick={(_, n) => { if (n.type === 'element') select((n as ElementNode).data.el.range); }}
+            onNodeClick={(_, n) => {
+              setSelectedEdge(null);
+              if (n.type === 'element') select((n as ElementNode).data.el.range);
+            }}
+            onNodeMouseEnter={(_, n) => { if (n.type === 'element') setHovered(n.id); }}
+            onNodeMouseLeave={() => setHovered(null)}
             onEdgeClick={(e, edge) => {
               const rel = (edge as RelationEdge).data!.rel;
               select(rel.range);
+              setSelectedEdge(edge.id);
+              setElementNodes((nds) => nds.map((n) => (n.selected ? { ...n, selected: false } : n)));
               const box = canvas.current!.getBoundingClientRect();
               setPopover({ index: rel.index, x: e.clientX - box.left, y: e.clientY - box.top });
             }}
-            onPaneClick={() => setPopover(null)}
+            onPaneClick={() => { setPopover(null); setSelectedEdge(null); }}
             onConnectEnd={onConnectEnd}
             connectionMode={ConnectionMode.Loose}
             deleteKeyCode={null}

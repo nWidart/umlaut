@@ -12,13 +12,20 @@ interface Props {
   ref: Ref<EditorHandle>;
   initial: string;
   onChange(text: string): void;
+  /** Cursor moved by the user (not by `select`). Offset in UTF-16 code units. */
+  onCursor?(offset: number): void;
 }
 
-export function Editor({ ref, initial, onChange }: Props) {
+// Marks selections made by the canvas so they are not echoed back through onCursor.
+const CANVAS_SELECT = 'select.canvas';
+
+export function Editor({ ref, initial, onChange, onCursor }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onCursorRef = useRef(onCursor);
+  onCursorRef.current = onCursor;
 
   useEffect(() => {
     const v = new EditorView({
@@ -28,6 +35,13 @@ export function Editor({ ref, initial, onChange }: Props) {
         basicSetup,
         EditorView.updateListener.of((u) => {
           if (u.docChanged) onChangeRef.current(u.state.doc.toString());
+          if (u.selectionSet && !u.transactions.some((tr) => tr.isUserEvent(CANVAS_SELECT))) {
+            // A cursor in the indentation belongs to the statement on that line.
+            const head = u.state.selection.main.head;
+            const line = u.state.doc.lineAt(head);
+            const indent = line.text.length - line.text.trimStart().length;
+            onCursorRef.current?.(Math.max(head, line.from + Math.min(indent, line.text.length)));
+          }
         }),
       ],
     });
@@ -46,7 +60,7 @@ export function Editor({ ref, initial, onChange }: Props) {
     select: ({ start, end }) => {
       const len = view.current!.state.doc.length;
       const from = Math.min(start, len), to = Math.min(end, len);
-      view.current!.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+      view.current!.dispatch({ selection: { anchor: from, head: to }, effects: EditorView.scrollIntoView(from, { y: 'center' }), userEvent: CANVAS_SELECT });
     },
   }), []);
 

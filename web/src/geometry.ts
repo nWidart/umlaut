@@ -1,16 +1,29 @@
 // Deterministic node sizing (mirrored by styles.css) and package frame computation.
-import type { Element, Package } from './model';
+import type { Element, Member, Package } from './model';
 
 export const CHAR_W = 7.25; // 12px monospace advance
 export const LINE_H = 18;
 export const HEADER_H = 30;
 export const STEREO_H = 14;
-export const MEMBERS_PAD = 6; // top + bottom padding of the member compartment, each
+export const COMP_PAD = 4; // top + bottom padding of each member compartment
 export const PKG_PAD = 14;
 export const PKG_TAB = 26;
 
 export type Size = { width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
+
+const SEPARATOR = /^(--|\.\.|==|__)/;
+export const isSeparator = (m: Member) => SEPARATOR.test(m.text);
+
+/** Member compartments: source order when the class has explicit separators, otherwise
+ *  fields then methods (a member with `(` is a method), as PlantUML draws them. */
+export function compartments(el: Element): Member[][] {
+  if (el.members.some(isSeparator)) return [el.members];
+  return [el.members.filter((m) => !m.text.includes('(')), el.members.filter((m) => m.text.includes('('))];
+}
+
+/** Height of compartment `i`; later compartments add their 1px divider. */
+export const compartmentHeight = (members: Member[], i: number) => members.length * LINE_H + 2 * COMP_PAD + (i > 0 ? 1 : 0);
 
 export const stereoText = (el: Element) => (el.stereotypes.length ? `«${el.stereotypes.join(', ')}»` : '');
 
@@ -24,7 +37,7 @@ export function elementSize(el: Element): Size {
   const chars = Math.max(title, stereoText(el).length, ...el.members.map((m) => m.text.length));
   return {
     width: Math.max(110, Math.ceil(chars * CHAR_W + 26)),
-    height: HEADER_H + (el.stereotypes.length ? STEREO_H : 0) + el.members.length * LINE_H + 2 * MEMBERS_PAD,
+    height: HEADER_H + (el.stereotypes.length ? STEREO_H : 0) + compartments(el).reduce((h, ms, i) => h + compartmentHeight(ms, i), 0),
   };
 }
 

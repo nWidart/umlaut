@@ -1,9 +1,10 @@
+import type { PointerEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { Element, ElementKind, Package } from './model';
-import { stereoText } from './geometry';
+import { compartmentHeight, compartments, stereoText } from './geometry';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
-export type PackageNode = Node<{ pkg: Package }, 'package'>;
+export type PackageNode = Node<{ pkg: Package; onGrab(pkg: string, e: PointerEvent): void }, 'package'>;
 
 const BADGES: Partial<Record<ElementKind, [string, string]>> = {
   class: ['C', '#add1b2'],
@@ -56,26 +57,31 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>
-      <div className="uml-members">
-        {el.members.map((m, i) => {
-          const sep = m.text.match(SEPARATOR);
-          return sep ? (
-            <div key={i} className={`uml-sep sep-${sep[1][0] === '.' ? 'dot' : sep[1][0] === '=' ? 'double' : 'line'}`}>
-              {sep[2] && <span>{sep[2].trim()}</span>}
-            </div>
-          ) : (
-            <div key={i} className="uml-member">{m.text}</div>
-          );
-        })}
-      </div>
+      {compartments(el).map((members, ci) => (
+        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members, ci) }}>
+          {members.map((m, i) => {
+            const sep = m.text.match(SEPARATOR);
+            return sep ? (
+              <div key={i} className={`uml-sep sep-${sep[1][0] === '.' ? 'dot' : sep[1][0] === '=' ? 'double' : 'line'}`}>
+                {sep[2] && <span>{sep[2].trim()}</span>}
+              </div>
+            ) : (
+              <div key={i} className="uml-member">{m.text}</div>
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 }
 
-export function PackageNodeView({ data: { pkg }, width, height }: NodeProps<PackageNode>) {
+export function PackageNodeView({ data: { pkg, onGrab }, width, height }: NodeProps<PackageNode>) {
   return (
     <div className="uml-package" style={{ width, height }}>
-      <div className="uml-package-tab">{pkg.name}</div>
+      {/* The tab is the drag grip: frames themselves let clicks through to the pane and edges. */}
+      <div className="uml-package-tab nopan nodrag" title={`Drag to move ${pkg.id}`} onPointerDown={(e) => onGrab(pkg.id, e)}>
+        {pkg.name}
+      </div>
     </div>
   );
 }

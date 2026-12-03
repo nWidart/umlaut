@@ -1,67 +1,47 @@
-import { BaseEdge, EdgeLabelRenderer, useInternalNode, type Edge, type EdgeProps, type InternalNode } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react';
 import type { Head, Relation } from './model';
+import { midpoint, roundedPath, type Pt } from './routing';
 
-export type RelationEdge = Edge<{ rel: Relation }, 'relation'>;
-
-type Pt = { x: number; y: number };
-
-function rectOf(n: InternalNode) {
-  const { x, y } = n.internals.positionAbsolute;
-  return { x, y, w: n.measured.width ?? n.width ?? 0, h: n.measured.height ?? n.height ?? 0 };
-}
-
-// Point where the segment from the rect's center toward `to` crosses the rect border.
-function borderPoint(r: { x: number; y: number; w: number; h: number }, to: Pt): Pt {
-  const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-  const dx = to.x - cx, dy = to.y - cy;
-  if (!dx && !dy) return { x: cx, y: cy };
-  const s = Math.min(dx ? r.w / 2 / Math.abs(dx) : Infinity, dy ? r.h / 2 / Math.abs(dy) : Infinity);
-  return { x: cx + dx * s, y: cy + dy * s };
-}
+export type RelationEdge = Edge<{ rel: Relation; route: Pt[]; highlight: boolean }, 'relation'>;
 
 const marker = (h: Head) => (h === 'none' ? undefined : `url(#uml-${h})`);
 
-export function RelationEdgeView({ id, source, target, data, selected }: EdgeProps<RelationEdge>) {
-  const s = useInternalNode(source);
-  const t = useInternalNode(target);
-  if (!s || !t || !data) return null;
-  const { rel } = data;
-  const a = rectOf(s), b = rectOf(t);
-  let path: string, p1: Pt, p2: Pt;
-  if (source === target) {
-    p1 = { x: a.x + a.w, y: a.y + a.h * 0.3 };
-    p2 = { x: a.x + a.w * 0.7, y: a.y };
-    path = `M${p1.x},${p1.y} C${p1.x + 50},${p1.y} ${p2.x},${p2.y - 50} ${p2.x},${p2.y}`;
-  } else {
-    p1 = borderPoint(a, { x: b.x + b.w / 2, y: b.y + b.h / 2 });
-    p2 = borderPoint(b, { x: a.x + a.w / 2, y: a.y + a.h / 2 });
-    path = `M${p1.x},${p1.y} L${p2.x},${p2.y}`;
-  }
-  const len = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
-  const ux = (p2.x - p1.x) / len, uy = (p2.y - p1.y) / len;
-  // Cardinalities sit 22px in from each end, nudged off the line.
-  const card = (p: Pt, dir: number): Pt => ({ x: p.x + dir * ux * 22 - uy * 12, y: p.y + dir * uy * 22 + ux * 12 });
-  const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+/** Label position `inset` px along the segment starting at `p` toward `q`, nudged to the side. */
+function nearEnd(p: Pt, q: Pt): Pt {
+  const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+  const ux = (q.x - p.x) / len, uy = (q.y - p.y) / len;
+  return { x: p.x + ux * 20 - uy * 12, y: p.y + uy * 20 + ux * 12 };
+}
+
+export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>) {
+  if (!data || data.route.length < 2) return null;
+  const { rel, route, highlight } = data;
+  const n = route.length;
   const label = (text: string, p: Pt, cls: string) => (
     <div className={`uml-edge-label ${cls}`} style={{ transform: `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)` }}>
       {text}
     </div>
   );
+  const active = selected || highlight;
   return (
     <>
       <BaseEdge
         id={id}
-        path={path}
+        path={roundedPath(route)}
         markerStart={marker(rel.leftHead)}
         markerEnd={marker(rel.rightHead)}
         interactionWidth={14}
-        style={{ strokeDasharray: rel.dashed ? '6 4' : undefined, stroke: selected ? 'var(--accent)' : 'var(--edge)', strokeWidth: selected ? 2 : 1.25 }}
+        style={{
+          strokeDasharray: rel.dashed ? '6 4' : undefined,
+          stroke: active ? 'var(--accent)' : 'var(--edge)',
+          strokeWidth: selected ? 2 : highlight ? 1.75 : 1.25,
+        }}
       />
       {(rel.label || rel.fromCard || rel.toCard) && (
         <EdgeLabelRenderer>
-          {rel.label && label(rel.label, mid, 'main')}
-          {rel.fromCard && label(rel.fromCard, card(p1, 1), 'card')}
-          {rel.toCard && label(rel.toCard, card(p2, -1), 'card')}
+          {rel.label && label(rel.label, midpoint(route), 'main')}
+          {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'card')}
+          {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'card')}
         </EdgeLabelRenderer>
       )}
     </>
