@@ -1,12 +1,17 @@
-import type { CSSProperties, MouseEvent, PointerEvent } from 'react';
-import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
+import { useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { Handle, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
+import * as core from './core';
 import type { Element, Package } from './model';
 import { compartmentHeight, compartments, italicName, stereoText } from './geometry';
 import { FolderIcon, KIND_LABELS, KindIcon, kindColor } from './icons';
 import { InlineName, useNaming } from './InlineName';
-import { useInteraction } from './interaction';
+import { useInteraction, type InlineTarget, type Selection } from './interaction';
+import { VISIBILITY, join, visibilityOf } from './names';
+import { TextInput } from './TextInput';
+import type { Step } from './textEdits';
 
-export type ElementNode = Node<{ el: Element }, 'element'>;
+/** `editing`: the part of this class edited in place, if any. */
+export type ElementNode = Node<{ el: Element; editing?: InlineTarget }, 'element'>;
 export type PackageNode = Node<{
   pkg: Package;
   label: string;
@@ -37,11 +42,11 @@ export const segmentAt = (target: EventTarget | null, fallback: string) =>
 /** A separator member line: its style, label and closing style. */
 export const SEPARATOR = /^(--|\.\.|==|__)(.*?)(--|\.\.|==|__)?$/;
 
-export const VISIBILITY: Record<string, string> = { '+': 'public', '-': 'private', '#': 'protected', '~': 'package' };
+export { VISIBILITY };
 
 /** A member line split into visibility, name and `: Type`; together exactly the line's text. */
 export function memberParts(text: string): { vis: string; name: string; type: string } {
-  const vis = VISIBILITY[text[0]] ? text[0] : '';
+  const vis = visibilityOf(text);
   const rest = text.slice(vis.length);
   // The type follows the parameter list of a method, or the first colon of a field.
   const first = rest.indexOf(':'), paren = rest.indexOf('(');
@@ -83,8 +88,76 @@ const stop = (e: MouseEvent) => e.stopPropagation();
  *  (it never wraps otherwise). */
 const withBreaks = (name: string) => name.split(/(?<=[a-z0-9])(?=[A-Z])/).flatMap((w, i) => (i ? [<wbr key={i} />, w] : [w]));
 
-export function ElementNodeView({ data: { el }, width, height, selected, isConnectable }: NodeProps<ElementNode>) {
-  const { openEditor, openKindMenu } = useInteraction();
+/**
+ * A field over part of a class on the canvas (its name, a member, a member to add). Enter writes
+ * it as one undoable edit, unless the core refuses it: the reason shows under the class. Escape
+ * cancels; leaving the field writes it too, or drops what the core refuses. `keepOpen`: after
+ * Enter the field empties for the next one instead of closing. `floating`: the field is already in
+ * a toolbar over the canvas, so the reason shows right under it.
+ */
+export function InlineField({ initial, label, placeholder, className, steps, select, keepOpen, floating }: {
+  initial: string;
+  label: string;
+  placeholder?: string;
+  className: string;
+  /** The edit that writes `text`. */
+  steps(text: string): Step[];
+  /** What to select after writing `text` (when the edit renames the element). */
+  select?(text: string): Selection;
+  keepOpen?: boolean;
+  floating?: boolean;
+}) {
+  const { check, commit, stopInline } = useInteraction();
+  const [text, setText] = useState(initial);
+  const closed = useRef(false);
+  const value = text.trim();
+  const changed = value !== initial;
+  // A dry run per keystroke, not per render.
+  const error = useMemo(() => (changed ? check(steps(value)) : null), [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  const write = () => commit(steps(value), select?.(value)) === null;
+  const close = (save: boolean) => {
+    if (closed.current) return;
+    closed.current = true;
+    if (save && changed) write();
+    stopInline();
+  };
+  return (
+    <>
+      <TextInput
+        className={`uml-inline nodrag nopan ${className}`}
+        aria-label={label}
+        aria-invalid={!!error}
+        placeholder={placeholder}
+        spellCheck={false}
+        autoFocus
+        value={text}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setText(e.target.value)}
+        onDoubleClick={stop}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            close(false);
+          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (error) return;
+            if (!keepOpen || !changed) return close(true);
+            if (write()) setText('');
+          }
+        }}
+        onBlur={() => close(true)}
+      />
+      {error && (floating ? <div className="inline-error" role="alert">{error}</div> : (
+        <NodeToolbar isVisible position={Position.Bottom} offset={6}>
+          <div className="inline-error" role="alert">{error}</div>
+        </NodeToolbar>
+      ))}
+    </>
+  );
+}
+
+export function ElementNodeView({ data: { el, editing }, width, height, selected, isConnectable }: NodeProps<ElementNode>) {
+  const { openEditor, openKindMenu, startInline } = useInteraction();
   const naming = useNaming().id === el.id;
   if (el.kind === 'note') {
     return (
@@ -104,8 +177,16 @@ export function ElementNodeView({ data: { el }, width, height, selected, isConne
     <div
       className={`uml-class${selected ? ' selected' : ''}${el.declared ? '' : ' implicit'}`}
       style={{ width, height, '--kind': kindColor(el.kind) } as CSSProperties}
-      title="Double-click to edit"
-      onDoubleClick={(e) => { stop(e); openEditor(el.id); }}
+      title="Double-click a name or member to edit it here, elsewhere to edit in the inspector"
+      // The name and each member are edited in place; the rest of the box opens the inspector.
+      onDoubleClick={(e) => {
+        stop(e);
+        const t = e.target as HTMLElement;
+        const member = t.closest<HTMLElement>('[data-member]');
+        if (t.closest('.uml-name')) startInline({ id: el.id, part: 'name' });
+        else if (member && el.declared) startInline({ id: el.id, part: 'member', index: Number(member.dataset.member) });
+        else openEditor(el.id);
+      }}
     >
       <Handles />
       <div className="uml-header">
@@ -121,7 +202,17 @@ export function ElementNodeView({ data: { el }, width, height, selected, isConne
           >
             <KindIcon kind={el.kind} />
           </button>
-          {naming ? <InlineName name={el.name} /> : <span className={italicName(el) ? 'uml-name italic' : 'uml-name'}>{withBreaks(el.name)}</span>}
+          {naming ? <InlineName name={el.name} /> : editing?.part === 'name' ? (
+            <InlineField
+              className="uml-inline-name"
+              label="Name"
+              initial={el.name}
+              steps={(name) => [(t) => core.renameElement(t, el.id, name)]}
+              select={(name) => ({ element: join(el.package, name) })}
+            />
+          ) : (
+            <span className={italicName(el) ? 'uml-name italic' : 'uml-name'}>{withBreaks(el.name)}</span>
+          )}
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>
@@ -134,8 +225,18 @@ export function ElementNodeView({ data: { el }, width, height, selected, isConne
               <div key={index} className={`uml-sep sep-${sep[1][0] === '.' ? 'dot' : sep[1][0] === '=' ? 'double' : 'line'}`}>
                 {sep[2] && <span>{sep[2].trim()}</span>}
               </div>
+            ) : editing?.part === 'member' && editing.index === index ? (
+              <div key={index} className="uml-member">
+                <InlineField
+                  className="uml-inline-member"
+                  label={`Member ${index + 1}`}
+                  initial={m.text}
+                  // Emptied, the member is deleted.
+                  steps={(text) => [(t) => core.setMember(t, el.id, index, text)]}
+                />
+              </div>
             ) : (
-              <div key={index} className="uml-member"><MemberText text={m.text} /></div>
+              <div key={index} className="uml-member" data-member={index}><MemberText text={m.text} /></div>
             );
           })}
         </div>

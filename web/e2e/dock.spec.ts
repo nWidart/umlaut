@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, nameField, nameNew, node, open, overlaps, P, relationKey, source, test } from './helpers';
+import { center, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, inspector, nameField, nameNew, node, open, overlaps, P, relationKey, source, test } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
@@ -14,17 +14,6 @@ async function select(page: Page, id: string, modifiers: ('ControlOrMeta')[] = [
   const h = node(page, id).locator('.uml-header');
   const b = (await h.boundingBox())!;
   await h.click({ position: { x: b.width - 8, y: b.height / 2 }, modifiers });
-}
-
-/** Closes the open dialog and waits until the app has seen it close. */
-async function closeDialog(page: Page) {
-  await page.keyboard.press('Escape');
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  // A note created attached starts with changes, so closing asks first.
-  const discard = dialog(page).getByRole('button', { name: 'Discard', exact: true });
-  if (await discard.isVisible()) await discard.click();
-  await expect(dialog(page)).toHaveCount(0);
-  await page.evaluate(() => new Promise(requestAnimationFrame));
 }
 
 const KINDS = [
@@ -99,7 +88,8 @@ test('dock buttons show labels on a wide canvas and only icons on a narrow one',
   const label = dockButton(page, 'Interface').locator('.dock-label');
   await expect(label).toBeVisible();
   await expect(dockButton(page, 'Interface')).toHaveAttribute('title', 'Interface (I)');
-  // A laptop window with the source open still has room for labels.
+  // A laptop window with the source open (and the inspector hidden) still has room for labels.
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await page.setViewportSize({ width: 1360, height: 800 });
   await expect.poll(async () => (await page.locator('.canvas').boundingBox())!.width).toBeLessThan(800);
   await expect(label).toBeVisible();
@@ -153,34 +143,34 @@ test('More types opens a menu of the other kinds; the pick joins the dock', asyn
 test('the dock’s Note attaches to the one selected class, otherwise floats, clear of others at its final size', async ({ page }) => {
   await open(page, "@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 370 0\n@enduml\n");
   await dockButton(page, 'Note').click();
-  await expect(dialog(page).locator('h1')).toHaveText('New note');
-  await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveCount(0);
-  await closeDialog(page);
+  await expectSource(page, 'note "New note" as N1\n');
+  await expect(inspector(page).getByLabel('Text', { exact: true })).toBeFocused();
+  await expect(inspector(page).getByLabel('Attached to', { exact: true })).toHaveCount(0);
 
   const h = await header(page, 'A');
   await page.mouse.click(h.x, h.y);
   await dockButton(page, 'Note on A').click();
-  await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
-  await dialog(page).getByLabel('Text', { exact: true }).fill('Authorizes the payment before the order is confirmed.');
-  await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(dialog(page)).toHaveCount(0);
+  await expect(inspector(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
+  await expectSource(page, 'note right of A : New note\n');
   expect(overlaps((await node(page, '__note1').boundingBox())!, (await node(page, 'B').boundingBox())!), 'note over B').toBe(false);
 });
 
 test('the dock’s Package creates an empty package, or wraps the selection', async ({ page }) => {
   await open(page, AB);
   await dockButton(page, 'Package').click();
-  await expect(dialog(page).locator('h1')).toHaveText('New package');
-  await closeDialog(page);
+  await expectSource(page, 'package newpackage {\n}\n');
+  await expect(inspector(page).getByLabel('Name', { exact: true })).toBeFocused();
 
   await select(page, 'A');
   await select(page, 'B', ['ControlOrMeta']);
-  const wrap = dockButton(page, 'Wrap 2 in new package…');
+  const wrap = dockButton(page, 'Wrap 2 in new package');
   await expect(wrap.locator('.dock-label')).toHaveText('Wrap');
   await expect(wrap.locator('.count-badge')).toHaveText('2');
   await expect(wrap).toHaveClass(/\bon\b/);
   await wrap.click();
-  await expect(dialog(page).locator('h1')).toHaveText('New package with 2 classes');
+  await expect(node(page, 'newpackage2.A')).toBeVisible();
+  await expect(node(page, 'newpackage2.B')).toBeVisible();
+  await expect(inspector(page).getByRole('heading')).toHaveText('newpackage2');
 });
 
 test('Package and P explain why a selection with only-referenced classes is not wrapped', async ({ page }) => {
@@ -191,12 +181,10 @@ test('Package and P explain why a selection with only-referenced classes is not 
   const toast = page.locator('.toast');
   await page.keyboard.press('p');
   await expect(toast).toHaveText('B is only referenced, not declared. Declare it to wrap it in a package, or clear the selection for an empty package.');
-  await expect(dialog(page)).toHaveCount(0);
 
   await expect(toast).toHaveCount(0, { timeout: 6000 });
   await dockButton(page, 'Package').click();
   await expect(toast).toContainText('B is only referenced');
-  await expect(dialog(page)).toHaveCount(0);
   await expectNotInSource(page, 'package');
 });
 
@@ -209,22 +197,25 @@ test('single keys create elements, notes and packages', async ({ page }) => {
     await page.keyboard.press('Escape'); // keeps the name
     await page.keyboard.press('Escape'); // clears the selection
   }
-  // Focus leaves the last new class: a closing dialog hands focus back to it, which selects it.
+  // Focus leaves the last new class, which would otherwise take it back and select it.
   const at = await emptyCanvas(page);
   await page.mouse.click(at.x, at.y);
-  for (const [key, title] of [['n', 'New note'], ['p', 'New package']]) {
+  for (const [key, field, value] of [['n', 'Text', 'New note'], ['p', 'Name', 'newpackage']]) {
     await page.keyboard.press(key);
-    await expect(dialog(page).locator('h1')).toHaveText(title);
-    await closeDialog(page);
+    await expect(inspector(page).getByLabel(field, { exact: true })).toBeFocused();
+    await expect(inspector(page).getByLabel(field, { exact: true })).toHaveValue(value);
+    await page.keyboard.press('Escape'); // leaves the field
+    await page.keyboard.press('Escape'); // clears the selection
   }
+  await expectSource(page, 'note "New note" as N1\n', 'package newpackage {\n}\n');
   // With a class selected, N attaches the note and P wraps the class.
   await select(page, 'A');
   await page.keyboard.press('n');
-  await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
-  await closeDialog(page);
+  await expect(inspector(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
+  await page.keyboard.press('Escape');
+  await select(page, 'A');
   await page.keyboard.press('p');
-  await expect(dialog(page).locator('h1')).toHaveText('New package with 1 class');
-  await closeDialog(page);
+  await expect(node(page, 'newpackage2.A')).toBeVisible();
 
   // Not while typing in the source, nor with ⌘ / Ctrl.
   const count = () => page.evaluate(() => window.__umlaut.model()!.elements.length);
@@ -307,8 +298,9 @@ test('zoomed out below 50%, cards show only their names at a fixed size on scree
   await expect(page.locator('.canvas')).toHaveClass(/\bfar\b/);
   await expect(members).toBeHidden();
   for (const l of await labels.all()) await expect(l).toBeHidden();
-  const zoom = parseInt((await zoomLevel(page).textContent())!) / 100;
-  await expect.poll(async () => parseFloat(await name.evaluate((e) => getComputedStyle(e).fontSize)) * zoom).toBeCloseTo(10.5, 0);
+  // Read together: the zoom-out animates on after the last click.
+  const zoom = () => page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform).a);
+  await expect.poll(async () => parseFloat(await name.evaluate((e) => getComputedStyle(e).fontSize)) * await zoom()).toBeCloseTo(10.5, 0);
   expect(await geometry()).toEqual(before);
   // Names that would overlap a more connected one are hidden, shown again on hover.
   const hiddenNames = () => page.evaluate(() => [...document.querySelectorAll('.uml-name')].filter((e) => getComputedStyle(e).visibility === 'hidden').length);
@@ -329,7 +321,7 @@ test('zoomed out below 50%, cards show only their names at a fixed size on scree
 });
 
 test('the hint pill shows during a connection and on a selected edge, above the dock', async ({ page }) => {
-  await open(page);
+  await open(page, HARBOR, { inspector: false }); // a canvas wide enough for close-up cards
   await expect(hint(page)).toHaveCount(0);
 
   const fromNode = node(page, `${P}.gateway.TerminalBerthService`);
@@ -341,6 +333,7 @@ test('the hint pill shows during a connection and on a selected edge, above the 
   await expect(hint(page)).toContainText('Release on a class to connect');
   await page.mouse.up();
   await expect(hint(page)).toHaveCount(0);
+  await page.keyboard.press('Escape'); // released on empty canvas: no new element
 
   const p = await edgePoint(page, await relationKey(page, 'CrateRepository', 'CrateService'));
   await page.mouse.click(p.x, p.y);

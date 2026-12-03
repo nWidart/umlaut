@@ -5,7 +5,7 @@
 import type { XYPosition } from '@xyflow/react';
 import type { MenuItem } from './ContextMenu';
 import * as core from './core';
-import { ELEMENT_KINDS, shortName } from './EditorDialog';
+import { ELEMENT_KINDS, shortName, within } from './names';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
 import { BACKGROUNDS, SCALES, type ExportOptions } from './exportImage';
 import { FOCUS_STEPS } from './focus';
@@ -19,10 +19,11 @@ export const isMac = typeof navigator !== 'undefined' && navigator.platform.star
 
 /** Whether keys pressed at `t` are meant for the canvas: focus on it (a node, the dock) or nowhere. */
 const onCanvas = (t: EventTarget | null) => t === document.body || (t instanceof HTMLElement && !!t.closest('.canvas'));
+const NOT_TEXT = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
 
 /** Whether keys typed at `t` go into a text field. */
 export const isTyping = (t: EventTarget | null) =>
-  t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+  t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'TEXTAREA' || (t instanceof HTMLInputElement && !NOT_TEXT.has(t.type)));
 
 /** What the app can do, implemented in App.tsx. Actions call these; they never edit text themselves. */
 export interface AppCommands extends Interaction {
@@ -30,7 +31,8 @@ export interface AppCommands extends Interaction {
   runEdit(steps: Step | Step[]): Model | null;
   /** Creates an element at `at`, or in a free spot, and opens the name field on its node. */
   newElement(kind: ElementKind, at: CanvasPoint | null): void;
-  /** Opens the note editor to create a note at `at` (or mid-view), attached to `attachTo` if given. */
+  /** Creates a note at `at` (or in a free spot), attached to `attachTo` if given, and shows its
+   *  text in the inspector. */
   newNote(at: CanvasPoint | null, attachTo?: string): void;
   deleteElements(ids: string[]): void;
   selectAll(): void;
@@ -62,13 +64,14 @@ export interface AppCommands extends Interaction {
   stepFocus(): void;
   toggleMinimap(): void;
   toggleSource(): void;
+  toggleInspector(): void;
   undo(): void;
   redo(): void;
   clearSelection(): void;
   openPalette(): void;
-  /** Opens the package dialog for a new, empty package at `at`, or in the middle of the view. */
+  /** Creates an empty package at `at`, or in a free spot, and shows its name in the inspector. */
   newPackage(at: CanvasPoint | null): void;
-  /** Opens the package dialog for a new package holding these elements. */
+  /** Creates a package holding these elements and shows its name in the inspector. */
   wrapInPackage(ids: string[]): void;
   editPackage(id: string): void;
   movePackage(id: string, target: string | null): void;
@@ -139,6 +142,7 @@ export interface ActionContext {
    *  the selection is cleared. */
   focus: number;
   minimap: boolean;
+  inspectorShown: boolean;
   history: { undo: boolean; redo: boolean };
   /** Element ids copied with ⌘C. */
   clipboard: string[];
@@ -288,8 +292,6 @@ const moveToActions = (c: ActionContext): Action[] => {
   }));
 };
 
-/** `id` is `pkg` itself or something inside it. */
-const within = (id: string, pkg: string) => id === pkg || id.startsWith(`${pkg}.`);
 const isEmptyPackage = (c: ActionContext, pkg: Package) => !c.model?.elements.some((e) => e.package && within(e.package, pkg.id));
 
 const packageMoveActions = (c: ActionContext): Action[] => {
@@ -319,7 +321,7 @@ export const ACTIONS: ActionSource[] = [
   },
   {
     id: 'relation.edit', group: 'Relation', keys: ['Enter', 'F2'],
-    label: (c) => (c.relation && isNoteLink(c.relation) ? 'Edit note…' : 'Edit…'),
+    label: (c) => (c.relation && isNoteLink(c.relation) ? 'Edit note' : 'Edit in inspector'),
     enabled: (c) => !!c.relation,
     run: (c) => c.app.openRelationEditor(c.relation!.key),
   },
@@ -342,7 +344,7 @@ export const ACTIONS: ActionSource[] = [
 
   // Note actions come before class ones: with a note selected, its Enter / ⌫ win.
   {
-    id: 'note.edit', group: 'Note', label: 'Edit…', keys: ['Enter', 'F2'], hint: 'double-click',
+    id: 'note.edit', group: 'Note', label: 'Edit text', keys: ['Enter', 'F2'],
     enabled: (c) => !!oneNote(c),
     run: (c) => c.app.openEditor(one(c)!.id),
   },
@@ -358,9 +360,20 @@ export const ACTIONS: ActionSource[] = [
   },
 
   {
-    id: 'class.edit', group: 'Class', label: 'Edit…', keys: ['Enter', 'F2'],
+    id: 'class.rename', group: 'Class', label: 'Rename', keys: ['Enter', 'F2'],
+    enabled: (c) => !!oneClass(c),
+    run: (c) => c.app.startInline({ id: one(c)!.id, part: 'name' }),
+  },
+  {
+    id: 'class.inspect', group: 'Class', label: 'Edit in inspector', hint: 'double-click',
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.openEditor(one(c)!.id),
+  },
+  {
+    id: 'class.addMember', group: 'Class', keys: ['M'],
+    label: (c) => (one(c)?.kind === 'enum' ? 'Add value' : 'Add member'),
+    enabled: (c) => !!oneClass(c)?.declared,
+    run: (c) => c.app.startInline({ id: one(c)!.id, part: 'new-member' }),
   },
   {
     id: 'class.connect', group: 'Class', label: 'Connect to…', keys: ['R'],
@@ -369,14 +382,14 @@ export const ACTIONS: ActionSource[] = [
   },
   {
     // Before note.new: with one class selected, N attaches the new note to it.
-    id: 'class.addNote', group: 'Class', label: 'Add note…', icon: 'note', keys: ['N'],
+    id: 'class.addNote', group: 'Class', label: 'Add note', icon: 'note', keys: ['N'],
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.newNote(null, one(c)!.id),
   },
   {
     // Before package.create: with elements selected, P wraps them.
     id: 'package.wrap', group: 'Class', keys: ['P'],
-    label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package…` : 'Wrap in new package…'),
+    label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package` : 'Wrap in new package'),
     enabled: (c) => c.elements.length > 0 && c.elements.every((e) => e.declared),
     run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
   },
@@ -406,7 +419,7 @@ export const ACTIONS: ActionSource[] = [
   moveToActions,
 
   {
-    id: 'package.edit', group: 'Package', label: 'Rename or move…', keys: ['Enter', 'F2'],
+    id: 'package.edit', group: 'Package', label: 'Rename or move', keys: ['Enter', 'F2'],
     enabled: (c) => !!c.package && !c.elements.length && !c.relation,
     run: (c) => c.app.editPackage(c.package!.id),
   },
@@ -432,7 +445,7 @@ export const ACTIONS: ActionSource[] = [
   },
   {
     id: 'package.create', group: 'Diagram', icon: 'package', keys: ['P'],
-    label: (c) => `New package${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}…`,
+    label: (c) => `New package${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
     enabled: (c) => c.model !== null,
     // From the dock, the P key or the palette with a selection that package.wrap refuses (some
     // elements are only referenced): explain why instead of creating an unrelated empty package.
@@ -461,6 +474,11 @@ export const ACTIONS: ActionSource[] = [
   },
   ...goTowardActions,
   ...walkActions,
+  {
+    id: 'view.toggleInspector', group: 'View', keys: ['Mod+I'], whileTyping: true,
+    label: (c) => (c.inspectorShown ? 'Hide inspector' : 'Show inspector'),
+    run: (c) => c.app.toggleInspector(),
+  },
   {
     id: 'selection.clear', group: 'Selection', label: 'Clear selection', keys: ['Escape'],
     enabled: (c) => c.elements.length > 0 || !!c.relation || !!c.package,
@@ -580,11 +598,13 @@ export const MENUS = {
   canvas: [
     ...COMMON_KINDS.map((k) => `diagram.new.${k}`),
     { label: 'More types', items: MORE_KINDS.map(([k]) => `diagram.new.${k}`) },
-    'note.new', 'package.create', '-', 'edit.paste', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource',
+    'note.new', 'package.create', '-', 'edit.paste', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource', 'view.toggleInspector',
   ],
   classKind: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`),
   class: [
-    'class.edit',
+    'class.rename',
+    'class.inspect',
+    'class.addMember',
     { label: 'Kind', items: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`) },
     { label: 'Move to', items: (c) => moveToActions(c).map((a, i) => (i === 0 ? [a.id, '-'] : [a.id])).flat() },
     'class.addNote',

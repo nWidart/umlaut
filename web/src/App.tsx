@@ -5,46 +5,43 @@ import {
 } from '@xyflow/react';
 import { MENUS, actionForKey, actionById, exportScope, scopeSubject, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat, type ExportScope } from './actions';
 import { CanvasDock } from './CanvasDock';
-import { ClassDialog, type DialogRequest } from './ClassDialog';
+import { ClassBar } from './ClassBar';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
 import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
-import { NoteDialog, type NoteRequest } from './NoteDialog';
-import { PackageDialog, commonPackage, parentOf, within, type PackageDialogRequest } from './PackageDialog';
+import { Inspector, InspectorRail, selectionKey, useInspector, type FocusRequest } from './Inspector';
 import { QuickCreate, type QuickCreateRequest } from './QuickCreate';
-import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
-import { ELEMENT_KINDS, elementLabel, join, shortName } from './EditorDialog';
 import { FAR_ZOOM, LabelCulling, ZoomVar } from './farZoom';
 import { FOCUS_STEPS, focusDistances, packagesHolding } from './focus';
 import type { Host } from './host';
 import { MarkerDefs, RELATION_NAMES, connectionLine, edgeTypes, isClause, isNoteLink, relationSentence, sentenceText, type RelationEdge } from './edges';
 import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
-  type Direction, type PackageFrame, type Place, type Rect, type Size,
+  type Direction, type PackageFrame, type Place, type Rect, type Size, placed,
 } from './geometry';
 import { BackIcon, Chevron, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
 import { renderPng, renderSvg, type ExportOptions, type Scene } from './exportImage';
-import { InteractionContext, type Interaction } from './interaction';
-import { NAME_CHAR } from './library';
+import { InteractionContext, type InlineTarget, type Interaction, type SelectionTarget } from './interaction';
+import { NAME_CHAR, displayName } from './library';
 import { LibraryPage } from './LibraryPage';
-import { displayName } from './library';
 import { elkLayout } from './layout';
-import type { Element, ElementKind, Model, Package, Range, RelationKind } from './model';
+import type { Element, ElementKind, Model, Package, Range, RelationKind, TextEdit } from './model';
+import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { midpoint, type RouteInput } from './routing';
-import { Splitter, ViewTabs, useSourcePane } from './Splitter';
+import { Splitter, ViewTabs, paneLayout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { useTheme } from './theme';
 import { useToast } from './toast';
 import { useRoutes } from './useRoutes';
 import { RelationIds, type RelationRef } from './relationIds';
-import { diffEdit, sequence, type Step } from './textEdits';
+import { diffEdit, errorMessage, mapThrough, reason, sequence, type Step } from './textEdits';
 import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
@@ -109,15 +106,25 @@ function refusal(attempt: () => unknown): string | null {
   }
 }
 
-/** A step that moves the new box `id` to the spot `place` gives for its final size: none without `place`. */
-const placed = (id: string, place?: Place): Step[] => (place ? [(t) => {
-  const el = core.parse(t).elements.find((e) => e.id === id);
-  return el ? core.setPositions(t, { [id]: place(elementSize(el)) }) : [];
-}] : []);
-
 /** Moves focus out of a text field (the source editor), so the canvas shortcuts work. */
 function blurEditor() {
   if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
+}
+
+/** Layout places (`fallback`) of the elements an edit renamed, moved to their new ids: an
+ *  element's declaration is found again where the edit moved its start. */
+function carryPlaces(fallback: Positions, before: Model, after: Model, batches: TextEdit[][]): Positions {
+  const at = new Map(after.elements.map((e) => [e.range.start, e]));
+  let next = fallback;
+  for (const el of before.elements) {
+    const place = fallback.get(el.id);
+    if (!place || el.position) continue;
+    const moved = at.get(mapThrough(batches, el.range.start));
+    if (!moved || moved.id === el.id || moved.position || next.has(moved.id)) continue;
+    if (next === fallback) next = new Map(fallback);
+    next.set(moved.id, place);
+  }
+  return next;
 }
 
 /** The element named `symbol`, else the first with a member that mentions it, with the range to
@@ -163,10 +170,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const [elementNodes, setElementNodes] = useState<ElementNode[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<DialogRequest | null>(null);
-  const [relationDialog, setRelationDialog] = useState<string | null>(null);
-  const [noteDialog, setNoteDialog] = useState<NoteRequest | null>(null);
-  const [packageDialog, setPackageDialog] = useState<PackageDialogRequest | null>(null);
+  /** Part of an existing class edited in place on the canvas. */
+  const [inline, setInline] = useState<InlineTarget | null>(null);
+  /** Inspector field to move the keyboard to once it is shown. */
+  const [focusReq, setFocusReq] = useState<FocusRequest | null>(null);
   const [selectedPkg, setSelectedPkg] = useState<string | null>(null);
   /** Live offset of empty-package placeholders while a package tab is dragged. */
   const [pkgDrag, setPkgDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
@@ -190,7 +197,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const [focus, setFocus] = useState(0);
   const [minimap, toggleMinimap] = useMinimap();
   const far = useStore((s) => s.transform[2] < FAR_ZOOM);
-  const { pane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane();
+  const win = useWindowWidth();
+  const { stored: storedPane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane(win);
+  const inspector = useInspector(win, !narrow && sourceShown);
+  const showInspector = inspector.show;
+  const { pane, max: paneMax } = paneLayout(storedPane, win, inspector.mode === 'docked');
   const { theme } = useTheme();
   const [exportOptions, setExportOptions] = useState<ExportOptions>({ background: theme, scale: 2, embedFonts: false });
 
@@ -266,24 +277,35 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     else pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
   }, [host, reparse, relationIds]);
 
-  /** Runs core commands on the live text as one undoable edit and re-parses immediately.
-   *  Returns the new model, or null when a command refused (the reason is shown as a toast). */
-  /** `nudge`: a move by arrow keys, naming the boxes moved (see EditorHandle.applyEdits). */
-  const runEdit = useCallback((steps: Step | Step[], nudge?: string): Model | null => {
-    if (!ready || !editor.current) return null;
+  /** Runs core commands on the live text as one undoable edit and re-parses immediately. Returns
+   *  the new model, or the core's message when a command refused.
+   *  `nudge`: a move by arrow keys, naming the boxes moved (see EditorHandle.applyEdits). */
+  const attempt = useCallback((steps: Step | Step[], nudge?: string): Model | string => {
+    if (!ready || !editor.current) return 'The diagram is still loading';
     try {
+      const before = modelRef.current;
       const { batches, text } = sequence(editor.current.getText(), Array.isArray(steps) ? steps : [steps]);
       editor.current.applyEdits(batches, nudge);
       clearTimeout(pending.current);
       pending.current = undefined;
-      return reparse(text);
+      const m = reparse(text);
+      if (!m) return 'The edit left the diagram unreadable';
+      // Elements without a written place keep the one layout gave them when the edit renames them.
+      if (before) setFallback((f) => carryPlaces(f, before, m, batches));
+      return m;
     } catch (e) {
-      // Core refusals are phrased to follow a colon; on their own they start a sentence.
-      const message = e instanceof Error ? e.message : String(e);
-      showToast(message.charAt(0).toUpperCase() + message.slice(1));
-      return null;
+      return errorMessage(e);
     }
-  }, [ready, showToast, reparse]);
+  }, [ready, reparse]);
+
+  /** `attempt`, showing a refusal as a toast; null when refused. */
+  const runEdit = useCallback((steps: Step | Step[], nudge?: string): Model | null => {
+    const r = attempt(steps, nudge);
+    if (typeof r !== 'string') return r;
+    // Core refusals are phrased to follow a colon; on their own they start a sentence.
+    showToast(r.charAt(0).toUpperCase() + r.slice(1));
+    return null;
+  }, [attempt, showToast]);
 
   // ELK places elements that have no "' @pos" line yet.
   useEffect(() => {
@@ -309,8 +331,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   useEffect(() => {
     if (!model) return;
     // Consumed here, not in the updater below: StrictMode runs updaters twice.
-    const ids = new Set(model.elements.map((el) => el.id));
-    const select = pendingSelect.current?.every((id) => ids.has(id)) ? pendingSelect.current : null;
+    // Once their nodes can be drawn (each has a place, written or laid out).
+    const drawable = new Set(model.elements.filter((el) => el.position || fallback.has(el.id)).map((el) => el.id));
+    const select = pendingSelect.current?.every((id) => drawable.has(id)) ? pendingSelect.current : null;
     if (select) pendingSelect.current = null;
     setElementNodes((prev) => {
       const selected = new Set(select ?? prev.filter((n) => n.selected).map((n) => n.id));
@@ -456,9 +479,13 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     };
     return [
       ...packageNodes.map((n) => styled(n, focused && !focused.frames.has(n.data.pkg.id) ? 'dimmed' : '')),
-      ...elementNodes.map((n) => styled(n, focusClass(n.id), n.id === tabStop)),
+      ...elementNodes.map((n) => {
+        const out = styled(n, focusClass(n.id), n.id === tabStop);
+        // Only the class edited in place gets new data.
+        return inline?.id === n.id ? { ...out, data: { ...out.data, editing: inline } } : out;
+      }),
     ];
-  }, [packageNodes, elementNodes, focused, tabStop, styledCopies]);
+  }, [packageNodes, elementNodes, focused, tabStop, styledCopies, inline]);
 
   // Routed globally (ports are shared per box side); recomputed live while dragging.
   const routeInput = useMemo((): RouteInput => ({
@@ -877,6 +904,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       },
     };
   }, [screenToFlowPosition, frames]);
+  const placeBeside = useCallback((id: string) => freeSpot(id)?.place, [freeSpot]);
 
   /** Copies the declared classes among `ids` (with the relations between them) as one edit and
    *  selects the copies. They keep their layout, moved as a group to free space beside the
@@ -922,25 +950,52 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     if (spot) createElement(kind, spot.pkg, spot.place(NEW_ELEMENT), spot.place);
   }, [createElement, freeSpot]);
 
+  /** Shows the inspector and moves the keyboard to `field` of `target` (see FocusRequest) once
+   *  the inspector shows that target. */
+  const inspect = useCallback((target: string, field: string) => {
+    setMenu(null);
+    showInspector();
+    setFocusReq({ target, field });
+  }, [showInspector]);
+  const clearFocus = useCallback(() => setFocusReq(null), []);
+
+  /** Selects one element, and nothing else, now. */
+  const selectAlone = useCallback((id: string) => {
+    setSelectedEdge(null);
+    setSelectedPkg(null);
+    selectNode(id);
+  }, [selectNode]);
+
+  /** Selects an element and moves the keyboard to its first field in the inspector. */
   const openEditor = useCallback((id: string) => {
-    const n = nodesRef.current.find((x) => x.id === id);
     const el = modelRef.current?.elements.find((e) => e.id === id);
     if (!el) return;
-    setMenu(null);
-    if (el.kind === 'note') return setNoteDialog({ mode: 'edit', id });
-    setDialog({ id, anchor: [Math.round(n?.position.x ?? 0), Math.round(n?.position.y ?? 0)] });
-  }, []);
+    selectAlone(id);
+    inspect(`el:${id}`, el.kind === 'note' ? 'text' : el.declared ? 'name' : 'declare');
+  }, [selectAlone, inspect]);
 
   openPackage.current = (id) => {
-    setMenu(null);
-    setPackageDialog({ mode: 'edit', id });
+    selectPackage(id);
+    inspect(`pkg:${id}`, 'name');
   };
 
-  /** Opens the package dialog for a new package; `anchor` places its placeholder while empty. */
+  /** A new package (`newpackage`, `newpackage2`…) in `parent` holding the declared elements
+   *  `classes`, selected with its name ready in the inspector; `anchor` places it while empty. */
   const createPackage = useCallback((parent: string | null, anchor: [number, number] | null, classes: string[]) => {
     setMenu(null);
-    setPackageDialog({ mode: 'create', parent, classes, anchor });
-  }, []);
+    const m = modelRef.current;
+    const name = freshName('newpackage', (n) => !!m && (m.packages.some((p) => p.id === join(parent, n)) || m.elements.some((e) => e.id === join(parent, n))));
+    const id = join(parent, name);
+    const steps: Step[] = [
+      (t) => core.addPackage(t, parent, name, classes.length ? undefined : anchor ?? undefined),
+      ...classes.map((c): Step => (t) => core.moveElement(t, c, id)),
+    ];
+    if (!runEdit(steps)) return;
+    selectNode(null);
+    setSelectedEdge(null);
+    setSelectedPkg(id);
+    inspect(`pkg:${id}`, 'name');
+  }, [runEdit, selectNode, inspect]);
 
   /** A new package around the declared elements among `ids`, in their deepest common package. */
   // Only declared elements can move into a package; with any only referenced, nothing is wrapped.
@@ -958,14 +1013,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     if (!els.length) return;
     createPackage(commonPackage(els.map((e) => e.package)), null, els.map((e) => e.id));
   }, [createPackage, showToast]);
-
-  const savePackageDialog = useCallback((steps: Step[], id: string) => {
-    if (!runEdit(steps)) return false;
-    selectNode(null);
-    setSelectedEdge(null);
-    setSelectedPkg(id);
-    return true;
-  }, [runEdit, selectNode]);
 
   const removePackage = useCallback((id: string) => {
     if (runEdit((t) => core.deletePackage(t, id))) setSelectedPkg(null);
@@ -1023,7 +1070,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     };
   }, [getText, ready]);
 
-  // Relation statements open the relation editor; extends/implements clauses are edited on the class.
+  // Relations show in the inspector; extends/implements clauses are edited on the class, note
+  // links and attached notes on the note.
   const relationByKey = useCallback((key: string) => modelRef.current?.relations.find((r) => r.key === key), []);
   /** How the core addresses relation `key` in the current text. */
   const relationRef = useCallback((key: string): RelationRef | null => {
@@ -1035,15 +1083,18 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     const rel = relationByKey(key);
     if (!rel) return;
     setMenu(null);
-    if (rel.editable) setRelationDialog(key);
-    else if (isClause(rel)) openEditor(rel.from);
+    if (rel.editable) {
+      selectEdge(key);
+      inspect(`rel:${key}`, 'kind');
+    } else if (isClause(rel)) openEditor(rel.from);
     else {
       // An attached note or a note link: edit the note, whichever end it is on.
       const isNote = (id: string) => modelRef.current?.elements.some((e) => e.id === id && e.kind === 'note');
       openEditor(isNote(rel.to) && !isNote(rel.from) ? rel.to : rel.from);
     }
-  }, [openEditor, relationByKey]);
+  }, [openEditor, relationByKey, selectEdge, inspect]);
 
+  /** Writes a quick-created element (and its relation) and selects it. */
   const saveDialog = useCallback((steps: Step[], selectId: string) => {
     if (!runEdit(steps)) return false;
     selectOnly([selectId]);
@@ -1063,14 +1114,25 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     if (runEdit(steps)) selectOnly([newId]);
   }, [frames, runEdit, selectOnly]);
 
-  /** Opens the note editor to create a note at `at`, else in a free spot (beside the element it is
-   *  attached to, if any; see freeSpot). */
+  /** A new note ("New note") at `at`, else in a free spot (beside the element it is attached to,
+   *  if any; see freeSpot) for its size, selected with its text ready in the inspector. */
   const newNote = useCallback((at: CanvasPoint | null, attachTo?: string) => {
     setMenu(null);
-    if (at && !attachTo) return setNoteDialog({ mode: 'create', pkg: at.pkg, anchor: [Math.round(at.point.x), Math.round(at.point.y)] });
-    const spot = freeSpot(attachTo);
-    if (spot) setNoteDialog({ mode: 'create', pkg: spot.pkg, anchor: spot.place(NEW_ELEMENT), attachTo, place: spot.place });
-  }, [freeSpot]);
+    const spot = at && !attachTo ? null : freeSpot(attachTo);
+    if (!at && !spot) return;
+    const pkg = spot ? spot.pkg : at!.pkg;
+    const spec: core.NoteSpec = { text: 'New note', alias: null, attach: attachTo ? { target: attachTo, side: 'right' } : null, links: [] };
+    // The note's id (its generated alias) is known once the core has written it.
+    let id = '';
+    const add: Step = (t) => {
+      const r = core.addNote(t, pkg, spec, spot ? spot.place(NEW_ELEMENT) : [Math.round(at!.point.x), Math.round(at!.point.y)]);
+      id = r.id;
+      return r.edits;
+    };
+    if (!runEdit([add, (t) => placed(id, spot?.place).flatMap((s) => s(t))])) return;
+    selectOnly([id]);
+    inspect(`el:${id}`, 'text');
+  }, [freeSpot, runEdit, selectOnly, inspect]);
 
   /** Action context for the current selection, or for an explicit target (set each render). */
   const contextFor = useRef<(target?: Partial<ActionContext>) => ActionContext>(null!);
@@ -1099,7 +1161,29 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       const ref = relationRef(key);
       if (ref && runEdit((t) => core.deleteRelation(t, ref))) setSelectedEdge(null);
     },
-  }), [openEditor, openRelationEditor, runEdit, relationByKey, relationRef]);
+    startInline: (target) => {
+      setMenu(null);
+      selectAlone(target.id);
+      setInline(target);
+      // Too far out to read what is typed: bring the class closer.
+      const n = nodesRef.current.find((x) => x.id === target.id);
+      if (n && getZoom() < 0.75) setCenter(n.position.x + n.width! / 2, n.position.y + n.height! / 2, { zoom: 0.85, duration: 200 });
+    },
+    stopInline: () => setInline(null),
+    check: (steps) => refusal(() => sequence(getText(), steps)),
+    commit: (steps, select?: SelectionTarget) => {
+      const r = attempt(steps);
+      if (typeof r === 'string') return reason(r);
+      const target = typeof select === 'function' ? select() : select;
+      if (target && 'element' in target) selectOnly([target.element]);
+      else if (target) {
+        selectNode(null);
+        setSelectedEdge(null);
+        setSelectedPkg(target.package);
+      }
+      return null;
+    },
+  }), [openEditor, openRelationEditor, runEdit, attempt, relationByKey, relationRef, selectAlone, selectOnly, selectNode, getText, getZoom, setCenter]);
 
   /** Adds a relation of the last used kind and selects it, so its type is one click (or key) away. */
   const connect = useCallback((from: string, to: string) => {
@@ -1295,6 +1379,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
+    toggleInspector: inspector.toggle,
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
@@ -1321,6 +1406,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     package: selectedPackage,
     at: null,
     sourceShown,
+    inspectorShown: inspector.mode !== 'rail',
     focus: focused ? focus : 0,
     minimap,
     history,
@@ -1335,7 +1421,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** Runs the action bound to a keydown; whether one ran. */
   const onKey = useRef<(e: KeyboardEvent) => boolean>(() => false);
   onKey.current = (e) => {
-    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog || quick) return false;
+    if (menu || palette || quick) return false;
+    // In the inspector and the class bar, plain keys belong to their controls (Enter on a button,
+    // letters in a select, ⌫ in a field); only ⌘ / Ctrl shortcuts reach the canvas.
+    if ((e.target as HTMLElement).closest?.('.inspector, .class-bar') && !(e.metaKey || e.ctrlKey)) return false;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
     if (!action) return false;
@@ -1369,7 +1458,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   // Shown only while something is going on: a drag, a connection or a selection beyond one element.
   // With the keyboard on a relation reached with L: how to go on, and back.
   const walking = relationFrom ? ` · L next · Esc back to ${shortName(relationFrom)}` : '';
-  const hint = drop
+  const selectedOne = selectedIds.length === 1 && !selectedRel && !selectedPackage ? model?.elements.find((e) => e.id === selectedIds[0]) : undefined;
+  /** The one selected class, which gets the class bar (not while it is being named). */
+  const barFor = selectedOne && selectedOne.kind !== 'note' && newName?.id !== selectedOne.id ? selectedOne : undefined;
+  const hint = inline
+      ? inline.part === 'new-member' ? null : '↵ save · Esc cancel'
+    : drop
       ? drop.refused
         ? `Can't move ${dropPhrase(drop)}: ${drop.refused}`
         : `Drop to move ${dropPhrase(drop)}`
@@ -1388,7 +1482,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             ? 'Note link: Enter or double-click edits the note · ⌫ delete'
             : `Declared on the class: Enter or double-click edits ${shortName(selectedRel.from)} · ⌫ removes it`) + walking
         : keyboardFocus && selectedIds.length === 1
-          ? `${ALT}+arrows select the next element · arrows move it · L its relations · ↵ edit`
+          ? `${ALT}+arrows select the next element · arrows move it · L its relations · ↵ ${barFor ? 'rename' : 'edit'}`
         : selectedPackage
           ? `Package ${selectedPackage.id}: Enter or double-click to edit · drag the tab to move it, onto another package to move it there · ⌫ delete (empty only) · ${more}`
         : focused
@@ -1415,6 +1509,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             Source
           </button>
         )}
+        <button className={inspector.mode === 'rail' ? '' : 'on'} onClick={inspector.toggle} title={`Show or hide the inspector (${hintOf('view.toggleInspector')})`}>
+          <span className="label">Inspector</span>
+        </button>
         <span className="toolbar-sep" />
         <button className="icon" onClick={commands.undo} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
         <button className="icon" onClick={commands.redo} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
@@ -1472,7 +1569,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             </details>
           )}
         </aside>
-        {!narrow && <Splitter pane={pane} setPane={setPane} toggle={togglePane} />}
+        {!narrow && <Splitter pane={pane} max={paneMax} setPane={setPane} toggle={togglePane} />}
         <main
           className={far ? 'canvas far' : 'canvas'}
           id="canvas-panel"
@@ -1568,7 +1665,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
               {far && <ZoomVar el={canvasEl} />}
               {far && <LabelCulling rank={labelRank} layout={rects} />}
               {minimap && <Minimap />}
-              {selectedIds.length > 0 && (
+              {barFor && <ClassBar el={barFor} context={context} inline={inline} />}
+              {selectedIds.length > 0 && !barFor && (
                 <NodeToolbar nodeId={selectedIds} isVisible position={Position.Top} offset={8} className="selection-toolbar">
                   <button
                     className={focused ? 'active' : undefined}
@@ -1596,6 +1694,21 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             </div>
           </div>
         </main>
+        {inspector.mode !== 'docked' && <InspectorRail onOpen={inspector.show} selected={selectionKey(context) !== 'diagram'} />}
+        {inspector.mode !== 'rail' && model && (
+          <ErrorBoundary key={selectionKey(context)} onError={(e) => showToast(`The inspector failed: ${e.message}. Your diagram is unchanged.`)}>
+            <Inspector
+              context={{ ...context, model }}
+              getText={getText}
+              relationRef={relationRef}
+              placeBeside={placeBeside}
+              focus={focusReq}
+              onFocused={clearFocus}
+              floating={inspector.mode === 'floating'}
+              onClose={inspector.hide}
+            />
+          </ErrorBoundary>
+        )}
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {palette && (
@@ -1609,42 +1722,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
         />
       )}
       {quick && <QuickCreate request={quick} getText={getText} onCreate={saveDialog} onClose={closeQuick} />}
-      <ErrorBoundary
-        key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}${packageDialog ? 'p' : ''}`}
-        onError={(e) => {
-          setDialog(null);
-          setNoteDialog(null);
-          setRelationDialog(null);
-          setPackageDialog(null);
-          showToast(`The editor failed and was closed: ${e.message}. Your diagram is unchanged.`);
-        }}
-      >
-        {relationDialog !== null && model && (
-          <RelationDialog
-            relationKey={relationDialog}
-            model={model}
-            getText={getText}
-            getRef={() => relationRef(relationDialog)}
-            onSave={(steps) => runEdit(steps) !== null}
-            onClose={() => setRelationDialog(null)}
-          />
-        )}
-        {noteDialog && model && (
-          <NoteDialog
-            request={noteDialog} model={model} getText={getText} onClose={() => setNoteDialog(null)}
-            onSave={(steps, id) => saveDialog([...steps, ...placed(id, noteDialog.mode === 'create' ? noteDialog.place : undefined)], id)}
-          />
-        )}
-        {dialog && model && (
-          <ClassDialog
-            request={dialog} model={model} getText={getText} onClose={() => setDialog(null)}
-            onSave={saveDialog}
-          />
-        )}
-        {packageDialog && model && (
-          <PackageDialog request={packageDialog} model={model} getText={getText} onSave={savePackageDialog} onClose={() => setPackageDialog(null)} />
-        )}
-      </ErrorBoundary>
     </div>
   );
 });

@@ -1,4 +1,4 @@
-import { drag, header, expect, node, open, test } from './helpers';
+import { drag, header, expect, node, open, test, HARBOR } from './helpers';
 import type { Page } from '@playwright/test';
 
 type Pt = { x: number; y: number };
@@ -42,12 +42,12 @@ async function intrusions(page: Page) {
 }
 
 test('edges go around class boxes and package tabs', async ({ page }) => {
-  await open(page);
+  await open(page, HARBOR, { inspector: false }); // a canvas wide enough for close-up cards
   expect(await intrusions(page)).toEqual([]);
 });
 
 test('edges keep going around boxes while a class is dragged across others', async ({ page }) => {
-  await open(page);
+  await open(page, HARBOR, { inspector: false }); // a canvas wide enough for close-up cards
   const from = await header(page, 'org.example.harbor.shipping.service.VesselService');
   const past = await header(page, 'org.example.harbor.shipping.service.PalletService');
   await page.mouse.move(from.x, from.y);

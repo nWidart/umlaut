@@ -1,6 +1,6 @@
 // Focus mode: the selection and what is a few relations away from it stay, the rest fades back.
 import type { Element, Relation } from './model';
-import { parentOf } from './PackageDialog';
+import { parentOf } from './names';
 
 /** How many steps of relations focus mode can keep around the selection. */
 export const FOCUS_STEPS = 2;

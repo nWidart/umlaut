@@ -1,0 +1,405 @@
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { hintOf, type ActionContext } from './actions';
+import { ClassFields } from './ClassFields';
+import * as core from './core';
+import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
+import { ActionButtons, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
+import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, SwapIcon } from './icons';
+import { EDITABLE_KINDS, type Element, type Model, type Package, type Relation } from './model';
+import { join, parentOf, plural, shortName, tail, within } from './names';
+import type { RelationRef } from './relationIds';
+import type { Place } from './geometry';
+import { INSPECTOR_W, RAIL_W, canDock } from './Splitter';
+import type { Step } from './textEdits';
+import { useStored } from './stored';
+
+/**
+ * Where the inspector is: docked beside the canvas when the window has room for it (canDock);
+ * otherwise a rail on the right edge, which shows it floating over the canvas on demand. Whether
+ * it is open is remembered per browser.
+ */
+export function useInspector(win: number, sourceShown: boolean) {
+  const [stored, setStored] = useStored('umlaut.inspector', ['open', 'closed'], 'open');
+  const [peek, setPeek] = useState(false);
+  const roomy = canDock(win, sourceShown);
+  const mode: 'docked' | 'floating' | 'rail' = stored === 'open' && roomy ? 'docked' : peek ? 'floating' : 'rail';
+  const show = useCallback(() => (roomy ? setStored('open') : setPeek(true)), [roomy, setStored]);
+  const hide = useCallback(() => (mode === 'floating' ? setPeek(false) : setStored('closed')), [mode, setStored]);
+  const toggle = mode === 'rail' ? show : hide;
+  return { mode, show, hide, toggle };
+}
+
+/** A field to move the keyboard to (`data-inspect`) once the inspector shows `target`: `el:<id>`,
+ *  `pkg:<id>` or `rel:<key>`, as selectionKey names it. */
+export interface FocusRequest {
+  target: string;
+  field: string;
+}
+
+/** What the inspector shows, as one key: a new key starts it with fresh fields. */
+export function selectionKey({ relation, package: pkg, elements }: Pick<ActionContext, 'relation' | 'package' | 'elements'>) {
+  if (relation) return `rel:${relation.key}`;
+  if (pkg) return `pkg:${pkg.id}`;
+  if (elements.length === 1) return `el:${elements[0].id}`;
+  return elements.length ? 'selection' : 'diagram';
+}
+
+export interface InspectorProps {
+  context: ActionContext & { model: Model };
+  getText(): string;
+  /** How the core addresses relation `key` in the current text. */
+  relationRef(key: string): RelationRef | null;
+  /** Where a type created from the class inspector goes, beside class `id`, for its size. */
+  placeBeside(id: string): Place | undefined;
+  focus: FocusRequest | null;
+  onFocused(): void;
+  /** Over the canvas, for a window too narrow to dock it. */
+  floating: boolean;
+  onClose(): void;
+}
+
+/** The right-hand panel: the fields of the selection (class, note, relation, package, several
+ *  elements) or, with nothing selected, the diagram. Every field writes its own edit. */
+export function Inspector({ context, getText, relationRef, placeBeside, focus, onFocused, floating, onClose }: InspectorProps) {
+  const panel = useRef<HTMLElement>(null);
+  const { model, app, relation, package: pkg, elements } = context;
+  const key = selectionKey(context);
+
+  // Move the keyboard to the requested field once this selection's fields are rendered.
+  useLayoutEffect(() => {
+    if (focus?.target !== key) return;
+    const el = panel.current?.querySelector<HTMLElement>(`[data-inspect="${focus.field}"]`);
+    if (!el) return;
+    el.focus();
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.select();
+    onFocused();
+  }, [focus, key, onFocused]);
+
+  const props = { context, getText };
+  let title: ReactNode = 'Diagram', body: ReactNode;
+  if (relation) {
+    title = 'Relation';
+    body = <RelationFields {...props} rel={relation} relationRef={relationRef} />;
+  } else if (pkg) {
+    title = <><FolderIcon size={14} />{pkg.name}</>;
+    body = <PackageFields {...props} pkg={pkg} />;
+  } else if (elements.length === 1) {
+    const el = elements[0];
+    title = el.kind === 'note' ? <><KindIcon kind="note" size={16} />Note</> : <><KindIcon kind={el.kind} size={16} /><span className="mono">{el.name}</span></>;
+    body = el.kind === 'note' ? <NoteFields {...props} el={el} /> : <ClassFields {...props} el={el} placeBeside={placeBeside} />;
+  } else if (elements.length > 1) {
+    title = `${elements.length} selected`;
+    body = <SelectionFields elements={elements} context={context} />;
+  } else {
+    body = <DiagramFields model={model} />;
+  }
+
+  return (
+    <aside ref={panel} className={`inspector${floating ? ' floating' : ''}`} style={{ width: INSPECTOR_W, right: floating ? RAIL_W : undefined }} aria-label="Inspector">
+      <header className="inspector-head">
+        <h2>{title}</h2>
+        <button className="icon-btn" onClick={onClose} aria-label="Hide inspector" title={`Hide inspector (${hintOf('view.toggleInspector')})`}><CloseIcon size={14} /></button>
+      </header>
+      <FieldApp value={app}>
+        <div className="inspector-body">{body}</div>
+      </FieldApp>
+    </aside>
+  );
+}
+
+/** The collapsed inspector: a strip with a button that shows it. */
+export function InspectorRail({ onOpen, selected }: { onOpen(): void; selected: boolean }) {
+  return (
+    <div className="inspector-rail" style={{ width: RAIL_W }}>
+      <button className={`icon-btn${selected ? ' on' : ''}`} onClick={onOpen} aria-label="Show inspector" title={`Show inspector (${hintOf('view.toggleInspector')})`}>
+        <InspectorIcon />
+      </button>
+    </div>
+  );
+}
+
+/** What a relation means, in words. */
+const describe = (rel: Relation) => sentenceText(relationSentence(rel, shortName));
+
+/** Elements a relation or note can point at, by short name. */
+function useTargets(model: Model) {
+  return useMemo(() => model.elements
+    .filter((e) => e.kind !== 'note')
+    .sort((a, b) => shortName(a.id).localeCompare(shortName(b.id)) || a.id.localeCompare(b.id)), [model]);
+}
+/** `<option>`s of `targets`, by short name and package. */
+const TargetOptions = ({ targets }: { targets: Element[] }) =>
+  targets.map((e) => <option key={e.id} value={e.id}>{shortName(e.id)} — {tail(e.package ?? '(root)')}</option>);
+
+type Direction = core.RelationPatch['direction'];
+const DIRECTIONS: [Direction, string][] = [[null, 'Auto'], ['up', '↑ Up'], ['down', '↓ Down'], ['left', '← Left'], ['right', '→ Right']];
+
+function RelationFields({ rel, context, relationRef }: FieldsProps & { rel: Relation; relationRef(key: string): RelationRef | null }) {
+  const { model } = context;
+  const id = useId();
+  const targets = useTargets(model);
+  const { app, apply, message } = useApply();
+  const patch: core.RelationPatch = { from: rel.from, to: rel.to, kind: rel.kind, label: rel.label, fromCard: rel.fromCard, toCard: rel.toCard, direction: rel.direction };
+  const steps = (p: Partial<core.RelationPatch>): Step[] => [(t) => {
+    const ref = relationRef(rel.key);
+    if (!ref) throw new Error('This relation is no longer in the diagram');
+    return core.updateRelation(t, ref, { ...patch, ...p });
+  }];
+  const text = (v: string) => (v.trim() ? v.trim() : null);
+  const sections = useSections({ label: rel.label, cards: rel.fromCard || rel.toCard, direction: rel.direction });
+  const kinds = useMemo(() => EDITABLE_KINDS.map((k) => [k, `${core.rewriteArrow(rel.arrow, k).padEnd(6, ' ')} ${RELATION_NAMES[k]}`] as const), [rel.arrow]);
+
+  if (!rel.editable) {
+    return (
+      <>
+        <p className="meaning">{describe(rel)}</p>
+        <p className="muted">
+          {isClause(rel)
+            ? <>Declared by <code>{rel.arrow}</code> on {shortName(rel.from)}: edit it there.</>
+            : rel.arrow === 'of' ? 'An attached note: edit it on the note.' : 'A note link: edit it on the note.'}
+        </p>
+        <div className="inspector-actions">
+          <button onClick={() => app.openRelationEditor(rel.key)}>Edit {isClause(rel) ? shortName(rel.from) : 'note'}</button>
+        </div>
+        <ActionButtons ids={['relation.showInSource', 'relation.delete']} context={context} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <p className="meaning">{describe(rel)}</p>
+      <div className="field">
+        <label htmlFor={`${id}-kind`}>Type</label>
+        <select id={`${id}-kind`} data-inspect="kind" className="mono" value={rel.kind} onChange={(e) => app.setRelationKind(rel.key, e.target.value as typeof rel.kind)}>
+          {kinds.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+        </select>
+      </div>
+      <div className="ends">
+        <div className="field grow">
+          <label htmlFor={`${id}-from`}>From</label>
+          <select id={`${id}-from`} value={rel.from} onChange={(e) => apply(steps({ from: e.target.value }))}><TargetOptions targets={targets} /></select>
+        </div>
+        <button type="button" className="swap" title="Swap ends" aria-label="Swap ends" onClick={() => app.swapRelation(rel.key)}><SwapIcon /></button>
+        <div className="field grow">
+          <label htmlFor={`${id}-to`}>To</label>
+          <select id={`${id}-to`} value={rel.to} onChange={(e) => apply(steps({ to: e.target.value }))}><TargetOptions targets={targets} /></select>
+        </div>
+      </div>
+      {message}
+      {sections.has('label') && (
+        <Section name="label" label="Label" htmlFor={`${id}-label`} onRemove={() => { if (!rel.label || apply(steps({ label: null }))) sections.hide('label'); }}>
+          <CommitInput id={`${id}-label`} value={rel.label ?? ''} placeholder="uses >" steps={(v) => steps({ label: text(v) })} />
+        </Section>
+      )}
+      {sections.has('cards') && (
+        <Section name="cards" label="Cardinalities" onRemove={() => { if ((!rel.fromCard && !rel.toCard) || apply(steps({ fromCard: null, toCard: null }))) sections.hide('cards'); }}>
+          <div className="row">
+            {(['from', 'to'] as const).map((end) => {
+              const field = end === 'from' ? 'fromCard' : 'toCard';
+              return (
+                <CommitInput
+                  key={end}
+                  className="mono grow"
+                  aria-label={`Cardinality at ${shortName(rel[end])}`}
+                  placeholder={`at ${shortName(rel[end])}, e.g. ${end === 'from' ? '1' : '0..*'}`}
+                  value={rel[field] ?? ''}
+                  steps={(v) => steps({ [field]: text(v) })}
+                />
+              );
+            })}
+          </div>
+        </Section>
+      )}
+      {sections.has('direction') && (
+        <Section name="direction" label="Layout direction" onRemove={() => { if (!rel.direction || apply(steps({ direction: null }))) sections.hide('direction'); }}>
+          <div className="segmented" role="radiogroup" aria-label="Layout direction">
+            {DIRECTIONS.map(([d, label]) => (
+              <label key={label} className={rel.direction === d ? 'checked' : ''} title={d ? `Hint PlantUML to place ${shortName(rel.to)} ${d} of ${shortName(rel.from)}` : 'Let PlantUML decide'}>
+                <input type="radio" name={`${id}-direction`} checked={rel.direction === d} onChange={() => apply(steps({ direction: d }))} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </Section>
+      )}
+      <AddOptions options={[['label', 'Label'], ['cards', 'Cardinalities'], ['direction', 'Layout direction']]} sections={sections} />
+      <ActionButtons ids={['relation.showInSource', 'relation.delete']} context={context} />
+    </>
+  );
+}
+
+type Side = NonNullable<core.NoteSpec['attach']>['side'];
+const SIDES: Side[] = ['top', 'right', 'bottom', 'left'];
+
+function NoteFields({ el, getText, context }: FieldsProps & { el: Element }) {
+  const { model } = context;
+  const id = useId();
+  const targets = useTargets(model);
+  // The model changes with the text, so the spec is read again after every edit.
+  const spec = useMemo(() => core.noteSpec(getText(), el.id), [model, el.id, getText]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { apply, message } = useApply();
+  // The note's id follows its alias, and is known once the core has written the change.
+  let next = el.id;
+  const steps = (p: Partial<core.NoteSpec>): Step[] => [(t) => {
+    const r = core.updateNote(t, el.id, { ...spec, ...p });
+    next = r.id;
+    return r.edits;
+  }];
+  const select = () => ({ element: next });
+  const write = (p: Partial<core.NoteSpec>) => apply(steps(p), select);
+  const sections = useSections({ alias: spec.alias, links: spec.links.length });
+  const attached = !!spec.attach;
+  const attach = (target: string | null, side: Side = spec.attach?.side ?? 'right') =>
+    write(target ? { attach: { target, side }, alias: null, links: [] } : { attach: null });
+
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={`${id}-text`}>Text</label>
+        <CommitTextArea
+          id={`${id}-text`}
+          data-inspect="text"
+          rows={4}
+          value={spec.text}
+          placeholder="What should readers know?"
+          steps={(text) => steps({ text })}
+          select={select}
+        />
+        <span className="hint">⌘↵ or leaving the field saves</span>
+      </div>
+      {attached ? (
+        <Section name="attach" label="Attached to" onRemove={() => attach(null)}>
+          <div className="segmented" role="radiogroup" aria-label="Side">
+            {SIDES.map((s) => (
+              <label key={s} className={spec.attach?.side === s ? 'checked' : ''}>
+                <input type="radio" name={`${id}-side`} checked={spec.attach?.side === s} onChange={() => attach(spec.attach!.target, s)} />
+                {s}
+              </label>
+            ))}
+          </div>
+          <select aria-label="Attached to" value={spec.attach?.target ?? ''} onChange={(e) => attach(e.target.value)}>
+            <TargetOptions targets={targets} />
+          </select>
+        </Section>
+      ) : (
+        <>
+          {sections.has('alias') && (
+            <Section name="alias" label="Alias" htmlFor={`${id}-alias`} onRemove={() => sections.hide('alias')}>
+              <CommitInput
+                id={`${id}-alias`}
+                className="mono"
+                value={spec.alias ?? ''}
+                placeholder="N1"
+                spellCheck={false}
+                steps={(alias) => steps({ alias: alias.trim() || null })}
+                select={select}
+              />
+            </Section>
+          )}
+          {sections.has('links') && (
+            <Section name="links" label="Linked to" onRemove={() => { if (!spec.links.length || write({ links: [] })) sections.hide('links'); }}>
+              <div className="chips">
+                {spec.links.map((l) => (
+                  <span key={l} className="chip mono">
+                    {shortName(l)}
+                    <button type="button" aria-label={`Unlink ${shortName(l)}`} onClick={() => write({ links: spec.links.filter((x) => x !== l) })}><CloseIcon size={12} /></button>
+                  </span>
+                ))}
+                <select aria-label="Link to" value="" onChange={(e) => e.target.value && write({ links: [...spec.links, e.target.value] })}>
+                  <option value="">Link to…</option>
+                  <TargetOptions targets={targets.filter((e) => !spec.links.includes(e.id))} />
+                </select>
+              </div>
+            </Section>
+          )}
+        </>
+      )}
+      {message}
+      {attached ? (
+        <p className="muted">PlantUML gives attached notes no alias or links; remove the attachment to name or link the note.</p>
+      ) : (
+        <div className="add-options">
+          <button type="button" onClick={() => { const first = spec.links[0] ?? targets[0]?.id; if (first) attach(first); }}>+ Attach to element</button>
+          <AddOptions options={[['alias', 'Alias'], ['links', 'Links']]} sections={sections} />
+        </div>
+      )}
+      <ActionButtons ids={['note.showInSource', 'note.delete']} context={context} />
+    </>
+  );
+}
+
+function PackageFields({ pkg, context }: FieldsProps & { pkg: Package }) {
+  const { model } = context;
+  const id = useId();
+  const { app, allowed, message } = useApply();
+  const classes = model.elements.filter((e) => e.package && within(e.package, pkg.id)).length;
+  const packages = model.packages.filter((p) => p.id !== pkg.id && within(p.id, pkg.id)).length;
+  const summary = classes || packages ? [classes && plural(classes, 'class', 'classes'), packages && plural(packages, 'package')].filter(Boolean).join(', ') : 'empty';
+  // Not into itself or anything inside it.
+  const parents = model.packages.filter((p) => !within(p.id, pkg.id));
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={`${id}-name`}>Name</label>
+        <CommitInput
+          id={`${id}-name`}
+          data-inspect="name"
+          className="mono"
+          value={pkg.name}
+          spellCheck={false}
+          steps={(name) => [(t) => core.renamePackage(t, pkg.id, name.trim())]}
+          select={(name) => ({ package: join(parentOf(pkg.id), name.trim()) })}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-parent`}>Parent package</label>
+        <select
+          id={`${id}-parent`}
+          value={parentOf(pkg.id) ?? ''}
+          onChange={(e) => {
+            const target = e.target.value || null;
+            // The app's move also shifts the contents into the new parent's frame.
+            if (allowed([(t) => core.movePackage(t, pkg.id, target)])) app.movePackage(pkg.id, target);
+          }}
+        >
+          <PackageOptions packages={parents} />
+        </select>
+      </div>
+      {message}
+      <p className="muted">Holds {summary}.</p>
+      <ActionButtons ids={['diagram.new.class', 'package.create', 'package.showInSource', 'package.delete']} context={{ ...context, at: null }} />
+    </>
+  );
+}
+
+function SelectionFields({ elements, context }: { elements: Element[]; context: ActionContext }) {
+  return (
+    <>
+      <ul className="selection-list">
+        {elements.map((e) => (
+          <li key={e.id}><KindIcon kind={e.kind} size={14} /><span className="mono">{e.kind === 'note' ? 'Note' : e.name}</span></li>
+        ))}
+      </ul>
+      <ActionButtons ids={['package.wrap', 'class.delete']} context={context} />
+    </>
+  );
+}
+
+function DiagramFields({ model }: { model: Model }) {
+  const counts = new Map<string, number>();
+  for (const e of model.elements) counts.set(KIND_LABELS[e.kind], (counts.get(KIND_LABELS[e.kind]) ?? 0) + 1);
+  const relations = model.relations.filter((r) => !r.hidden).length;
+  return (
+    <>
+      <dl className="diagram-stats">
+        {[...counts].sort((a, b) => b[1] - a[1]).map(([kind, n]) => <div key={kind}><dt>{kind}</dt><dd>{n}</dd></div>)}
+        <div><dt>Relations</dt><dd>{relations}</dd></div>
+        <div><dt>Packages</dt><dd>{model.packages.length}</dd></div>
+      </dl>
+      <p className="muted">
+        Select a class, note, relation or package to edit it here. Double-click a class name or member to edit it on the canvas.
+      </p>
+    </>
+  );
+}

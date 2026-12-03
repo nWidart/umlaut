@@ -1,4 +1,4 @@
-import { emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, header, node, open, P, source, test } from './helpers';
+import { emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, header, node, open, P, source, test, HARBOR } from './helpers';
 
 test('class menu changes the kind through a submenu', async ({ page }) => {
   await open(page);
@@ -15,10 +15,11 @@ test('menus work from the keyboard; ArrowRight only opens submenus', async ({ pa
   await open(page);
   const h = await header(page, `${P}.entity.Vessel`);
   await page.mouse.click(h.x, h.y, { button: 'right' });
-  await page.keyboard.press('ArrowDown'); // Edit…
+  await page.keyboard.press('ArrowDown'); // Rename
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('dialog[open]')).toHaveCount(0);
-  await page.keyboard.press('ArrowDown'); // Kind ›
+  await expect(page.locator('.uml-inline')).toHaveCount(0);
+  await expect(page.locator('.ctx-menu')).toHaveCount(1);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown'); // Edit in inspector, Add member, Kind ›
   await page.keyboard.press('ArrowRight');
   await expect(page.locator('.ctx-menu')).toHaveCount(2);
   await page.keyboard.press('ArrowLeft');
@@ -55,7 +56,7 @@ test('canvas menu creates in the package under the pointer', async ({ page }) =>
   await page.mouse.click(at.x, at.y, { button: 'right' });
   await expect(page.locator('.ctx-item').first()).toHaveText(/New class in service/);
   await page.locator('.ctx-item', { hasText: 'New interface in service' }).click();
-  await expect(node(page, `${P}.service.NewInterface`)).toBeVisible();
+  await expect(node(page, `${P}.service.NewInterface`).locator('.uml-name-input')).toBeFocused();
 });
 
 test('Delete removes the selected class with its relations', async ({ page }) => {
@@ -82,7 +83,7 @@ test('undo and redo buttons follow the history', async ({ page }) => {
 });
 
 test('the kind icon opens a kind picker', async ({ page }) => {
-  await open(page);
+  await open(page, HARBOR, { inspector: false }); // a canvas wide enough for close-up cards
   await node(page, `${P}.entity.Vessel`).getByRole('button', { name: /change kind/ }).click();
   await page.locator('.ctx-item', { hasText: /^Abstract class$/ }).click();
   await expectSource(page, '            abstract class Vessel\n');

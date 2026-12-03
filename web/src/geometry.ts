@@ -1,5 +1,7 @@
 // Deterministic node sizing (mirrored by styles.css) and package frame computation.
+import * as core from './core';
 import type { Element, Member, Package } from './model';
+import type { Step } from './textEdits';
 
 /** Fonts of the measured texts, as in styles.css (bundled, so every host measures the same). */
 export const FONTS = {
@@ -219,3 +221,9 @@ export function firstInReadingOrder(boxes: Iterable<[string, Rect]>): string | u
   for (const b of boxes) if (!best || b[1].y < best[1].y || (b[1].y === best[1].y && b[1].x < best[1].x)) best = b;
   return best?.[0];
 }
+
+/** A step that moves the new box `id` to the spot `place` gives for its final size: none without `place`. */
+export const placed = (id: string, place?: Place): Step[] => (place ? [(t) => {
+  const el = core.parse(t).elements.find((e) => e.id === id);
+  return el ? core.setPositions(t, { [id]: place(elementSize(el)) }) : [];
+}] : []);

@@ -45,3 +45,23 @@ export function diffEdit(from: string, to: string): TextEdit {
   while (end < max - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end++;
   return { start, end: from.length - end, insert: to.slice(start, to.length - end) };
 }
+
+/** Where `pos` ends up after `batches` applied one after another (see sequence). */
+export const mapThrough = (batches: TextEdit[][], pos: number) => batches.reduce((p, b) => mapOffset(b, p), pos);
+
+/** The message of a caught error. */
+export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** A core refusal as shown next to the control that asked for it: without its "not possible:" lead. */
+export const reason = (message: string) => message.replace(/^not possible:\s*/, '');
+
+/** Why the core would refuse `steps` on `text` (see reason), or null when they apply. A dry run:
+ *  nothing is written. */
+export function refusal(text: string, steps: Step[]): string | null {
+  try {
+    sequence(text, steps);
+    return null;
+  } catch (e) {
+    return reason(errorMessage(e));
+  }
+}

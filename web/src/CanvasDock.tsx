@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { COMMON_KINDS, MORE_KINDS, actionsFor, hintOf, isEnabled, labelOf, type Action, type ActionContext } from './actions';
-import { ELEMENT_KINDS } from './EditorDialog';
+import { ELEMENT_KINDS } from './names';
 import { ChevronUpIcon, KindIcon } from './icons';
 import type { ElementKind } from './model';
 

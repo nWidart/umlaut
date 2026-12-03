@@ -34,7 +34,7 @@ export const deleteElement = (text: string, id: string) => edits(wasm.delete_ele
 
 export const deleteRelation = (text: string, rel: RelationRef) => edits(wasm.delete_relation(text, JSON.stringify(rel)));
 
-/** Empty text deletes the member. */
+/** Empty text deletes the member (the body too, when it held only that member). */
 export const setMember = (text: string, id: string, index: number, member: string) => edits(wasm.set_member(text, id, index, member));
 
 /** Inserts after member `after` (default: at the end). */
