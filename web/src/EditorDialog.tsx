@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { ElementKind, Package } from './model';
 import type { Lookup } from './core';
+import { CloseIcon } from './icons';
 import { TextInput } from './TextInput';
 
 export const ELEMENT_KINDS: [ElementKind, string][] = [
@@ -165,7 +166,7 @@ export function Section({ name, label, htmlFor, onRemove, children }: {
     <div className="field section" data-section={name}>
       <div className="section-head">
         <label htmlFor={htmlFor}>{label}</label>
-        <button type="button" className="section-remove" aria-label={`Remove ${label.toLowerCase()}`} title="Remove" onClick={onRemove}>✕</button>
+        <button type="button" className="section-remove" aria-label={`Remove ${label.toLowerCase()}`} title="Remove" onClick={onRemove}><CloseIcon size={12} /></button>
       </div>
       {children}
     </div>
@@ -273,7 +274,7 @@ export function ChipInput({ id, values, onChange, suggestions, placeholder }: {
       {values.map((v) => (
         <span key={v} className="chip mono">
           {v}
-          <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>✕</button>
+          <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}><CloseIcon size={12} /></button>
         </span>
       ))}
       <TextInput

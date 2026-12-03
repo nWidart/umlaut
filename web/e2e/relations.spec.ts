@@ -50,6 +50,7 @@ test('the relation editor sets type, cardinalities, label and direction', async 
   const d = dialog(page);
   await expect(d.locator('.meaning')).toHaveText('BookService navigates to BookRepository');
   await expect(d.getByLabel('Label', { exact: true })).toHaveCount(0); // on demand only
+  await expect(d.getByRole('button', { name: 'Swap ends' }).locator('svg')).toHaveCount(1);
   await d.getByLabel('Type', { exact: true }).selectOption('composition');
   await expect(d.locator('.meaning')).toHaveText('BookRepository is composed of BookService');
   await d.getByRole('button', { name: '+ Cardinalities' }).click();
@@ -69,7 +70,8 @@ test('a relation declared on the class opens the class editor', async ({ page })
   const p = await edgePoint(page, key);
   await page.mouse.dblclick(p.x, p.y);
   await expect(page.locator('dialog[open] h1')).toHaveText('Edit Book');
-  await expect(dialog(page).locator('.chip')).toHaveText(['LibraryItem✕']);
+  await expect(dialog(page).locator('.chip')).toHaveText(['LibraryItem']);
+  await expect(dialog(page).locator('.chip').getByRole('button', { name: 'Remove LibraryItem' })).toBeVisible();
 });
 
 test('the relation menu lists every type by name', async ({ page }) => {

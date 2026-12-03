@@ -71,3 +71,33 @@ test('double-clicking inside a package frame creates the class in that package',
   await page.mouse.dblclick(at.x, at.y);
   await expect(page.locator('dialog[open] .context-line')).toContainText(`${P}.service`);
 });
+
+test('hovering a class fades the edges that do not touch it', async ({ page }) => {
+  await open(page);
+  const dimmed = page.locator('.react-flow__edge-path.dimmed');
+  await expect(dimmed).toHaveCount(0);
+  const id = `${P}.service.BookService`;
+  await header(page, id).then((p) => page.mouse.move(p.x, p.y));
+  const total = await page.locator('.react-flow__edge').count();
+  // BookService touches its repository and the legacy document service (and its interface).
+  await expect.poll(() => dimmed.count()).toBeGreaterThan(total - 5);
+  const touching = await page.evaluate((id) => window.__umlaut.model()!.relations.filter((r) => !r.hidden && (r.from === id || r.to === id)).map((r) => r.key), id);
+  expect(touching.length).toBeGreaterThan(0);
+  for (const key of touching) await expect(page.locator(`.react-flow__edge[data-id="${key}"] .react-flow__edge-path`)).not.toHaveClass(/dimmed/);
+  await expect.poll(() => dimmed.first().evaluate((e) => getComputedStyle(e).opacity)).toBe('0.35');
+  await page.mouse.move(5, 300);
+  await expect(dimmed).toHaveCount(0);
+});
+
+test('relation labels are pills over the canvas; cardinalities are plain text', async ({ page }) => {
+  await open(page, '@startuml\nclass A\nclass B\nA "1" --> "*" B : uses\n@enduml\n');
+  const label = page.locator('.uml-edge-label.main');
+  await expect(label).toHaveText('uses');
+  const style = await label.evaluate((e) => { const s = getComputedStyle(e); return { radius: parseFloat(s.borderTopLeftRadius), border: s.borderTopWidth }; });
+  expect(style.radius).toBeGreaterThan(8);
+  expect(style.border).toBe('1px');
+  // Not styled as a library card (they share no class).
+  const cards = page.locator('.uml-edge-label.cardinality');
+  await expect(cards).toHaveText(['1', '*']);
+  for (const c of await cards.all()) expect((await c.boundingBox())!.width).toBeLessThan(30);
+});

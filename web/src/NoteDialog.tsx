@@ -1,5 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import * as core from './core';
+import { CloseIcon } from './icons';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import type { Model } from './model';
 import { sequence, type Step } from './textEdits';
@@ -141,7 +142,7 @@ export function NoteDialog({ request, model: liveModel, getText, onSave, onClose
             {draft.links.map((l) => (
               <span key={l} className="chip mono">
                 {shortName(l)}
-                <button type="button" aria-label={`Unlink ${shortName(l)}`} onClick={() => update({ links: draft.links.filter((x) => x !== l) })}>✕</button>
+                <button type="button" aria-label={`Unlink ${shortName(l)}`} onClick={() => update({ links: draft.links.filter((x) => x !== l) })}><CloseIcon size={12} /></button>
               </span>
             ))}
             <select

@@ -4,7 +4,7 @@ import {
   AddOptions, ChipInput, ELEMENT_KINDS, EditorDialog, PackageOptions, Section, TypeRefs, join, shortName, useSections,
   type Creation, type RefItem,
 } from './EditorDialog';
-import { Chevron, KindIcon } from './icons';
+import { Chevron, CloseIcon, KindIcon } from './icons';
 import type { ElementKind, Model } from './model';
 import { sequence, type Step } from './textEdits';
 import { TextInput } from './TextInput';
@@ -338,7 +338,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
                     onPaste={(e) => memberPaste(e, i)}
                   />
                   <button type="button" className="remove" aria-label={`Remove member ${i + 1}`} onClick={() => setMembers(draft.members.filter((_, j) => j !== i))}>
-                    ✕
+                    <CloseIcon size={14} />
                   </button>
                 </li>
               );

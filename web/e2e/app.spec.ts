@@ -79,3 +79,18 @@ test('the browser loads no desktop code', async ({ page }) => {
   await open(page);
   expect(requests.filter((url) => /tauri/i.test(url))).toEqual([]);
 });
+
+test('the splitter is a hairline with a wider grip, accented while hovered', async ({ page }) => {
+  await open(page);
+  const pane = page.locator('.source-pane');
+  const splitter = page.locator('.splitter');
+  expect((await splitter.boundingBox())!.width).toBe(1);
+  const before = await splitter.evaluate((e) => getComputedStyle(e).backgroundColor);
+  // Grabbed 4px off the line: the hit area is wider than what is drawn.
+  const s = await center(splitter);
+  await page.mouse.move(s.x + 4, s.y);
+  await expect.poll(() => splitter.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(before);
+  const width = (await pane.boundingBox())!.width;
+  await drag(page, { x: s.x + 4, y: s.y }, { x: s.x + 104, y: s.y });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(width + 80);
+});

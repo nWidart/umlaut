@@ -71,7 +71,7 @@ const Svg = ({ children, size = 16 }: { children: ReactNode; size?: number }) =>
     {children}
   </svg>
 );
-export const FolderIcon = () => <Svg>{GLYPHS.package}</Svg>;
+export const FolderIcon = ({ size }: { size?: number }) => <Svg size={size}>{GLYPHS.package}</Svg>;
 export const LibraryIcon = () => <Svg><path d="M2.5 3h4v10h-4zM6.5 3h4v10h-4zM11 3.6l2.6-.6 1.9 9.5-2.6.6z" /></Svg>;
 export const GridIcon = () => <Svg>{GLYPHS.struct}</Svg>;
 export const ListIcon = () => <Svg><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" /></Svg>;
@@ -99,3 +99,16 @@ export const CheckIcon = ({ size = 16 }: { size?: number }) => <Svg size={size}>
 export const SunIcon = () => <Svg size={14}><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></Svg>;
 export const MoonIcon = () => <Svg size={14}><path d="M13.5 9.5A5.5 5.5 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z" /></Svg>;
 export const AutoIcon = () => <Svg size={14}><rect x="2" y="3" width="12" height="8.5" rx="1.5" /><path d="M5.5 14h5M8 11.5V14" /></Svg>;
+
+/** The app's mark (.github/assets/brand.html), in its fixed brand colours (tokens in styles.css). */
+export const LogoMark = ({ size = 22 }: { size?: number }) => (
+  <svg className="logo-mark" width={size} height={size} viewBox="32 32 448 448" aria-hidden="true">
+    <rect x="35" y="35" width="442" height="442" rx="93" fill="var(--logo-bg)" stroke="var(--logo-line)" strokeWidth="6" />
+    <rect x="100" y="110" width="150" height="108" rx="12" fill="var(--logo-fg)" />
+    <path d="M100 122a12 12 0 0 1 12-12h126a12 12 0 0 1 12 12v22H100z" fill="var(--logo-accent)" />
+    <rect x="262" y="292" width="150" height="108" rx="12" fill="var(--logo-fg)" />
+    <path d="M262 304a12 12 0 0 1 12-12h126a12 12 0 0 1 12 12v22H262z" fill="var(--logo-accent)" />
+    <path d="M175 218v128h60" fill="none" stroke="var(--logo-fg)" strokeWidth="16" />
+    <path d="M232 330l30 16-30 16z" fill="var(--logo-fg)" />
+  </svg>
+);

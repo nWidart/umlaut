@@ -21,7 +21,7 @@ const library: Library = {
   trash: true,
   list: () => invoke<Listing>('library_list'),
   createFolder: (path) => invoke('library_create_folder', { path }),
-  createDiagram: (folder, name) => invoke<string>('library_create_diagram', { folder, name, text: BLANK }),
+  createDiagram: (folder, name, text) => invoke<string>('library_create_diagram', { folder, name, text }),
   rename: (from, to) => invoke('library_rename', { from, to }),
   remove: (path) => invoke('library_trash', { path }),
   setStarred: (path, starred) => invoke('library_set_starred', { path, starred }),

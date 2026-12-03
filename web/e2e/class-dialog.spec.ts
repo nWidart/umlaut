@@ -155,3 +155,20 @@ test('Enter on a selected class opens its editor', async ({ page }) => {
   await page.keyboard.press('Enter');
   await expect(page.locator('dialog[open] h1')).toHaveText('Edit Book');
 });
+
+test('remove buttons are named icons, and dialogs blur what is behind them', async ({ page }) => {
+  await open(page);
+  await openClassEditor(page, `${P}.entity.Author`);
+  const d = dialog(page);
+  await expect(d.getByRole('button', { name: 'Remove member 1' })).toHaveCount(0); // Author has no members
+  await d.getByRole('button', { name: '+ Add member' }).click();
+  await page.keyboard.type('+name: String');
+  const remove = d.getByRole('button', { name: 'Remove member 1' });
+  await expect(remove.locator('svg')).toHaveCount(1);
+  await expect(remove).toHaveText('');
+  expect(await d.evaluate((e) => getComputedStyle(e, '::backdrop').backdropFilter)).toBe('blur(4px)');
+  await d.getByRole('button', { name: '+ Type parameters' }).click();
+  await expect(d.getByRole('button', { name: 'Remove type parameters' })).toHaveText('');
+  await remove.click();
+  await expect(d.getByRole('button', { name: 'Remove member 1' })).toHaveCount(0);
+});
