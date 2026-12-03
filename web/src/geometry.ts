@@ -74,6 +74,9 @@ export function packageFrames(packages: Package[], elements: Element[], rects: M
       const r = visit(c, depth + 1);
       if (r) parts.push(r);
     }
+    // An empty package is drawn around its placeholder, as PlantUML draws empty packages too.
+    const placeholder = rects.get(placeholderKey(p.id));
+    if (!parts.length && placeholder && !kids.length) parts.push(placeholder);
     if (!parts.length) return null;
     const x = Math.min(...parts.map((r) => r.x)) - PKG_PAD;
     const y = Math.min(...parts.map((r) => r.y)) - PKG_PAD - PKG_TAB;
@@ -86,4 +89,18 @@ export function packageFrames(packages: Package[], elements: Element[], rects: M
   const ids = new Set(packages.map((p) => p.id));
   for (const p of packages) if (!p.parent || !ids.has(p.parent)) visit(p, 0);
   return frames;
+}
+
+/** Content box of an empty package's frame. */
+export const EMPTY_PKG: Size = { width: 120, height: 36 };
+
+/** Key of an empty package's placeholder rect (as passed to packageFrames) and of its ELK node. */
+export const placeholderKey = (pkg: string) => `pkg:${pkg}`;
+
+/** Packages holding nothing at all: no element and no subpackage. */
+export function emptyPackages(packages: Package[], elements: Element[]): Package[] {
+  const used = new Set<string>();
+  for (const el of elements) if (el.package) used.add(el.package);
+  for (const p of packages) if (p.parent) used.add(p.parent);
+  return packages.filter((p) => !used.has(p.id));
 }

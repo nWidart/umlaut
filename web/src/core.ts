@@ -104,3 +104,16 @@ export const addNote = (text: string, pkg: string | null, spec: NoteSpec, positi
 
 export const updateNote = (text: string, id: string, spec: NoteSpec): NoteEdit =>
   JSON.parse(wasm.update_note(text, id, JSON.stringify(spec)));
+
+/** Declares an empty package at the top of `parent` (null = root); `position` places its frame. */
+export const addPackage = (text: string, parent: string | null, name: string, position?: [number, number]) =>
+  edits(wasm.add_package(text, parent ?? '', name, position?.[0] ?? NaN, position?.[1] ?? NaN));
+
+/** Renames the package's last segment everywhere it is written. */
+export const renamePackage = (text: string, id: string, name: string) => edits(wasm.rename_package(text, id, name));
+
+/** Moves a package with its contents into `target` (null = root). */
+export const movePackage = (text: string, id: string, target: string | null) => edits(wasm.move_package(text, id, target ?? ''));
+
+/** Only empty packages can be deleted. */
+export const deletePackage = (text: string, id: string) => edits(wasm.delete_package(text, id));

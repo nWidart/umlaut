@@ -5,7 +5,29 @@ import { compartmentHeight, compartments, stereoText } from './geometry';
 import { useInteraction } from './interaction';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
-export type PackageNode = Node<{ pkg: Package; label: string; dropTarget: boolean; onGrab(pkg: string, e: PointerEvent): void }, 'package'>;
+export type PackageNode = Node<{
+  pkg: Package;
+  label: string;
+  dropTarget: boolean;
+  /** Selected package: this frame's package or one of the outer packages named in its label. */
+  selectedPkg: string | null;
+  /** Nothing inside: the frame surrounds a placeholder. */
+  empty: boolean;
+  onGrab(pkg: string, e: PointerEvent): void;
+  onOpen(pkg: string): void;
+}, 'package'>;
+
+/** Package ids of the label's segments: `org.example.library` names three packages. */
+export function labelSegments(pkg: Package, label: string): { text: string; id: string }[] {
+  const ids = pkg.id.split('.');
+  const segs = label.split('.');
+  const offset = ids.length - segs.length;
+  return segs.map((text, i) => ({ text, id: ids.slice(0, offset + i + 1).join('.') }));
+}
+
+/** Package named by the tab segment under an event, else the frame's own package. */
+export const segmentAt = (target: EventTarget | null, fallback: string) =>
+  (target instanceof HTMLElement && target.closest<HTMLElement>('[data-pkg]')?.dataset.pkg) || fallback;
 
 const BADGES: Partial<Record<ElementKind, [string, string]>> = {
   class: ['C', '#add1b2'],
@@ -100,13 +122,27 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
   );
 }
 
-export function PackageNodeView({ data: { pkg, label, onGrab, dropTarget }, width, height }: NodeProps<PackageNode>) {
+export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, dropTarget, selectedPkg, empty }, width, height }: NodeProps<PackageNode>) {
+  const segments = labelSegments(pkg, label);
+  const selected = segments.some((s) => s.id === selectedPkg);
   return (
-    <div className={`uml-package${dropTarget ? ' drop-target' : ''}`} style={{ width, height }}>
-      {/* The tab is the drag grip: frames themselves let clicks through to the pane and edges. */}
-      <div className="uml-package-tab nopan nodrag" title={`Drag to move ${pkg.id}`} onPointerDown={(e) => onGrab(pkg.id, e)}>
-        {label}
+    <div className={`uml-package${dropTarget ? ' drop-target' : ''}${selected ? ' selected' : ''}`} style={{ width, height }}>
+      {/* The tab is the drag grip: frames themselves let clicks through to the pane and edges.
+          Each segment of a dotted label stands for its own package (click selects, double-click edits). */}
+      <div
+        className="uml-package-tab nopan nodrag"
+        title={`${pkg.id}: drag to move, double-click to edit`}
+        onPointerDown={(e) => onGrab(segmentAt(e.target, pkg.id), e)}
+        onDoubleClick={(e) => { e.stopPropagation(); onOpen(segmentAt(e.target, pkg.id)); }}
+      >
+        {segments.map((s, i) => (
+          <span key={s.id}>
+            {i > 0 && '.'}
+            <span data-pkg={s.id} className={s.id === selectedPkg ? 'seg selected' : 'seg'}>{s.text}</span>
+          </span>
+        ))}
       </div>
+      {empty && <div className="uml-package-empty">empty</div>}
     </div>
   );
 }

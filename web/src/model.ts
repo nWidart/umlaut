@@ -33,7 +33,8 @@ export interface Package {
   id: string; // FQN, e.g. "org.example.library.lending"
   name: string; // last segment
   parent: string | null;
-  range: Range;
+  range: Range; // first statement that declares it
+  position: [number, number] | null; // from a "' @pos <id> x y" line; places the frame while the package is empty
 }
 
 export type Head =
