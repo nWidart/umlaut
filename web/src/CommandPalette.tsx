@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionsFor, hintOf, isEnabled, labelOf, matchesKey, type Action, type ActionContext } from './actions';
 import { fuzzyMatch } from './fuzzy';
+import { KindIcon } from './icons';
 import { TextInput } from './TextInput';
 
 interface Entry {
@@ -95,6 +96,7 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
             onPointerMove={() => i !== active && setActive(i)}
             onClick={() => run(e)}
           >
+            {e.action.icon && <KindIcon kind={e.action.icon} size={18} />}
             <span className="palette-label">{highlight(e)}</span>
             {e.hint && <kbd className="palette-hint">{e.hint}</kbd>}
           </li>

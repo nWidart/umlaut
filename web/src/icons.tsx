@@ -1,0 +1,97 @@
+// Inline SVG icons: one glyph per element kind (drawn in its kind colour on a tinted square), and
+// the 16px chrome icons. All are monoline, stroked with the current text colour.
+import type { CSSProperties, ReactNode } from 'react';
+import type { ElementKind } from './model';
+
+/** Element kinds, plus packages (which are not elements but are created from the same menus). */
+export type IconKind = ElementKind | 'package';
+
+export const KIND_LABELS: Record<IconKind, string> = {
+  class: 'Class', interface: 'Interface', abstract_class: 'Abstract class', enum: 'Enum', entity: 'Entity',
+  annotation: 'Annotation', record: 'Record', exception: 'Exception', struct: 'Struct', protocol: 'Protocol',
+  metaclass: 'Metaclass', stereotype: 'Stereotype', circle: 'Circle', diamond: 'Diamond', note: 'Note', package: 'Package',
+};
+
+/** The colour token of a kind (defined in styles.css for light and dark). */
+export const kindColor = (kind: IconKind) => `var(--kind-${kind}-fg)`;
+
+const classBox = <><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M2.5 6h11M5 9h6M5 11.5h4" /></>;
+
+const GLYPHS: Record<IconKind, ReactNode> = {
+  class: classBox,
+  abstract_class: (
+    <>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" strokeDasharray="2.2 1.6" />
+      <path d="M2.5 6h11M5 9h6M5 11.5h4" />
+    </>
+  ),
+  interface: <><circle cx="8" cy="5.5" r="3" /><path d="M8 8.5v5.5" /></>,
+  enum: <path d="M3 4.5h.01M3 8h.01M3 11.5h.01M6 4.5h7M6 8h7M6 11.5h7" />,
+  entity: (
+    <>
+      <ellipse cx="8" cy="4" rx="5" ry="2" />
+      <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" />
+    </>
+  ),
+  annotation: <path d="M10.5 8a2.5 2.5 0 1 1-5 0a2.5 2.5 0 0 1 5 0v1a1.75 1.75 0 0 0 3.5 0V8a6 6 0 1 0-2.4 4.8" />,
+  record: <><rect x="2.5" y="3" width="11" height="10" rx="1.5" /><path d="M2.5 6.5h11M7 6.5V13" /></>,
+  exception: <path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z" />,
+  struct: (
+    <>
+      <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" />
+      <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" />
+    </>
+  ),
+  protocol: <><circle cx="6" cy="8" r="3.5" /><circle cx="10" cy="8" r="3.5" /></>,
+  metaclass: <><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><rect x="5.5" y="5.5" width="5" height="5" rx="1" /></>,
+  stereotype: <path d="M4 5 1.5 8 4 11M6.5 5 4 8l2.5 3M9.5 5 12 8l-2.5 3M12 5l2.5 3-2.5 3" />,
+  circle: <circle cx="8" cy="8" r="5.5" />,
+  diamond: <path d="M8 2.5 13.5 8 8 13.5 2.5 8z" />,
+  note: <path d="M3.5 2.5h6l3 3v8h-9zM9.5 2.5v3h3" />,
+  package: <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" />,
+};
+
+/** A kind's glyph on a tinted rounded square of `size` px (20 in node headers, 16 in menu rows).
+ *  Decorative: the kind is always named next to it, or by the button that holds it. */
+export function KindIcon({ kind, size = 20 }: { kind: IconKind; size?: number }) {
+  const style = { '--kind': kindColor(kind), width: size, height: size, borderRadius: size / 4 } as CSSProperties;
+  const glyph = Math.round(size * 0.65);
+  return (
+    <span className="kind-icon" style={style} aria-hidden="true">
+      <svg width={glyph} height={glyph} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+        {GLYPHS[kind]}
+      </svg>
+    </span>
+  );
+}
+
+// Chrome icons: 16px, drawn with the current text colour.
+const Svg = ({ children, size = 16 }: { children: ReactNode; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    {children}
+  </svg>
+);
+export const FolderIcon = () => <Svg>{GLYPHS.package}</Svg>;
+export const LibraryIcon = () => <Svg><path d="M2.5 3h4v10h-4zM6.5 3h4v10h-4zM11 3.6l2.6-.6 1.9 9.5-2.6.6z" /></Svg>;
+export const GridIcon = () => <Svg>{GLYPHS.struct}</Svg>;
+export const ListIcon = () => <Svg><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" /></Svg>;
+export const PlusIcon = () => <Svg><path d="M8 3v10M3 8h10" /></Svg>;
+export const SearchIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></Svg>;
+export const MoreIcon = () => <Svg><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></Svg>;
+export const DiagramIcon = () => <Svg><rect x="2" y="2.5" width="6" height="4.5" rx=".8" /><rect x="8" y="9" width="6" height="4.5" rx=".8" /><path d="M5 7v4h3" /></Svg>;
+export const Chevron = ({ open }: { open: boolean }) => <Svg size={12}><path d={open ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></Svg>;
+export const ChevronRightIcon = ({ size = 12 }: { size?: number }) => <Svg size={size}><path d="m6 3.5 4.5 4.5L6 12.5" /></Svg>;
+export const BackIcon = () => <Svg size={14}><path d="m10 3-5 5 5 5" /></Svg>;
+export const StarIcon = ({ filled }: { filled: boolean }) => (
+  <Svg>
+    <path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z" fill={filled ? 'currentColor' : 'none'} />
+  </Svg>
+);
+export const UndoIcon = () => <Svg><path d="M5.5 3 2.5 6l3 3" /><path d="M2.5 6h7a4 4 0 0 1 0 8H7" /></Svg>;
+export const RedoIcon = () => <Svg><path d="m10.5 3 3 3-3 3" /><path d="M13.5 6h-7a4 4 0 0 0 0 8H9" /></Svg>;
+export const SwapIcon = () => <Svg><path d="M2.5 5.5h11m-3-3 3 3-3 3M13.5 10.5h-11m3-3-3 3 3 3" /></Svg>;
+export const CloseIcon = ({ size = 16 }: { size?: number }) => <Svg size={size}><path d="m4 4 8 8M12 4l-8 8" /></Svg>;
+export const CheckIcon = ({ size = 16 }: { size?: number }) => <Svg size={size}><path d="m3 8.5 3.5 3.5L13 4.5" /></Svg>;
+export const SunIcon = () => <Svg size={14}><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" /></Svg>;
+export const MoonIcon = () => <Svg size={14}><path d="M13.5 9.5A5.5 5.5 0 1 1 6.5 2.5a4.5 4.5 0 0 0 7 7z" /></Svg>;
+export const AutoIcon = () => <Svg size={14}><rect x="2" y="3" width="12" height="8.5" rx="1.5" /><path d="M5.5 14h5M8 11.5V14" /></Svg>;

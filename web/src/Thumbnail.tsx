@@ -1,14 +1,17 @@
 // A miniature of a diagram for the library: its classes, notes, package frames and relations, laid
 // out as the canvas lays them out (saved positions, ELK for the rest), drawn as one small SVG.
-import { memo, useEffect, useState, type RefObject } from 'react';
+import { memo, useEffect, useState, type CSSProperties, type RefObject } from 'react';
 import * as core from './core';
-import { CHAR_W, HEADER_H, LINE_H, compartments, elementSize, packageFrames, tabRect, type Rect } from './geometry';
+import { COMP_PAD, FONTS, LINE_H, compartmentHeight, compartments, elementSize, headerHeight, packageFrames, tabRect, textWidth, type Rect } from './geometry';
+import { kindColor } from './icons';
 import { elkLayout } from './layout';
 import type { ElementKind } from './model';
 
 interface Box extends Rect {
   name: string;
   kind: ElementKind;
+  /** Height of the header (0 for notes). */
+  head: number;
   /** Lengths in px of the member lines, per compartment. */
   members: number[][];
 }
@@ -47,10 +50,11 @@ async function build(text: string): Promise<Preview> {
     const [x, y] = positions.get(e.id)!;
     const rect = { x, y, ...elementSize(e) };
     rects.set(e.id, rect);
-    const members = e.kind === 'note'
-      ? [(e.text ?? '').split('\n').map((l) => l.length * CHAR_W)]
-      : compartments(e).map((ms) => ms.map((m) => m.text.length * CHAR_W));
-    return { ...rect, name: e.name, kind: e.kind, members };
+    const note = e.kind === 'note';
+    const members = note
+      ? [(e.text ?? '').split('\n').map((l) => textWidth(l, FONTS.note))]
+      : compartments(e).map((ms) => ms.map((m) => textWidth(m.text, FONTS.member)));
+    return { ...rect, name: e.name, kind: e.kind, head: note ? 0 : headerHeight(e), members };
   });
   const frames = packageFrames(model.packages, model.elements, rects).map((f) => ({ rect: f.rect, tab: tabRect(f) }));
   const lines = model.relations.flatMap((r) => {
@@ -123,26 +127,27 @@ export const Thumbnail = memo(function Thumbnail({ preview }: { preview: Preview
       <svg viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} preserveAspectRatio="xMidYMid meet">
         {preview.frames.map((f, i) => (
           <g key={`f${i}`} className="thumb-frame">
-            <rect x={f.rect.x} y={f.rect.y + f.tab.height} width={f.rect.width} height={f.rect.height - f.tab.height} rx="3" />
-            <rect x={f.tab.x} y={f.tab.y} width={Math.min(f.rect.width, f.tab.width)} height={f.tab.height} rx="3" />
+            <rect x={f.rect.x} y={f.rect.y + f.tab.height} width={f.rect.width} height={f.rect.height - f.tab.height} rx="3" vectorEffect="non-scaling-stroke" />
+            <rect x={f.tab.x} y={f.tab.y} width={Math.min(f.rect.width, f.tab.width)} height={f.tab.height} rx="3" vectorEffect="non-scaling-stroke" />
           </g>
         ))}
         {preview.lines.map((l, i) => (
-          <line key={`l${i}`} className="thumb-line" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} strokeDasharray={l.dashed ? '6 5' : undefined} />
+          <line key={`l${i}`} className="thumb-line" x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} strokeDasharray={l.dashed ? '6 5' : undefined} vectorEffect="non-scaling-stroke" />
         ))}
         {preview.boxes.map((b, i) => {
           const note = b.kind === 'note';
-          let y = b.y + (note ? 8 : HEADER_H);
+          // Notes pad their text by 8px; compartments start with their divider and padding.
+          let y = b.y + (note ? 8 - 1 - COMP_PAD : b.head + 1);
           return (
-            <g key={`b${i}`} className={note ? 'thumb-note' : 'thumb-box'}>
-              <rect x={b.x} y={b.y} width={b.width} height={b.height} rx="2" />
-              {!note && <rect className="thumb-head" x={b.x} y={b.y} width={b.width} height={HEADER_H} rx="2" />}
-              {!note && <text x={b.x + b.width / 2} y={b.y + HEADER_H / 2 + 5}>{b.name}</text>}
+            <g key={`b${i}`} className={note ? 'thumb-note' : 'thumb-box'} style={{ '--kind': kindColor(b.kind) } as CSSProperties}>
+              <rect x={b.x} y={b.y} width={b.width} height={b.height} rx="6" vectorEffect="non-scaling-stroke" />
+              {!note && <path className="thumb-head" d={`M${b.x},${b.y + b.head}V${b.y + 6}a6,6 0 0 1 6,-6H${b.x + b.width - 6}a6,6 0 0 1 6,6V${b.y + b.head}z`} />}
+              {!note && <text x={b.x + b.width / 2} y={b.y + b.head / 2 + 6}>{b.name}</text>}
               {b.members.map((ms, c) => {
                 const bars = ms.map((w, j) => (
-                  <rect key={j} className="thumb-member" x={b.x + 10} y={y + 4 + j * LINE_H + 6} width={Math.min(w, b.width - 20)} height="5" rx="2.5" />
+                  <rect key={j} className="thumb-member" x={b.x + 10} y={y + 1 + COMP_PAD + j * LINE_H + 6} width={Math.min(w, b.width - 20)} height="5" rx="2.5" />
                 ));
-                y += ms.length * LINE_H + 8;
+                y += note ? 0 : compartmentHeight(ms.length);
                 return <g key={c}>{bars}</g>;
               })}
             </g>

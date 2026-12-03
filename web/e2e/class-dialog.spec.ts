@@ -8,7 +8,8 @@ test('creates a class with members from an empty spot', async ({ page }) => {
   const d = dialog(page);
   await expect(d.getByLabel('Name', { exact: true })).toBeFocused();
   await page.keyboard.type('LoanExporter');
-  await d.getByLabel('Kind', { exact: true }).selectOption('interface');
+  await d.getByRole('combobox', { name: 'Kind', exact: true }).click();
+  await d.getByRole('option', { name: 'Interface' }).click();
   await d.getByRole('button', { name: '+ Add member' }).click();
   await page.keyboard.type('+export(id: Long): Document');
   await page.keyboard.press('Enter'); // next member line

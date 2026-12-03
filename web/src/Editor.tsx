@@ -25,6 +25,32 @@ interface Props {
   onHistory?(canUndo: boolean, canRedo: boolean): void;
 }
 
+// Colours from the theme tokens in styles.css, so the editor follows light and dark.
+const tokens = EditorView.theme({
+  '&': { color: 'var(--text-primary)', backgroundColor: 'var(--bg-chrome)' },
+  '.cm-content': { caretColor: 'var(--accent)' },
+  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--accent)' },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+    backgroundColor: 'var(--accent-ring)',
+  },
+  '.cm-activeLine': { backgroundColor: 'color-mix(in srgb, var(--surface-hover) 60%, transparent)' },
+  '.cm-gutters': { backgroundColor: 'var(--bg-chrome)', color: 'var(--text-tertiary)', borderRight: '1px solid var(--border-subtle)' },
+  '.cm-activeLineGutter': { backgroundColor: 'var(--surface-hover)', color: 'var(--text-secondary)' },
+  '.cm-foldPlaceholder': { backgroundColor: 'var(--surface-sunken)', border: '1px solid var(--border-subtle)', color: 'var(--text-secondary)' },
+  '.cm-selectionMatch': { backgroundColor: 'var(--accent-soft-strong)' },
+  '&.cm-focused .cm-matchingBracket': { backgroundColor: 'var(--accent-soft-strong)', outline: '1px solid var(--accent-ring)' },
+  '&.cm-focused .cm-nonmatchingBracket': { backgroundColor: 'var(--danger-soft)' },
+  '.cm-searchMatch': { backgroundColor: 'var(--warning-soft)', outline: '1px solid var(--warning-border)' },
+  '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--accent-soft-strong)' },
+  '.cm-panels': { backgroundColor: 'var(--surface-sunken)', color: 'var(--text-primary)' },
+  '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border-subtle)' },
+  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--border-subtle)' },
+  '.cm-textfield': { backgroundColor: 'var(--bg-chrome)', color: 'var(--text-primary)', border: '1px solid var(--border-node)' },
+  '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--surface-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-node)' },
+  '.cm-tooltip': { backgroundColor: 'var(--surface-elevated)', color: 'var(--text-primary)', border: '1px solid var(--border-node)' },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--on-accent)' },
+});
+
 // Marks selections made by the canvas so they are not echoed back through onCursor.
 const CANVAS_SELECT = 'select.canvas';
 
@@ -44,6 +70,7 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
       doc: initial,
       extensions: [
         basicSetup,
+        tokens,
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
             onChangeRef.current(u.state.doc.toString(), u.changes);

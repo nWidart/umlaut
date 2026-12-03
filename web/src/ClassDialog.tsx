@@ -1,9 +1,10 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import * as core from './core';
 import {
   AddOptions, ChipInput, ELEMENT_KINDS, EditorDialog, PackageOptions, Section, TypeRefs, join, shortName, useSections,
   type Creation, type RefItem,
 } from './EditorDialog';
+import { Chevron, KindIcon } from './icons';
 import type { ElementKind, Model } from './model';
 import { sequence, type Step } from './textEdits';
 import { TextInput } from './TextInput';
@@ -274,9 +275,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
       <div className="field">
         <label htmlFor={`${fieldId}-name`}>Name</label>
         <div className="name-row">
-          <select aria-label="Kind" className="kind-select" value={draft.kind} onChange={(e) => update({ kind: e.target.value as ElementKind })}>
-            {ELEMENT_KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-          </select>
+          <KindPicker value={draft.kind} onChange={(kind) => update({ kind })} />
           <TextInput
             id={`${fieldId}-name`}
             ref={nameInput}
@@ -400,5 +399,106 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
       <TypeRefs items={refs.supers} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
       <TypeRefs quiet items={[...refs.generics, ...refs.members]} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
     </EditorDialog>
+  );
+}
+
+/** The kind of the edited class: a select-only combobox listing each kind with its icon. */
+function KindPicker({ value, onChange }: { value: ElementKind; onChange(kind: ElementKind): void }) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const current = Math.max(0, ELEMENT_KINDS.findIndex(([k]) => k === value));
+
+  // The list is a popover, in the top layer above the modal dialog, placed under the button.
+  useLayoutEffect(() => {
+    const l = list.current, b = button.current;
+    if (!l || !b) return;
+    if (!open) {
+      if (l.matches(':popover-open')) l.hidePopover();
+      return;
+    }
+    l.showPopover();
+    const r = b.getBoundingClientRect();
+    const below = r.bottom + 4 + l.offsetHeight <= innerHeight;
+    l.style.left = `${r.left}px`;
+    l.style.top = `${below ? r.bottom + 4 : Math.max(4, r.top - 4 - l.offsetHeight)}px`;
+    l.style.minWidth = `${r.width}px`;
+  }, [open]);
+  useEffect(() => {
+    if (open) list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, active]);
+
+  const show = () => {
+    setActive(current);
+    setOpen(true);
+  };
+  const pick = (i: number) => {
+    onChange(ELEMENT_KINDS[i][0]);
+    setOpen(false);
+  };
+  const keys = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (!open) {
+      if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
+        e.preventDefault();
+        show();
+      }
+      return;
+    }
+    const last = ELEMENT_KINDS.length - 1;
+    const moves: Record<string, number> = { ArrowDown: Math.min(active + 1, last), ArrowUp: Math.max(active - 1, 0), Home: 0, End: last };
+    if (e.key in moves) {
+      e.preventDefault();
+      setActive(moves[e.key]);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      pick(active);
+    } else if (e.key === 'Escape') {
+      e.preventDefault(); // closes the list, not the dialog
+      setOpen(false);
+    } else if (e.key === 'Tab') pick(active);
+  };
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="kind-picker"
+        role="combobox"
+        aria-label="Kind"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={`${id}-list`}
+        aria-activedescendant={open ? `${id}-${active}` : undefined}
+        // Keyboard clicks (detail 0) are handled in onKeyDown.
+        onClick={(e) => { if (e.detail) (open ? setOpen(false) : show()); }}
+        onKeyDown={keys}
+        onBlur={() => setOpen(false)}
+      >
+        <KindIcon kind={value} size={18} />
+        <span>{ELEMENT_KINDS[current][1]}</span>
+        <Chevron open />
+      </button>
+      <ul ref={list} id={`${id}-list`} className="kind-list" role="listbox" aria-label="Kinds" popover="manual">
+        {ELEMENT_KINDS.map(([k, label], i) => (
+          <li
+            key={k}
+            id={`${id}-${i}`}
+            data-index={i}
+            role="option"
+            aria-selected={k === value}
+            className={i === active ? 'active' : undefined}
+            onPointerMove={() => i !== active && setActive(i)}
+            onMouseDown={(e) => e.preventDefault()} // keeps focus on the button
+            onClick={() => pick(i)}
+          >
+            <KindIcon kind={k} size={18} />
+            {label}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

@@ -7,6 +7,7 @@ import type { MenuItem } from './ContextMenu';
 import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
 import { KIND_ARROWS, kindLabel } from './edges';
+import type { IconKind } from './icons';
 import type { Interaction } from './interaction';
 import { EDITABLE_KINDS, type Element, type ElementKind, type Model, type Package, type Range, type Relation } from './model';
 import type { Step } from './textEdits';
@@ -79,6 +80,8 @@ export interface Action {
   /** The keys also work while typing in the source editor or a field. */
   whileTyping?: boolean;
   danger?: boolean;
+  /** Kind icon shown in menus and the palette, for actions that create or change a kind. */
+  icon?: IconKind;
   checked?(c: ActionContext): boolean;
   /** Whether the action applies now: the palette hides it and menus disable it otherwise. */
   enabled?(c: ActionContext): boolean;
@@ -104,6 +107,7 @@ const newActions = ELEMENT_KINDS.map(([kind, name]): Action => ({
   group: 'Diagram',
   label: (c) => `New ${name.toLowerCase()}${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
   hint: kind === 'class' ? 'double-click' : undefined,
+  icon: kind,
   enabled: (c) => c.model !== null,
   run: (c) => c.app.newElement(kind, c.at),
 }));
@@ -113,6 +117,7 @@ const classKindActions = ELEMENT_KINDS.map(([kind, name]): Action => ({
   group: 'Class',
   label: `Change kind to ${name.toLowerCase()}`,
   menuLabel: name,
+  icon: kind,
   checked: (c) => one(c)?.kind === kind,
   enabled: (c) => {
     const el = oneClass(c);
@@ -225,7 +230,7 @@ export const ACTIONS: ActionSource[] = [
   ...classKindActions,
   moveToActions,
   {
-    id: 'class.addNote', group: 'Class', label: 'Add note…',
+    id: 'class.addNote', group: 'Class', label: 'Add note…', icon: 'note',
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.newNote(null, one(c)!.id),
   },
@@ -267,13 +272,13 @@ export const ACTIONS: ActionSource[] = [
 
   ...newActions,
   {
-    id: 'note.new', group: 'Diagram',
+    id: 'note.new', group: 'Diagram', icon: 'note',
     label: (c) => `New note${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
     enabled: (c) => c.model !== null,
     run: (c) => c.app.newNote(c.at),
   },
   {
-    id: 'package.create', group: 'Diagram',
+    id: 'package.create', group: 'Diagram', icon: 'package',
     label: (c) => `New package${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}…`,
     enabled: (c) => c.model !== null,
     run: (c) => c.app.newPackage(c.at),
@@ -392,6 +397,7 @@ export function buildMenu(spec: MenuSpec[], c: ActionContext): MenuItem[] {
       hint: hintOf(a),
       checked: a.checked?.(c),
       danger: a.danger,
+      icon: a.icon,
       disabled: !isEnabled(a, c),
       action: () => a.run(c),
     };
