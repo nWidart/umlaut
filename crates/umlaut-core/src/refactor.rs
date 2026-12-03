@@ -26,7 +26,7 @@ fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
 }
 
 /// Builds a new text from pieces of the old one, remembering where old offsets ended up.
-struct Rebuilder<'a> {
+pub(crate) struct Rebuilder<'a> {
     src: &'a str,
     /// Sorted, non-overlapping replacements applied while copying.
     replacements: Vec<(Range, String)>,
@@ -36,7 +36,7 @@ struct Rebuilder<'a> {
 }
 
 impl<'a> Rebuilder<'a> {
-    fn new(src: &'a str, mut replacements: Vec<(Range, String)>) -> Self {
+    pub(crate) fn new(src: &'a str, mut replacements: Vec<(Range, String)>) -> Self {
         replacements.sort_by_key(|(r, _)| (r.start, r.end));
         replacements.dedup_by_key(|(r, _)| r.start);
         Rebuilder {
@@ -47,7 +47,7 @@ impl<'a> Rebuilder<'a> {
         }
     }
 
-    fn copy(&mut self, from: usize, to: usize) {
+    pub(crate) fn copy(&mut self, from: usize, to: usize) {
         let mut at = from;
         let inside: Vec<(Range, String)> = self
             .replacements
@@ -72,7 +72,7 @@ impl<'a> Rebuilder<'a> {
         }
     }
 
-    fn push(&mut self, text: &str) {
+    pub(crate) fn push(&mut self, text: &str) {
         self.out.push_str(text);
     }
 
@@ -159,7 +159,7 @@ pub(crate) fn ref_candidates(id: &str) -> Vec<String> {
 }
 
 /// Re-qualifies references in the rebuilt text that no longer resolve to their intended target.
-fn fix_refs(old: &Model, rb: &Rebuilder, id_map: &dyn Fn(&str) -> String) -> String {
+pub(crate) fn fix_refs(old: &Model, rb: &Rebuilder, id_map: &dyn Fn(&str) -> String) -> String {
     let text = rb.out.clone();
     let new = analyze(&text);
     let mut fixes: Vec<TextEdit> = Vec::new();
@@ -210,7 +210,7 @@ fn normalize(id: &str) -> String {
 }
 
 /// Checks that `text` means what `old` meant after mapping ids and dropping `removed` ids.
-fn verify(
+pub(crate) fn verify(
     old: &Model,
     text: &str,
     id_map: &dyn Fn(&str) -> String,
@@ -423,7 +423,7 @@ pub fn move_element(
 
 /// First line inside `package` (declarations go before the statements that use them), or the
 /// root insertion point.
-fn top_of(src: &str, model: &Model, package: Option<&str>) -> Option<(usize, String)> {
+pub(crate) fn top_of(src: &str, model: &Model, package: Option<&str>) -> Option<(usize, String)> {
     let Some(id) = package else {
         let start = src.split_inclusive('\n').scan(0, |at, l| {
             let here = *at;

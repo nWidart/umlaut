@@ -8,7 +8,7 @@ import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
 import { KIND_ARROWS, kindLabel } from './edges';
 import type { Interaction } from './interaction';
-import { EDITABLE_KINDS, type Element, type ElementKind, type Model, type Range, type Relation } from './model';
+import { EDITABLE_KINDS, type Element, type ElementKind, type Model, type Package, type Range, type Relation } from './model';
 import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -31,6 +31,13 @@ export interface AppCommands extends Interaction {
   redo(): void;
   clearSelection(): void;
   openPalette(): void;
+  /** Opens the package dialog for a new, empty package at `at`, or in the middle of the view. */
+  newPackage(at: CanvasPoint | null): void;
+  /** Opens the package dialog for a new package holding these elements. */
+  wrapInPackage(ids: string[]): void;
+  editPackage(id: string): void;
+  movePackage(id: string, target: string | null): void;
+  deletePackage(id: string): void;
 }
 
 /** A point on the canvas (flow coordinates) and the package frame under it. */
@@ -45,6 +52,8 @@ export interface ActionContext {
   /** Selected elements (one for actions that need a single target). */
   elements: Element[];
   relation: Relation | null;
+  /** Selected (or right-clicked) package. */
+  package: Package | null;
   /** Where a canvas gesture happened; null means the middle of the view. */
   at: CanvasPoint | null;
   sourceShown: boolean;
@@ -141,6 +150,27 @@ const moveToActions = (c: ActionContext): Action[] => {
   }));
 };
 
+/** `id` is `pkg` itself or something inside it. */
+const within = (id: string, pkg: string) => id === pkg || id.startsWith(`${pkg}.`);
+const isEmptyPackage = (c: ActionContext, pkg: Package) => !c.model?.elements.some((e) => e.package && within(e.package, pkg.id));
+
+const packageMoveActions = (c: ActionContext): Action[] => {
+  const targets: [string | null, string][] = [
+    [null, 'Diagram root'],
+    ...[...(c.model?.packages ?? [])].sort((a, b) => a.id.localeCompare(b.id)).map((p): [string, string] => [p.id, p.id]),
+  ];
+  return targets.map(([target, name]) => ({
+    id: `package.move.${target ?? ''}`,
+    group: 'Package',
+    label: `Move package to ${target ?? 'diagram root'}`,
+    menuLabel: name,
+    checked: (c) => !!c.package && c.package.parent === target,
+    // Not into itself or anything inside it.
+    enabled: (c) => !!c.package && c.package.parent !== target && (target === null || !within(target, c.package.id)),
+    run: (c) => c.app.movePackage(c.package!.id, target),
+  }));
+};
+
 export const ACTIONS: ActionSource[] = [
   // Relation actions come first: with a relation selected, its Enter / ⌫ win.
   {
@@ -207,12 +237,42 @@ export const ACTIONS: ActionSource[] = [
     run: (c) => c.app.deleteElements(c.elements.map((e) => e.id)),
   },
 
+  {
+    id: 'package.edit', group: 'Package', label: 'Rename or move…', keys: ['Enter', 'F2'],
+    enabled: (c) => !!c.package && !c.elements.length && !c.relation,
+    run: (c) => c.app.editPackage(c.package!.id),
+  },
+  packageMoveActions,
+  {
+    id: 'package.showInSource', group: 'Package', label: 'Show in source',
+    enabled: (c) => !!c.package,
+    run: (c) => c.app.showInSource(c.package!.range),
+  },
+  {
+    id: 'package.delete', group: 'Package', keys: ['Backspace', 'Delete'], danger: true,
+    label: (c) => (c.package && !isEmptyPackage(c, c.package) ? 'Delete (only when empty)' : 'Delete'),
+    enabled: (c) => !!c.package && !c.elements.length && !c.relation && isEmptyPackage(c, c.package),
+    run: (c) => c.app.deletePackage(c.package!.id),
+  },
+  {
+    id: 'package.wrap', group: 'Class',
+    label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package…` : 'Wrap in new package…'),
+    enabled: (c) => c.elements.length > 0 && c.elements.every((e) => e.declared),
+    run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
+  },
+
   ...newActions,
   {
     id: 'note.new', group: 'Diagram',
     label: (c) => `New note${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
     enabled: (c) => c.model !== null,
     run: (c) => c.app.newNote(c.at),
+  },
+  {
+    id: 'package.create', group: 'Diagram',
+    label: (c) => `New package${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}…`,
+    enabled: (c) => c.model !== null,
+    run: (c) => c.app.newPackage(c.at),
   },
   { id: 'diagram.autoLayout', group: 'Diagram', label: 'Auto layout', enabled: (c) => c.model !== null, run: (c) => c.app.autoLayout() },
   { id: 'view.fit', group: 'View', label: 'Fit view', run: (c) => c.app.fit() },
@@ -223,7 +283,7 @@ export const ACTIONS: ActionSource[] = [
   },
   {
     id: 'selection.clear', group: 'Selection', label: 'Clear selection', keys: ['Escape'],
-    enabled: (c) => c.elements.length > 0 || !!c.relation,
+    enabled: (c) => c.elements.length > 0 || !!c.relation || !!c.package,
     run: (c) => c.app.clearSelection(),
   },
   { id: 'edit.undo', group: 'Edit', label: 'Undo', keys: ['Mod+Z'], enabled: (c) => c.history.undo, run: (c) => c.app.undo() },
@@ -279,19 +339,33 @@ export type MenuSpec = string | '-' | { label: string; items: MenuSpec[] | ((c: 
 
 /** Right-click menus, by target. */
 export const MENUS = {
-  canvas: [...ELEMENT_KINDS.slice(0, 5).map(([k]) => `diagram.new.${k}`), 'note.new', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource'],
+  canvas: [...ELEMENT_KINDS.slice(0, 5).map(([k]) => `diagram.new.${k}`), 'note.new', 'package.create', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource'],
   classKind: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`),
   class: [
     'class.edit',
     { label: 'Kind', items: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`) },
     { label: 'Move to', items: (c) => moveToActions(c).map((a, i) => (i === 0 ? [a.id, '-'] : [a.id])).flat() },
     'class.addNote',
+    'package.wrap',
     '-',
     'class.showInSource',
     '-',
     'class.delete',
   ],
   note: ['note.edit', '-', 'note.showInSource', '-', 'note.delete'],
+  /** Several selected elements. */
+  selection: ['package.wrap', '-', 'class.delete'],
+  /** A package tab (a segment of a dotted tab names one package). */
+  package: [
+    'package.edit',
+    'diagram.new.class',
+    'package.create',
+    { label: 'Move to', items: (c) => packageMoveActions(c).map((a, i) => (i === 0 ? [a.id, '-'] : [a.id])).flat() },
+    '-',
+    'package.showInSource',
+    '-',
+    'package.delete',
+  ],
   relation: [
     'relation.edit', '-', ...EDITABLE_KINDS.map((k) => `relation.kind.${k}`), '-', 'relation.swap', 'relation.showInSource', 'relation.delete',
   ],

@@ -94,7 +94,16 @@ fn ours(src: &str) -> (Vec<String>, Vec<(String, String)>) {
         .iter()
         .map(|e| e.id.clone())
         .filter(|id| !id.rsplit('.').next().unwrap().starts_with("__note"))
-        .chain(m.packages.iter().map(|p| p.id.clone()))
+        // PlantUML draws a package holding nothing at all, but gives it no qualified name.
+        .chain(
+            m.packages
+                .iter()
+                .filter(|p| {
+                    m.elements.iter().any(|e| e.package.as_ref() == Some(&p.id))
+                        || m.packages.iter().any(|c| c.parent.as_ref() == Some(&p.id))
+                })
+                .map(|p| p.id.clone()),
+        )
         .collect();
     names.sort();
     let mut links: Vec<(String, String)> = m
@@ -380,6 +389,132 @@ fn notes_match_plantuml() {
             &src,
             &result.unwrap_or_else(|e| panic!("{label}: {e}")).edits,
         );
+        if !check(label, &edited) {
+            eprintln!("skipped: .tools/plantuml.jar or java not available");
+            return;
+        }
+    }
+}
+
+#[test]
+fn package_edits_match_plantuml() {
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
+    let p = "org.example.library.lending";
+    let dotted = "@startuml
+package \"a.b.c\" {
+    class Foo
+}
+class Bar
+Bar --> a.b.c.Foo
+Bar ..> .a.b.c.Foo
+package a {
+    package b {
+        class Baz
+    }
+    b.Baz --> b.c.Foo
+}
+@enduml
+";
+    let grouped = {
+        let target = format!("{p}.billing");
+        let s = apply(
+            &src,
+            &umlaut_core::add_package(&src, Some(p), "billing", None).unwrap(),
+        );
+        let s = apply(
+            &s,
+            &umlaut_core::move_element(&s, &format!("{p}.entity.Author"), Some(&target))
+                .unwrap(),
+        );
+        apply(
+            &s,
+            &umlaut_core::move_element(
+                &s,
+                &format!("{p}.service.AuthorService"),
+                Some(&target),
+            )
+            .unwrap(),
+        )
+    };
+    let cases: Vec<(&str, String)> = vec![
+        (
+            "add empty package",
+            umlaut_core::add_package(&src, Some(p), "billing", None)
+                .map(|e| apply(&src, &e))
+                .unwrap(),
+        ),
+        (
+            "add in blockless package",
+            umlaut_core::add_package(&src, Some("org.example"), "shared", None)
+                .map(|e| apply(&src, &e))
+                .unwrap(),
+        ),
+        ("group into new package", grouped),
+        (
+            "rename package",
+            umlaut_core::rename_package(&src, &format!("{p}.entity"), "model")
+                .map(|e| apply(&src, &e))
+                .unwrap(),
+        ),
+        (
+            "rename dotted outer level",
+            umlaut_core::rename_package(&src, "org.example", "org")
+                .map(|e| apply(&src, &e))
+                .unwrap(),
+        ),
+        (
+            "rename dotted middle level",
+            umlaut_core::rename_package(dotted, "a.b", "x")
+                .map(|e| apply(dotted, &e))
+                .unwrap(),
+        ),
+        (
+            "move package to root",
+            umlaut_core::move_package(&src, &format!("{p}.entity"), None)
+                .map(|e| apply(&src, &e))
+                .unwrap(),
+        ),
+        (
+            "move package into sibling",
+            umlaut_core::move_package(
+                &src,
+                &format!("{p}.repository"),
+                Some(&format!("{p}.service")),
+            )
+            .map(|e| apply(&src, &e))
+            .unwrap(),
+        ),
+        (
+            "move package into blockless",
+            umlaut_core::move_package(
+                &src,
+                "org.example.library.integration.catalogmanagement",
+                Some("org.example"),
+            )
+            .map(|e| apply(&src, &e))
+            .unwrap(),
+        ),
+        (
+            "move dotted middle level",
+            umlaut_core::move_package(dotted, "a.b", None)
+                .map(|e| apply(dotted, &e))
+                .unwrap(),
+        ),
+        (
+            "move dotted into package",
+            umlaut_core::move_package(dotted, "a.b.c", Some("a"))
+                .map(|e| apply(dotted, &e))
+                .unwrap(),
+        ),
+        ("delete package", {
+            let s = apply(
+                &src,
+                &umlaut_core::add_package(&src, None, "tmp", None).unwrap(),
+            );
+            apply(&s, &umlaut_core::delete_package(&s, "tmp").unwrap())
+        }),
+    ];
+    for (label, edited) in cases {
         if !check(label, &edited) {
             eprintln!("skipped: .tools/plantuml.jar or java not available");
             return;

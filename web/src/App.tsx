@@ -3,22 +3,23 @@ import {
   Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, applyNodeChanges, useReactFlow,
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import { MENUS, actionForKey, buildMenu, hintOf, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { MENUS, actionForKey, buildMenu, hintOf, isMac, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NoteDialog, type NoteRequest } from './NoteDialog';
+import { PackageDialog, commonPackage, within, type PackageDialogRequest } from './PackageDialog';
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
 import { MarkerDefs, edgeTypes, type RelationEdge } from './edges';
-import { PKG_PAD, elementSize, packageFrames, tabRect, type PackageFrame, type Rect } from './geometry';
+import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
 import { InteractionContext, type Interaction } from './interaction';
 import { elkLayout } from './layout';
-import type { Element, ElementKind, Model, Range, RelationKind } from './model';
-import { nodeTypes, type ElementNode, type PackageNode } from './nodes';
+import type { Element, ElementKind, Model, Package, Range, RelationKind } from './model';
+import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes } from './routing';
 import { Splitter, useSourcePane } from './Splitter';
 import { diffEdit, sequence, type Step } from './textEdits';
@@ -62,6 +63,10 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
   const [relationDialog, setRelationDialog] = useState<number | null>(null);
   const [noteDialog, setNoteDialog] = useState<NoteRequest | null>(null);
+  const [packageDialog, setPackageDialog] = useState<PackageDialogRequest | null>(null);
+  const [selectedPkg, setSelectedPkg] = useState<string | null>(null);
+  /** Live offset of empty-package placeholders while a package tab is dragged. */
+  const [pkgDrag, setPkgDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [palette, setPalette] = useState(false);
@@ -129,13 +134,19 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
 
   // ELK places elements that have no "' @pos" line yet.
   useEffect(() => {
-    if (!model || model.elements.every((el) => el.position || fallback.has(el.id))) return;
+    if (!model) return;
+    const empty = emptyPackages(model.packages, model.elements);
+    if (model.elements.every((el) => el.position || fallback.has(el.id)) && empty.every((p) => p.position || fallback.has(placeholderKey(p.id)))) return;
     let cancelled = false;
     elkLayout(model).then((pos) => {
       if (cancelled) return;
       setFallback((prev) => {
         const next = new Map(prev);
         for (const el of model.elements) if (!el.position && !next.has(el.id) && pos.has(el.id)) next.set(el.id, pos.get(el.id)!);
+        for (const p of empty) {
+          const key = placeholderKey(p.id);
+          if (!p.position && !next.has(key) && pos.has(key)) next.set(key, pos.get(key)!);
+        }
         return next;
       });
     }).catch((e) => showToast(`Layout failed: ${e}`));
@@ -175,15 +186,34 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   const grabPackage = useRef<(pkg: string, e: ReactPointerEvent) => void>(() => {});
   const onGrab = useCallback((pkg: string, e: ReactPointerEvent) => grabPackage.current(pkg, e), []);
 
+  const openPackage = useRef<(pkg: string) => void>(() => {});
+  const onOpenPackage = useCallback((pkg: string) => openPackage.current(pkg), []);
+
+  // Empty packages have no content to wrap: their frame surrounds a placeholder box.
+  const placeholders = useMemo(() => {
+    const rects = new Map<string, Rect>();
+    for (const p of model ? emptyPackages(model.packages, model.elements) : []) {
+      const key = placeholderKey(p.id);
+      const at = p.position ?? fallback.get(key);
+      if (!at) continue;
+      const d = pkgDrag?.ids.has(p.id) ? pkgDrag : null;
+      rects.set(key, { x: at[0] + (d?.dx ?? 0), y: at[1] + (d?.dy ?? 0), ...EMPTY_PKG });
+    }
+    return rects;
+  }, [model, fallback, pkgDrag]);
+  const placeholdersRef = useRef(placeholders);
+  placeholdersRef.current = placeholders;
+
   const frames = useMemo(() => {
     if (!model) return [];
-    return packageFrames(model.packages, model.elements, new Map(elementNodes.map((n) => [n.id, rectOf(n)])));
-  }, [model, elementNodes]);
+    return packageFrames(model.packages, model.elements, new Map([...elementNodes.map((n): [string, Rect] => [n.id, rectOf(n)]), ...placeholders]));
+  }, [model, elementNodes, placeholders]);
 
   const packageNodes = useMemo((): PackageNode[] => frames.map(({ pkg, label, rect, depth }) => ({
     id: `pkg:${pkg.id}`, type: 'package', position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height,
-    data: { pkg, label, onGrab, dropTarget: pkg.id === dropTarget }, draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
-  })), [frames, onGrab, dropTarget]);
+    data: { pkg, label, onGrab, onOpen: onOpenPackage, dropTarget: pkg.id === dropTarget, selectedPkg, empty: placeholders.has(placeholderKey(pkg.id)) },
+    draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
+  })), [frames, onGrab, onOpenPackage, dropTarget, selectedPkg, placeholders]);
 
   const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
 
@@ -214,6 +244,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
 
   const selectEdge = useCallback((id: string | null) => {
     setSelectedEdge(id);
+    setSelectedPkg(null);
     if (id) selectNode(null);
   }, [selectNode]);
 
@@ -239,30 +270,76 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
     runEdit((text) => core.setPositions(text, positions));
   }, [runEdit]);
 
+  const selectPackage = useCallback((id: string | null) => {
+    setSelectedPkg(id);
+    if (!id) return;
+    selectNode(null);
+    setSelectedEdge(null);
+    // Show the statement's first line in the source, as clicking a class does.
+    const pkg = modelRef.current?.packages.find((p) => p.id === id);
+    if (!pkg) return;
+    const eol = (editor.current?.getText() ?? '').indexOf('\n', pkg.range.start);
+    editor.current?.select({ start: pkg.range.start, end: eol < 0 ? pkg.range.end : Math.min(eol, pkg.range.end) });
+  }, [selectNode]);
+
   // Dragging a package tab moves every element in the package (and its subpackages) by the same
-  // delta, live, then commits all positions in one edit.
+  // delta, live, then commits all positions in one edit. Dropped on another package's frame, the
+  // package moves into it. A click without moving selects the package.
   grabPackage.current = (pkg, e) => {
     const m = modelRef.current;
     if (!m || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    const inPkg = new Set(m.elements.filter((el) => el.package === pkg || el.package?.startsWith(`${pkg}.`)).map((el) => el.id));
+    const inPkg = new Set(m.elements.filter((el) => el.package && within(el.package, pkg)).map((el) => el.id));
     const start = new Map(nodesRef.current.filter((n) => inPkg.has(n.id)).map((n) => [n.id, n.position]));
+    const isMoved = (key: string) => within(key.slice(placeholderKey('').length), pkg);
+    const empties = new Map([...placeholdersRef.current].filter(([k]) => isMoved(k)).map(([k, r]) => [k.slice(placeholderKey('').length), { x: r.x, y: r.y }]));
+    // Frames of everything that stays put: where the package can be dropped.
+    const others = new Map<string, Rect>([
+      ...nodesRef.current.filter((n) => !inPkg.has(n.id)).map((n): [string, Rect] => [n.id, rectOf(n)]),
+      ...[...placeholdersRef.current].filter(([k]) => !isMoved(k)),
+    ]);
+    const targets = packageFrames(m.packages, m.elements, others);
     const origin = screenToFlowPosition({ x: e.clientX, y: e.clientY });
     let delta = { x: 0, y: 0 };
+    let dragging = false;
+    let target: string | null = null;
     const move = (ev: PointerEvent) => {
       const p = screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
       delta = { x: p.x - origin.x, y: p.y - origin.y };
+      dragging ||= Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) >= 3;
+      if (!dragging) return;
       setElementNodes((nds) => nds.map((n) => {
         const s0 = start.get(n.id);
         return s0 ? { ...n, position: { x: s0.x + delta.x, y: s0.y + delta.y } } : n;
       }));
+      setPkgDrag({ ids: new Set(empties.keys()), dx: delta.x, dy: delta.y });
+      // Not into itself, nor into a package that already contains it (frames grow to keep it).
+      const t = frameAt(targets, p)?.pkg.id;
+      target = t !== undefined && !within(t, pkg) && !within(pkg, t) ? t : null;
+      if (target !== dropTargetRef.current) setDropTarget(target);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      if (!delta.x && !delta.y) return;
-      commitPositions(Object.fromEntries([...start].map(([id, p]) => [id, [Math.round(p.x + delta.x), Math.round(p.y + delta.y)]])));
+      setDropTarget(null);
+      setPkgDrag(null);
+      if (!dragging) {
+        selectPackage(pkg);
+        return;
+      }
+      const moved = (p: XYPosition): [number, number] => [Math.round(p.x + delta.x), Math.round(p.y + delta.y)];
+      const positions: Record<string, [number, number]> = Object.fromEntries([...start, ...empties].map(([id, p]) => [id, moved(p)]));
+      if (target) {
+        const newId = join(target, shortName(pkg));
+        const into = target;
+        const renamed = Object.fromEntries(Object.entries(positions).map(([id, p]) => [newId + id.slice(pkg.length), p]));
+        if (runEdit([(t) => core.movePackage(t, pkg, into), (t) => core.setPositions(t, renamed)])) {
+          setSelectedPkg(newId);
+          return;
+        }
+      }
+      commitPositions(positions);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -277,7 +354,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
     const el = m.elements.find((e) => e.id === id);
     if (!el?.declared) return;
     const p = 'clientX' in event ? event : event.touches[0];
-    const others = new Map(nodesRef.current.filter((n) => n.id !== id).map((n) => [n.id, rectOf(n)]));
+    const others = new Map<string, Rect>([...nodesRef.current.filter((n) => n.id !== id).map((n): [string, Rect] => [n.id, rectOf(n)]), ...placeholdersRef.current]);
     const frame = frameAt(packageFrames(m.packages, m.elements, others), screenToFlowPosition({ x: p.clientX, y: p.clientY }));
     // Packages that already contain the class are not targets: frames grow to keep it, so
     // dragging past the edge of its own package must not silently move it to a parent.
@@ -312,7 +389,9 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
     try {
       const pos = await elkLayout(model);
       setFallback(new Map());
-      commitPositions(Object.fromEntries(pos));
+      // Empty packages' placeholders are stored under the package id.
+      const pkgKey = placeholderKey('');
+      commitPositions(Object.fromEntries([...pos].map(([k, p]) => [k.startsWith(pkgKey) ? k.slice(pkgKey.length) : k, p])));
     } catch (e) {
       showToast(`Layout failed: ${e}`);
     }
@@ -347,6 +426,72 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   }, []);
 
   const getText = useCallback(() => editor.current?.getText() ?? '', []);
+
+  openPackage.current = (id) => {
+    setMenu(null);
+    setPackageDialog({ mode: 'edit', id });
+  };
+
+  /** Opens the package dialog for a new package; `at` places it while empty. */
+  const createPackage = useCallback((parent: string | null, at: XYPosition | null, classes: string[]) => {
+    setMenu(null);
+    const anchor: [number, number] | null = at && [Math.round(at.x - EMPTY_PKG.width / 2), Math.round(at.y - EMPTY_PKG.height / 2)];
+    setPackageDialog({ mode: 'create', parent, classes, anchor });
+  }, []);
+
+  /** A new package around the declared elements among `ids`, in their deepest common package. */
+  const wrapInPackage = useCallback((ids: string[]) => {
+    const els = (modelRef.current?.elements ?? []).filter((e) => ids.includes(e.id) && e.declared);
+    if (!els.length) {
+      showToast('Only declared classes can move into a package; declare them first');
+      return;
+    }
+    createPackage(commonPackage(els.map((e) => e.package)), null, els.map((e) => e.id));
+  }, [createPackage, showToast]);
+
+  const savePackageDialog = useCallback((steps: Step[], id: string) => {
+    if (!runEdit(steps)) return false;
+    selectNode(null);
+    setSelectedEdge(null);
+    setSelectedPkg(id);
+    return true;
+  }, [runEdit, selectNode]);
+
+  const removePackage = useCallback((id: string) => {
+    if (runEdit((t) => core.deletePackage(t, id))) setSelectedPkg(null);
+  }, [runEdit]);
+
+  // Moves a package into another (or to the root); its contents shift just inside the bottom of
+  // the target frame so it lands visibly there.
+  const movePackageTo = useCallback((id: string, target: string | null) => {
+    const m = modelRef.current;
+    if (!m) return;
+    const newId = join(target, shortName(id));
+    const steps: Step[] = [(t) => core.movePackage(t, id, target)];
+    const frame = frames.find((f) => f.pkg.id === target);
+    const pkgKey = placeholderKey('');
+    const inside = new Set(m.elements.filter((e) => e.package && within(e.package, id)).map((e) => e.id));
+    const items: [string, XYPosition][] = [
+      ...nodesRef.current.filter((n) => inside.has(n.id)).map((n): [string, XYPosition] => [n.id, n.position]),
+      ...[...placeholdersRef.current].filter(([k]) => within(k.slice(pkgKey.length), id)).map(([k, r]): [string, XYPosition] => [k.slice(pkgKey.length), r]),
+    ];
+    if (frame && items.length) {
+      const dx = frame.rect.x + 2 * PKG_PAD - Math.min(...items.map(([, p]) => p.x));
+      const dy = frame.rect.y + frame.rect.height + PKG_TAB + PKG_PAD - Math.min(...items.map(([, p]) => p.y));
+      const positions = Object.fromEntries(items.map(([k, p]): [string, [number, number]] => [newId + k.slice(id.length), [Math.round(p.x + dx), Math.round(p.y + dy)]]));
+      steps.push((t) => core.setPositions(t, positions));
+    }
+    if (runEdit(steps)) setSelectedPkg(newId);
+  }, [frames, runEdit]);
+
+  /** New empty package at a right-clicked point, or in the middle of the view. */
+  const newPackage = useCallback((at: CanvasPoint | null) => {
+    if (at) return createPackage(at.pkg, at.point, []);
+    const r = canvasEl.current?.getBoundingClientRect();
+    if (!r) return;
+    const point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    createPackage(frameAt(frames, point)?.pkg.id ?? null, point, []);
+  }, [screenToFlowPosition, createPackage, frames]);
 
   useEffect(() => host.connect({
     getText,
@@ -454,21 +599,25 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   }, [runEdit, lastKind, selectEdge]);
 
   const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
+  const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
 
   const selectedRel = selectedEdge ? model?.relations[Number(selectedEdge.slice(1))] : undefined;
   const commands: AppCommands = {
     ...interaction,
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit,
+    newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
+    editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
-    clearSelection: () => { selectEdge(null); selectNode(null); },
+    clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
     openPalette: () => { setMenu(null); setPalette(true); },
   };
   contextFor.current = (target) => ({
     model,
     elements: selectedIds.map((id) => model?.elements.find((e) => e.id === id)).filter((e): e is Element => !!e),
     relation: selectedRel ?? null,
+    package: selectedPackage,
     at: null,
     sourceShown: !pane.collapsed,
     history,
@@ -480,7 +629,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   // alone, except for actions marked `whileTyping` (⌘\, ⌘K).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (menu || dialog || noteDialog || relationDialog !== null || palette) return;
+    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog) return;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
     if (!action) return;
@@ -512,6 +661,10 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
           : selectedRel.arrow === 'of'
             ? 'Attached note: Enter or double-click edits the note'
             : `Declared on the class: Enter or double-click edits ${selectedRel.from.slice(selectedRel.from.lastIndexOf('.') + 1)} · ⌫ removes it`
+        : selectedPackage
+          ? `Package ${selectedPackage.id}: Enter or double-click to edit · drag the tab to move it, onto another package to move it there · ⌫ delete (empty only) · ${more}`
+        : selectedIds.length > 1
+          ? `${selectedIds.length} selected: ⌫ delete · right-click to wrap them in a new package`
         : selectedIds.length
           ? `Enter or double-click to edit · ⌫ delete · drag onto a package to move · ${more}`
           : `Double-click to add a class · drag from a dot to connect · ${more}`;
@@ -528,6 +681,13 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
         <button onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}>↷</button>
         <span className="toolbar-sep" />
         <button onClick={() => newElement('class', null)} disabled={!model} title="New class (or double-click empty canvas)">+ Class</button>
+        <button
+          onClick={() => (selectedIds.length ? wrapInPackage(selectedIds) : newPackage(null))}
+          disabled={!model}
+          title={selectedIds.length ? 'New package holding the selected classes' : 'New package (select classes first to wrap them)'}
+        >
+          + Package
+        </button>
         <button onClick={autoLayout} disabled={!model}>Auto layout</button>
         <button onClick={fit}>Fit</button>
         <span className="toolbar-sep" />
@@ -566,9 +726,12 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
               onNodesChange={onNodesChange}
               onNodeDrag={onNodeDrag}
               onNodeDragStop={onNodeDragStop}
-              onNodeClick={(_, n) => {
+              onNodeClick={(e, n) => {
+                if (n.type !== 'element') return; // package tabs handle their own clicks
                 setSelectedEdge(null);
-                if (n.type === 'element') select((n as ElementNode).data.el.range);
+                setSelectedPkg(null);
+                // ⌘/Ctrl-click adds to the selection; moving the editor cursor would collapse it.
+                if (!(e.metaKey || e.ctrlKey)) select((n as ElementNode).data.el.range);
               }}
               onNodeMouseEnter={(_, n) => { if (n.type === 'element') setHovered(n.id); }}
               onNodeMouseLeave={() => setHovered(null)}
@@ -585,18 +748,33 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
               }}
               onNodeContextMenu={(e, n) => {
                 e.preventDefault();
+                if (n.type === 'package') {
+                  const id = segmentAt(e.target, (n as PackageNode).data.pkg.id);
+                  const pkg = modelRef.current?.packages.find((p) => p.id === id);
+                  if (!pkg) return;
+                  selectPackage(id);
+                  const at = { point: screenToFlowPosition({ x: e.clientX, y: e.clientY + 40 }), pkg: id };
+                  setMenu({ x: e.clientX, y: e.clientY, title: `package ${shortName(id)}`, items: buildMenu(MENUS.package, contextFor.current({ elements: [], relation: null, package: pkg, at })) });
+                  return;
+                }
                 if (n.type !== 'element') return;
+                if (n.selected && selectedIds.length > 1) {
+                  const els = selectedIds.map(elementById).filter((x): x is Element => !!x);
+                  setMenu({ x: e.clientX, y: e.clientY, title: `${els.length} selected`, items: buildMenu(MENUS.selection, contextFor.current({ elements: els, relation: null, package: null })) });
+                  return;
+                }
+                setSelectedPkg(null);
                 selectNode(n.id);
                 setSelectedEdge(null);
                 const el = elementById(n.id);
                 const spec = el?.kind === 'note' ? MENUS.note : MENUS.class;
-                if (el) setMenu({ x: e.clientX, y: e.clientY, title: el.kind === 'note' ? 'Note' : shortName(n.id), items: buildMenu(spec, contextFor.current({ elements: [el], relation: null })) });
+                if (el) setMenu({ x: e.clientX, y: e.clientY, title: el.kind === 'note' ? 'Note' : shortName(n.id), items: buildMenu(spec, contextFor.current({ elements: [el], relation: null, package: null })) });
               }}
               onEdgeContextMenu={(e, edge) => {
                 e.preventDefault();
                 const rel = (edge as RelationEdge).data!.rel;
                 selectEdge(edge.id);
-                setMenu({ x: e.clientX, y: e.clientY, title: 'Relation', items: buildMenu(MENUS.relation, contextFor.current({ elements: [], relation: rel })) });
+                setMenu({ x: e.clientX, y: e.clientY, title: 'Relation', items: buildMenu(MENUS.relation, contextFor.current({ elements: [], relation: rel, package: null })) });
               }}
               onEdgeDoubleClick={(_, edge) => openRelationEditor((edge as RelationEdge).data!.rel.index)}
               onConnectEnd={onConnectEnd}
@@ -604,6 +782,8 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
               connectionMode={ConnectionMode.Loose}
               zoomOnDoubleClick={false}
               deleteKeyCode={null}
+              // Same platform test as the shortcuts (xyflow's own reads the user agent).
+              multiSelectionKeyCode={isMac ? 'Meta' : 'Control'}
               minZoom={0.1}
               proOptions={{ hideAttribution: false }}
             >
@@ -618,11 +798,12 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {palette && <CommandPalette context={contextFor.current()} onClose={() => setPalette(false)} />}
       <ErrorBoundary
-        key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}`}
+        key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}${packageDialog ? 'p' : ''}`}
         onError={(e) => {
           setDialog(null);
           setNoteDialog(null);
           setRelationDialog(null);
+          setPackageDialog(null);
           showToast(`The editor failed and was closed: ${e.message}. Your diagram is unchanged.`);
         }}
       >
@@ -640,6 +821,9 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
         )}
         {dialog && model && (
           <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
+        )}
+        {packageDialog && model && (
+          <PackageDialog request={packageDialog} model={model} getText={getText} onSave={savePackageDialog} onClose={() => setPackageDialog(null)} />
         )}
       </ErrorBoundary>
     </div>

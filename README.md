@@ -101,7 +101,12 @@ Every gesture becomes a minimal, undoable text edit; the source pane shows the r
 | Add a note | Right-click empty canvas → New note (floating), or right-click a class → Add note… (attached) |
 | Edit a note | Double-click it, select it and press Enter, or press Enter on its attachment link |
 | Move into a package | Drag the class onto the package frame (it highlights), or right-click → Move to |
-| Move a package | Drag its tab |
+| Add a package | Right-click empty canvas (or a package tab) → New package, or + Package |
+| Wrap classes in a package | Select them (⌘-click or shift-drag), right-click → Wrap in new package, or + Package |
+| Select a package | Click its tab; in a dotted tab (`a.b.c`) each segment is its own package |
+| Rename or move a package | Double-click its tab (or select it and press Enter): name and parent |
+| Move a package | Drag its tab; onto another package's frame to move it inside (it highlights), or right-click → Move to |
+| Delete an empty package | Select it and press ⌫ |
 | Delete | Select and press ⌫ |
 | Undo / redo | ⌘Z / ⇧⌘Z (the editor history) |
 | Show / hide source | ⌘\\, drag the splitter, or double-click it |
@@ -113,14 +118,21 @@ before saving), and the resulting PlantUML is previewed. Types mentioned in type
 members are looked up the way PlantUML resolves names; a missing one can be created on save with
 the kind and package you pick. Saving is a single undo step.
 
-Right-click a class, relation or empty space for every action with its shortcut, or press ⌘K to
-search them all. Menus, shortcuts and the palette share one action registry (`web/src/actions.ts`),
-so a new action added there shows up in all three with the same label and shortcut.
+The package editor holds the package's name and parent. Renaming rewrites the name wherever it is
+written: package statements (one level of a dotted `package "a.b.c"` included), qualified names
+such as `a.b.c.Foo`, and layout lines. Moving cuts the statements that create the package and
+pastes them at the top of the new parent, keeping only the part of a dotted name from the package
+down. A package that holds nothing is drawn as an empty frame, placed by its own layout line.
+
+Right-click a class, relation, package tab or empty space for every action with its shortcut, or
+press ⌘K to search them all. Menus, shortcuts and the palette share one action registry
+(`web/src/actions.ts`), so a new action added there shows up in all three with the same label and
+shortcut.
 
 ## Layout positions
 
-Box positions are stored as comments at the end of the diagram, one line per element, keyed by
-fully qualified name. PlantUML ignores them:
+Box positions are stored as comments at the end of the diagram, one line per element (or empty
+package), keyed by fully qualified name. PlantUML ignores them:
 
 ```
 ' @pos org.example.library.lending.entity.Book 120 40

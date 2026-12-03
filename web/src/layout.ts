@@ -1,6 +1,6 @@
 import type { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
 import type { Head, Model } from './model';
-import { elementSize, PKG_PAD, PKG_TAB } from './geometry';
+import { EMPTY_PKG, elementSize, PKG_PAD, PKG_TAB } from './geometry';
 
 // ELK is ~1.5 MB; load it on first layout.
 let elk: Promise<{ layout(graph: ElkNode): Promise<ElkNode> }> | null = null;
@@ -17,7 +17,8 @@ function upperFirst(from: string, left: Head, to: string, right: Head): [string,
   return [from, to];
 }
 
-// Full ELK layout of the model; returns absolute top-left positions of elements.
+// Full ELK layout of the model; returns absolute top-left positions of elements, and of the
+// placeholders of empty packages (keyed `pkg:<id>`).
 export async function elkLayout(model: Model): Promise<Map<string, [number, number]>> {
   const root: ElkNode = {
     id: '__root',
@@ -50,8 +51,9 @@ export async function elkLayout(model: Model): Promise<Map<string, [number, numb
     edges.push({ id: `e${r.index}`, sources: [upper], targets: [lower] });
   }
   root.edges = edges;
-  // ELK rejects empty compound nodes without a size.
-  for (const n of pkgs.values()) if (!n.children!.length) Object.assign(n, { width: 60, height: 40 });
+  // ELK rejects empty compound nodes without a size; give them their frame's.
+  const frame = { width: EMPTY_PKG.width + 2 * PKG_PAD, height: EMPTY_PKG.height + 2 * PKG_PAD + PKG_TAB };
+  for (const n of pkgs.values()) if (!n.children!.length) Object.assign(n, frame);
 
   const out = await (await getElk()).layout(root);
   const result = new Map<string, [number, number]>();
@@ -60,6 +62,8 @@ export async function elkLayout(model: Model): Promise<Map<string, [number, numb
       const x = ox + (c.x ?? 0);
       const y = oy + (c.y ?? 0);
       if (ids.has(c.id)) result.set(c.id, [Math.round(x), Math.round(y)]);
+      // An empty package: its placeholder, keyed by placeholderKey().
+      else if (pkgs.has(c.id.slice(4)) && !c.children?.length) result.set(c.id, [Math.round(x + PKG_PAD), Math.round(y + PKG_PAD + PKG_TAB)]);
       walk(c, x, y);
     }
   };

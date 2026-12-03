@@ -252,6 +252,18 @@ pub struct Package {
     /// `{` of that same statement.
     #[serde(skip)]
     pub open: Option<Range>,
+    /// From a `' @pos` line; places the package's frame while it holds nothing.
+    pub position: Option<[f64; 2]>,
+}
+
+/// One `package <name> { ... }` statement. A dotted name declares a chain of packages.
+#[derive(Clone, Debug)]
+pub struct PackageStmt {
+    /// Innermost package this statement declares.
+    pub id: String,
+    /// The written name (`"a.b"`, quotes included).
+    pub name: Range,
+    pub range: Range,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,6 +379,12 @@ pub struct Model {
     pub enduml: Option<u32>,
     #[serde(skip)]
     pub refs: Vec<Ref>,
+    /// Every package statement, in source order.
+    #[serde(skip)]
+    pub package_stmts: Vec<PackageStmt>,
+    /// The name (or alias) token of every class and note declaration, with the id it declares.
+    #[serde(skip)]
+    pub decl_names: Vec<Ref>,
 }
 
 impl Model {
@@ -666,6 +684,7 @@ impl Builder<'_> {
             range,
             close: None,
             open: None,
+            position: None,
         });
     }
 
@@ -677,6 +696,13 @@ impl Builder<'_> {
             id = join(&id, seg);
         }
         self.ensure_package(&id, range);
+        if let Some(name) = child(node, NAME) {
+            self.model.package_stmts.push(PackageStmt {
+                id: id.clone(),
+                name: name.text_range().into(),
+                range,
+            });
+        }
         if let Some(close) = tokens(node).find(|t| t.kind() == RBRACE)
             && let Some(p) = self.model.packages.iter_mut().find(|p| p.id == id)
         {
@@ -785,6 +811,12 @@ impl Builder<'_> {
             short_name(&name).to_string()
         };
         let id = self.declare(&code, ElementKind::from_keyword(&kw), &display, range);
+        if let Some(n) = child(node, ALIAS).or_else(|| child(node, NAME)) {
+            self.model.decl_names.push(Ref {
+                range: n.text_range().into(),
+                target: id.clone(),
+            });
+        }
         let i = self.index[&id];
         if self.model.elements[i].decl.is_none() {
             let words: Vec<_> = tokens(node)
@@ -900,6 +932,12 @@ impl Builder<'_> {
                 format!("__note{}", self.anon_notes)
             });
         let id = self.declare(&code, ElementKind::Note, &code, range);
+        if let Some(n) = child(node, ALIAS) {
+            self.model.decl_names.push(Ref {
+                range: n.text_range().into(),
+                target: id.clone(),
+            });
+        }
         let i = self.index[&id];
         self.model.elements[i].text = Some(text);
         if self.model.elements[i].decl.is_none() {
@@ -1050,9 +1088,11 @@ impl Builder<'_> {
             }
         }
         for (id, p, range) in std::mem::take(&mut self.positions_pending) {
-            match self.index.get(&id) {
-                Some(&i) => self.model.elements[i].position = Some(p),
-                None => self.diag(
+            let pkg = self.model.packages.iter_mut().find(|k| k.id == id);
+            match (self.index.get(&id), pkg) {
+                (Some(&i), _) => self.model.elements[i].position = Some(p),
+                (None, Some(pkg)) => pkg.position = Some(p),
+                (None, None) => self.diag(
                     Severity::Warning,
                     format!("`@pos` for unknown element `{id}`"),
                     range,
