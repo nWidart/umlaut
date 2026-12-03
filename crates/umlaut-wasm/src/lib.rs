@@ -197,3 +197,13 @@ pub fn update_relation(src: &str, index: usize, patch: &str) -> Result<String, J
     let patch: umlaut_core::RelationPatch = serde_json::from_str(patch)?;
     edits(src, umlaut_core::update_relation(src, index, &patch))
 }
+
+/// The arrow a relation would be written with for `kind`, keeping its head side, length,
+/// style and direction hint (what `set_relation_kind` would write).
+#[wasm_bindgen]
+pub fn rewrite_arrow(arrow: &str, relation_kind: &str) -> Result<String, JsError> {
+    Ok(umlaut_core::edit::rewrite_arrow(
+        arrow,
+        kind(relation_kind)?,
+    )?)
+}

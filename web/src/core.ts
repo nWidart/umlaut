@@ -77,3 +77,6 @@ export interface RelationPatch {
 
 export const updateRelation = (text: string, index: number, patch: RelationPatch) =>
   edits(wasm.update_relation(text, index, JSON.stringify(patch)));
+
+/** The arrow written for `kind`, keeping the existing arrow's head side, length and hints. */
+export const rewriteArrow = (arrow: string, kind: RelationKind): string => wasm.rewrite_arrow(arrow, kind);

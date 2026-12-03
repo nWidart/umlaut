@@ -117,7 +117,8 @@ export function useSections<K extends string>(initial: K[]) {
   const focus = useRef<K | null>(null);
   useLayoutEffect(() => {
     if (!focus.current) return;
-    document.querySelector<HTMLElement>(`[data-section="${focus.current}"] :is(input, select)`)?.focus();
+    const k = focus.current;
+    document.querySelector<HTMLElement>(`:is(input, select)[data-section="${k}"], [data-section="${k}"] :is(input, select)`)?.focus();
     focus.current = null;
   });
   return {
@@ -193,15 +194,18 @@ export function PackageOptions({ packages }: { packages: Package[] }) {
 }
 
 /** How each referenced type name resolves; missing ones can be marked for creation. */
-export function TypeRefs({ items, creations, onChange, packages, defaultPkg }: {
+export function TypeRefs({ items, creations, onChange, packages, defaultPkg, quiet }: {
   items: RefItem[];
+  /** Collapse into one muted line (for mentions that do not block saving). */
+  quiet?: boolean;
   creations: Map<string, Creation>;
   onChange(name: string, creation: Creation | null): void;
   packages: Package[];
   defaultPkg: string | null;
 }) {
-  if (!items.some((i) => i.result.status !== 'found')) return null;
-  return (
+  const problems = items.filter((i) => i.result.status !== 'found');
+  if (!problems.length) return null;
+  const list = (
     <ul className="refs">
       {items.map(({ name, result, defaultKind }) => {
         if (result.status === 'found') return null; // only problems are worth showing
@@ -235,6 +239,17 @@ export function TypeRefs({ items, creations, onChange, packages, defaultPkg }: {
         );
       })}
     </ul>
+  );
+  if (!quiet) return list;
+  const creating = problems.filter((p) => creations.has(p.name)).length;
+  return (
+    <details className="refs-quiet" open={creating > 0 || undefined}>
+      <summary>
+        {problems.length} type{problems.length === 1 ? '' : 's'} not in the diagram: {problems.map((p) => p.name).join(', ')}
+        {creating > 0 && ` · creating ${creating}`}
+      </summary>
+      {list}
+    </details>
   );
 }
 

@@ -43,6 +43,8 @@ export function elementSize(el: Element): Size {
 
 export interface PackageFrame {
   pkg: Package;
+  /** `org.example.library` when outer packages only contain this one. */
+  label: string;
   rect: Rect;
   depth: number;
 }
@@ -57,9 +59,13 @@ export function packageFrames(packages: Package[], elements: Element[], rects: M
     if (r && el.package) own.set(el.package, [...(own.get(el.package) ?? []), r]);
   }
   const frames: PackageFrame[] = [];
-  const visit = (p: Package, depth: number): Rect | null => {
+  const visit = (p: Package, depth: number, prefix = ''): Rect | null => {
+    const label = prefix + p.name;
+    const kids = children.get(p.id) ?? [];
+    // A package holding nothing but one package is drawn as a single frame, as it is written.
+    if (!own.get(p.id)?.length && kids.length === 1) return visit(kids[0], depth, `${label}.`);
     const parts = [...(own.get(p.id) ?? [])];
-    for (const c of children.get(p.id) ?? []) {
+    for (const c of kids) {
       const r = visit(c, depth + 1);
       if (r) parts.push(r);
     }
@@ -69,7 +75,7 @@ export function packageFrames(packages: Package[], elements: Element[], rects: M
     const right = Math.max(...parts.map((r) => r.x + r.width)) + PKG_PAD;
     const bottom = Math.max(...parts.map((r) => r.y + r.height)) + PKG_PAD;
     const rect = { x, y, width: right - x, height: bottom - y };
-    frames.push({ pkg: p, rect, depth });
+    frames.push({ pkg: p, label, rect, depth });
     return rect;
   };
   const ids = new Set(packages.map((p) => p.id));

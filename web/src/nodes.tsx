@@ -5,7 +5,7 @@ import { compartmentHeight, compartments, stereoText } from './geometry';
 import { useInteraction } from './interaction';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
-export type PackageNode = Node<{ pkg: Package; dropTarget: boolean; onGrab(pkg: string, e: PointerEvent): void }, 'package'>;
+export type PackageNode = Node<{ pkg: Package; label: string; dropTarget: boolean; onGrab(pkg: string, e: PointerEvent): void }, 'package'>;
 
 const BADGES: Partial<Record<ElementKind, [string, string]>> = {
   class: ['C', '#add1b2'],
@@ -95,12 +95,12 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
   );
 }
 
-export function PackageNodeView({ data: { pkg, onGrab, dropTarget }, width, height }: NodeProps<PackageNode>) {
+export function PackageNodeView({ data: { pkg, label, onGrab, dropTarget }, width, height }: NodeProps<PackageNode>) {
   return (
     <div className={`uml-package${dropTarget ? ' drop-target' : ''}`} style={{ width, height }}>
       {/* The tab is the drag grip: frames themselves let clicks through to the pane and edges. */}
       <div className="uml-package-tab nopan nodrag" title={`Drag to move ${pkg.id}`} onPointerDown={(e) => onGrab(pkg.id, e)}>
-        {pkg.name}
+        {label}
       </div>
     </div>
   );

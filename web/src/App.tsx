@@ -57,6 +57,7 @@ function Workspace() {
   const [hovered, setHovered] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
   const [relationDialog, setRelationDialog] = useState<number | null>(null);
+  const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
@@ -171,9 +172,9 @@ function Workspace() {
     return packageFrames(model.packages, model.elements, new Map(elementNodes.map((n) => [n.id, rectOf(n)])));
   }, [model, elementNodes]);
 
-  const packageNodes = useMemo((): PackageNode[] => frames.map(({ pkg, rect, depth }) => ({
+  const packageNodes = useMemo((): PackageNode[] => frames.map(({ pkg, label, rect, depth }) => ({
     id: `pkg:${pkg.id}`, type: 'package', position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height,
-    data: { pkg, onGrab, dropTarget: pkg.id === dropTarget }, draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
+    data: { pkg, label, onGrab, dropTarget: pkg.id === dropTarget }, draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
   })), [frames, onGrab, dropTarget]);
 
   const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
@@ -313,6 +314,14 @@ function Workspace() {
     setDialog({ mode: 'create', kind, pkg, anchor: [Math.round(at.x - 60), Math.round(at.y - 15)] });
   }, []);
 
+  const canvasEl = useRef<HTMLElement>(null);
+  const addClassAtCenter = useCallback(() => {
+    const r = canvasEl.current?.getBoundingClientRect();
+    if (!r) return;
+    const at = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    createElement('class', frameAt(frames, at)?.pkg.id ?? null, at);
+  }, [screenToFlowPosition, createElement, frames]);
+
   const openEditor = useCallback((id: string) => {
     const n = nodesRef.current.find((x) => x.id === id);
     const el = modelRef.current?.elements.find((e) => e.id === id);
@@ -369,6 +378,13 @@ function Workspace() {
     openKindMenu: (id, x, y) => setMenu({ x, y, title: 'Kind', items: kindItems(id) }),
     setRelationKind: (index, kind) => {
       if (runEdit((t) => core.setRelationKind(t, index, kind))) setLastKind(kind);
+    },
+    swapRelation: (index) => {
+      const r = modelRef.current?.relations[index];
+      if (!r) return;
+      runEdit((t) => core.updateRelation(t, index, {
+        from: r.to, to: r.from, kind: r.kind, label: r.label, fromCard: r.toCard, toCard: r.fromCard, direction: r.direction,
+      }));
     },
     deleteRelation: (index) => {
       if (runEdit((t) => core.deleteRelation(t, index))) setSelectedEdge(null);
@@ -501,10 +517,15 @@ function Workspace() {
 
   const diagnostics = model?.diagnostics ?? [];
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
+  const selectedRel = selectedEdge ? model?.relations[Number(selectedEdge.slice(1))] : undefined;
   const hint = dropTarget
       ? `Drop to move into ${dropTarget}`
-      : selectedEdge
-        ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
+      : selectedRel
+        ? selectedRel.editable
+          ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
+          : selectedRel.arrow === 'of'
+            ? 'Note link: edit it in the source'
+            : `Declared on the class: Enter or double-click edits ${selectedRel.from.slice(selectedRel.from.lastIndexOf('.') + 1)} · ⌫ removes it`
         : selectedIds.length
           ? 'Enter or double-click to edit · ⌫ delete · drag onto a package to move · right-click for more'
           : 'Double-click to add a class · drag from a dot to connect · right-click for more';
@@ -517,23 +538,24 @@ function Workspace() {
           Source
         </button>
         <span className="toolbar-sep" />
-        <button onClick={() => editor.current?.undo()} title={`Undo (${MOD}Z)`}>↶</button>
-        <button onClick={() => editor.current?.redo()} title={`Redo (${isMac ? '⇧⌘Z' : 'Ctrl+Y'})`}>↷</button>
+        <button onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${MOD}Z)`}>↶</button>
+        <button onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${isMac ? '⇧⌘Z' : 'Ctrl+Y'})`}>↷</button>
         <span className="toolbar-sep" />
+        <button onClick={addClassAtCenter} disabled={!model} title="New class (or double-click empty canvas)">+ Class</button>
         <button onClick={autoLayout} disabled={!model}>Auto layout</button>
         <button onClick={fit}>Fit</button>
         <span className="spacer" />
-        <button
-          className={`diag-count${errors ? ' has-errors' : ''}`}
-          onClick={showPane}
-          title="Show diagnostics"
-        >
-          {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
-        </button>
+        {diagnostics.length ? (
+          <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
+            {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
+          </button>
+        ) : (
+          <span className="muted">No problems</span>
+        )}
       </header>
       <div className="split">
-        <aside className="source-pane" style={{ width: pane.collapsed ? 0 : pane.width }} aria-hidden={pane.collapsed}>
-          <Editor ref={editor} initial={fixture} onChange={onTextChange} onCursor={onCursor} />
+        <aside className="source-pane" style={{ width: pane.collapsed ? 0 : pane.width }} inert={pane.collapsed}>
+          <Editor ref={editor} initial={fixture} onChange={onTextChange} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
           <div className="diagnostics">
             {parseError && <div className="diag error">Parse failed: {parseError}</div>}
             {diagnostics.map((d, i) => (
@@ -545,7 +567,7 @@ function Workspace() {
           </div>
         </aside>
         <Splitter pane={pane} setPane={setPane} toggle={togglePane} />
-        <main className="canvas">
+        <main className="canvas" ref={canvasEl}>
           <MarkerDefs />
           <InteractionContext value={interaction}>
             <ReactFlow
@@ -594,7 +616,7 @@ function Workspace() {
               proOptions={{ hideAttribution: false }}
             >
               <Background gap={24} />
-              <Controls showInteractive={false} />
+              <Controls showInteractive={false} showFitView={false} />
             </ReactFlow>
           </InteractionContext>
           <div className="hint-bar">{hint}</div>

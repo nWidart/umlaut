@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import * as core from './core';
-import { KIND_ARROWS, kindLabel } from './edges';
+import { kindLabel } from './edges';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import { EDITABLE_KINDS, type Model, type Relation, type RelationKind } from './model';
 import { sequence, type Step } from './textEdits';
@@ -117,7 +117,7 @@ export function RelationDialog({ index, model, getText, onSave, onClose }: Props
         <label htmlFor={`${id}-kind`}>Type</label>
         <select id={`${id}-kind`} ref={first} className="mono" value={draft.kind} onChange={(e) => update({ kind: e.target.value as RelationKind })}>
           {EDITABLE_KINDS.map((k) => (
-            <option key={k} value={k}>{`${KIND_ARROWS[k].padEnd(5, '\u2007')} ${kindLabel(k)}`}</option>
+            <option key={k} value={k}>{`${core.rewriteArrow(rel.arrow, k).padEnd(6, '\u2007')} ${kindLabel(k)}`}</option>
           ))}
         </select>
       </div>

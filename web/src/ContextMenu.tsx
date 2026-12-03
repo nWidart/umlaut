@@ -62,7 +62,7 @@ export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
   }, [sub]);
 
   const openSub = (index: number) => {
-    const el = ref.current?.querySelectorAll<HTMLElement>('[data-index]')[index];
+    const el = ref.current?.querySelector<HTMLElement>(`[data-index="${index}"]`);
     const r = el?.getBoundingClientRect();
     if (r) setSub({ index, x: r.right - 2, y: r.top - 5 });
   };
@@ -99,7 +99,12 @@ export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
           e.stopPropagation();
           if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
           else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
-          else if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') { e.preventDefault(); activate(active); }
+          else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(active); }
+          else if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            const item = items[active];
+            if (item && isEntry(item) && item.items && !item.disabled) openSub(active); // only opens submenus
+          }
           else if (e.key === 'ArrowLeft' && onBack) onBack();
           else if (e.key === 'Escape') (onBack ?? onClose)();
         }}
@@ -110,7 +115,10 @@ export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
             <button
               key={i}
               data-index={i}
-              role="menuitem"
+              role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={item.checked === undefined ? undefined : item.checked}
+              aria-haspopup={item.items ? 'menu' : undefined}
+              aria-expanded={item.items ? sub?.index === i : undefined}
               className={`ctx-item${i === active ? ' active' : ''}${item.danger ? ' danger' : ''}`}
               disabled={item.disabled}
               onPointerEnter={() => {

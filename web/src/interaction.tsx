@@ -8,6 +8,8 @@ export interface Interaction {
   openKindMenu(id: string, x: number, y: number): void;
   setRelationKind(index: number, kind: RelationKind): void;
   deleteRelation(index: number): void;
+  /** Exchanges the two ends, reversing what the relation means. */
+  swapRelation(index: number): void;
 }
 
 export const InteractionContext = createContext<Interaction | null>(null);

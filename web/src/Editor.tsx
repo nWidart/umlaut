@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
 import { ChangeSet } from '@codemirror/state';
-import { redo, undo } from '@codemirror/commands';
+import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import type { Range, TextEdit } from './model';
 
 export interface EditorHandle {
@@ -20,18 +20,22 @@ interface Props {
   onChange(text: string): void;
   /** Cursor moved by the user (not by `select`). Offset in UTF-16 code units. */
   onCursor?(offset: number): void;
+  /** Whether undo / redo are possible, after every change. */
+  onHistory?(canUndo: boolean, canRedo: boolean): void;
 }
 
 // Marks selections made by the canvas so they are not echoed back through onCursor.
 const CANVAS_SELECT = 'select.canvas';
 
-export function Editor({ ref, initial, onChange, onCursor }: Props) {
+export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onCursorRef = useRef(onCursor);
   onCursorRef.current = onCursor;
+  const onHistoryRef = useRef(onHistory);
+  onHistoryRef.current = onHistory;
 
   useEffect(() => {
     const v = new EditorView({
@@ -40,7 +44,10 @@ export function Editor({ ref, initial, onChange, onCursor }: Props) {
       extensions: [
         basicSetup,
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) onChangeRef.current(u.state.doc.toString());
+          if (u.docChanged) {
+            onChangeRef.current(u.state.doc.toString());
+            onHistoryRef.current?.(undoDepth(u.state) > 0, redoDepth(u.state) > 0);
+          }
           if (u.selectionSet && !u.transactions.some((tr) => tr.isUserEvent(CANVAS_SELECT))) {
             // A cursor in the indentation belongs to the statement on that line.
             const head = u.state.selection.main.head;

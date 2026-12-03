@@ -1,4 +1,5 @@
 import { BaseEdge, EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from '@xyflow/react';
+import * as core from './core';
 import { useInteraction } from './interaction';
 import { EDITABLE_KINDS, type Head, type Relation, type RelationKind } from './model';
 import { midpoint, roundedPath, type Pt } from './routing';
@@ -15,7 +16,7 @@ export const kindLabel = (k: RelationKind) => k.replace('_', ' ');
 
 /** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
 function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
-  const { setRelationKind, deleteRelation, openRelationEditor } = useInteraction();
+  const { setRelationKind, deleteRelation, openRelationEditor, swapRelation } = useInteraction();
   const zoom = useStore((s) => s.transform[2]);
   return (
     <div
@@ -31,11 +32,16 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
             title={`${kindLabel(k)} (${i + 1})`}
             onClick={() => setRelationKind(rel.index, k)}
           >
-            {KIND_ARROWS[k]}
+            {core.rewriteArrow(rel.arrow, k)}
           </button>
         ))
       ) : (
-        <span className="edge-toolbar-note">{rel.arrow === 'of' ? 'note link' : `declared by \`${rel.arrow}\``}</span>
+        <span className="edge-toolbar-note">
+          {rel.arrow === 'of' ? 'note link' : <>declared by <code>{rel.arrow}</code> on the class</>}
+        </span>
+      )}
+      {rel.editable && (
+        <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.index)}>⇄</button>
       )}
       {rel.arrow !== 'of' && (
         <button title="Edit… (↵)" onClick={() => openRelationEditor(rel.index)}>⋯</button>
@@ -47,7 +53,7 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
   );
 }
 
-const marker = (h: Head) => (h === 'none' ? undefined : `url(#uml-${h})`);
+const marker = (h: Head, active: boolean) => (h === 'none' ? undefined : `url(#uml-${h}${active ? '-accent' : ''})`);
 
 /** Label position `inset` px along the segment starting at `p` toward `q`, nudged to the side. */
 function nearEnd(p: Pt, q: Pt): Pt {
@@ -71,8 +77,8 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
       <BaseEdge
         id={id}
         path={roundedPath(route)}
-        markerStart={marker(rel.leftHead)}
-        markerEnd={marker(rel.rightHead)}
+        markerStart={marker(rel.leftHead, active)}
+        markerEnd={marker(rel.rightHead, active)}
         interactionWidth={14}
         style={{
           strokeDasharray: rel.dashed ? '6 4' : undefined,
@@ -94,41 +100,51 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
 
 export const edgeTypes = { relation: RelationEdgeView };
 
-// Marker shapes point toward +x with the tip at refX; `auto-start-reverse` flips them at the start.
-export function MarkerDefs() {
+/** Marker set for one stroke color (`suffix` distinguishes the highlighted set). */
+function Markers({ suffix, color }: { suffix: string; color: string }) {
   const common = { markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' } as const;
-  const stroke = { stroke: 'var(--edge)', strokeWidth: 1.25 };
+  const stroke = { stroke: color, strokeWidth: 1.25 };
   return (
-    <svg className="uml-marker-defs" aria-hidden>
-      <defs>
-        <marker id="uml-arrow" {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
+    <>
+        <marker id={`uml-arrow${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
           <path d="M0,0 L12,6 L0,12" fill="none" {...stroke} />
         </marker>
-        <marker id="uml-triangle" {...common} viewBox="-1 -1 18 18" refX={15} refY={8} markerWidth={18} markerHeight={18}>
+        <marker id={`uml-triangle${suffix}`} {...common} viewBox="-1 -1 18 18" refX={15} refY={8} markerWidth={18} markerHeight={18}>
           <path d="M0,0 L15,8 L0,16 Z" fill="var(--node-bg)" {...stroke} />
         </marker>
-        <marker id="uml-diamond_filled" {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
-          <path d="M0,6 L9,0 L18,6 L9,12 Z" fill="var(--edge)" {...stroke} />
+        <marker id={`uml-diamond_filled${suffix}`} {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
+          <path d="M0,6 L9,0 L18,6 L9,12 Z" fill={color} {...stroke} />
         </marker>
-        <marker id="uml-diamond_hollow" {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
+        <marker id={`uml-diamond_hollow${suffix}`} {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
           <path d="M0,6 L9,0 L18,6 L9,12 Z" fill="var(--node-bg)" {...stroke} />
         </marker>
-        <marker id="uml-square" {...common} viewBox="-1 -1 12 12" refX={10} refY={5} markerWidth={12} markerHeight={12}>
+        <marker id={`uml-square${suffix}`} {...common} viewBox="-1 -1 12 12" refX={10} refY={5} markerWidth={12} markerHeight={12}>
           <rect x={0} y={0} width={10} height={10} fill="var(--node-bg)" {...stroke} />
         </marker>
-        <marker id="uml-cross" {...common} viewBox="-1 -1 22 12" refX={20} refY={5} markerWidth={22} markerHeight={12}>
+        <marker id={`uml-cross${suffix}`} {...common} viewBox="-1 -1 22 12" refX={20} refY={5} markerWidth={22} markerHeight={12}>
           <path d="M2,0 L12,10 M2,10 L12,0" fill="none" {...stroke} />
         </marker>
-        <marker id="uml-crowfoot" {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
+        <marker id={`uml-crowfoot${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
           <path d="M0,6 L12,0 M0,6 L12,6 M0,6 L12,12" fill="none" {...stroke} />
         </marker>
-        <marker id="uml-plus" {...common} viewBox="-1 -1 16 16" refX={14} refY={7} markerWidth={16} markerHeight={16}>
+        <marker id={`uml-plus${suffix}`} {...common} viewBox="-1 -1 16 16" refX={14} refY={7} markerWidth={16} markerHeight={16}>
           <circle cx={7} cy={7} r={7} fill="var(--node-bg)" {...stroke} />
           <path d="M7,2 L7,12 M2,7 L12,7" {...stroke} />
         </marker>
-        <marker id="uml-caret" {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
+        <marker id={`uml-caret${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
           <path d="M0,0 L12,6 L0,12 Z" fill="var(--node-bg)" {...stroke} />
         </marker>
+    </>
+  );
+}
+
+// Marker shapes point toward +x with the tip at refX; `auto-start-reverse` flips them at the start.
+export function MarkerDefs() {
+  return (
+    <svg className="uml-marker-defs" aria-hidden>
+      <defs>
+        <Markers suffix="" color="var(--edge)" />
+        <Markers suffix="-accent" color="var(--accent)" />
       </defs>
     </svg>
   );

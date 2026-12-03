@@ -248,7 +248,6 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
     setMembers(updated);
   };
 
-  const allRefs = [...refs.generics, ...refs.supers, ...refs.members];
   const kindLabel = ELEMENT_KINDS.find(([k]) => k === draft.kind)![1].toLowerCase();
   const optional: [Optional, string][] = [
     ['generics', 'Type parameters'], ['extends', 'Extends'], ['implements', 'Implements'], ['stereotypes', 'Stereotypes'],
@@ -393,7 +392,9 @@ export function ClassDialog({ request, model, getText, onSave, onClose }: Props)
         </Section>
       )}
       <AddOptions options={optional} sections={sections} />
-      <TypeRefs items={allRefs} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
+      {/* Extends / implements must resolve to save; other mentions are informational. */}
+      <TypeRefs items={refs.supers} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
+      <TypeRefs quiet items={[...refs.generics, ...refs.members]} creations={creations} onChange={setCreation} packages={model.packages} defaultPkg={draft.pkg} />
     </EditorDialog>
   );
 }
