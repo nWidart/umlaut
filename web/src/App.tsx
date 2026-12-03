@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  Background, ConnectionMode, Controls, ReactFlow, ReactFlowProvider, applyNodeChanges, useReactFlow,
+  Background, ConnectionMode, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow,
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
 import { MENUS, actionForKey, buildMenu, hintOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { CanvasDock } from './CanvasDock';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
@@ -15,9 +16,9 @@ import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
-import { MarkerDefs, edgeTypes, type RelationEdge } from './edges';
+import { MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
 import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
-import { BackIcon, RedoIcon, UndoIcon } from './icons';
+import { BackIcon, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
@@ -30,6 +31,7 @@ import { useTheme } from './theme';
 import { useToast } from './toast';
 import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, sequence, type Step } from './textEdits';
+import { ViewportPill } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
 
@@ -90,6 +92,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
   const { fitView, screenToFlowPosition } = useReactFlow();
+  const connecting = useConnection((c) => c.inProgress);
 
   /** Stable relation keys, following every change to the text (see relationIds.ts). */
   const relationIds = useRef(new RelationIds()).current;
@@ -451,12 +454,19 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   }, []);
 
   /** A new package around the declared elements among `ids`, in their deepest common package. */
+  // Only declared elements can move into a package; with any only referenced, nothing is wrapped.
   const wrapInPackage = useCallback((ids: string[]) => {
-    const els = (modelRef.current?.elements ?? []).filter((e) => ids.includes(e.id) && e.declared);
-    if (!els.length) {
-      showToast('Only declared classes can move into a package; declare them first');
+    const els = (modelRef.current?.elements ?? []).filter((e) => ids.includes(e.id));
+    const referenced = els.filter((e) => !e.declared).map((e) => shortName(e.id));
+    if (referenced.length) {
+      const one = referenced.length === 1;
+      showToast(
+        `${referenced.join(', ')} ${one ? 'is' : 'are'} only referenced, not declared. Declare ${one ? 'it' : 'them'} to wrap ` +
+        `${one ? 'it' : 'them'} in a package, or clear the selection for an empty package.`,
+      );
       return;
     }
+    if (!els.length) return;
     createPackage(commonPackage(els.map((e) => e.package)), null, els.map((e) => e.id));
   }, [createPackage, showToast]);
 
@@ -675,8 +685,11 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const diagnostics = model?.diagnostics ?? [];
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
   const more = `right-click or ${hintOf('palette.open')} for more`;
+  // Shown only while something is going on: a drag, a connection or a selection beyond one element.
   const hint = dropTarget
       ? `Drop to move into ${dropTarget}`
+      : connecting
+        ? `Release on a class to connect (${kindLabel(lastKind)})`
       : selectedRel
         ? selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
@@ -686,10 +699,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         : selectedPackage
           ? `Package ${selectedPackage.id}: Enter or double-click to edit · drag the tab to move it, onto another package to move it there · ⌫ delete (empty only) · ${more}`
         : selectedIds.length > 1
-          ? `${selectedIds.length} selected: ⌫ delete · right-click to wrap them in a new package`
-        : selectedIds.length
-          ? `Enter or double-click to edit · ⌫ delete · drag onto a package to move · ${more}`
-          : `Double-click to add a class · drag from a dot to connect · ${more}`;
+          ? `${selectedIds.length} selected: ⌫ delete · ${hintOf('package.wrap')} wraps them in a new package`
+          : null;
+  const context = contextFor.current();
 
   return (
     <div className="app">
@@ -707,18 +719,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         <button className="icon" onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
         <button className="icon" onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
         <span className="toolbar-sep" />
-        <button onClick={() => newElement('class', null)} disabled={!model} title="New class (or double-click empty canvas)">+ Class</button>
-        <button
-          onClick={() => (selectedIds.length ? wrapInPackage(selectedIds) : newPackage(null))}
-          disabled={!model}
-          title={selectedIds.length ? 'New package holding the selected classes' : 'New package (select classes first to wrap them)'}
-        >
-          + Package
-        </button>
-        <button onClick={autoLayout} disabled={!model}>Auto layout</button>
-        <button onClick={fit}>Fit</button>
-        <span className="toolbar-sep" />
-        <button onClick={commands.openPalette} title="All actions">{hintOf('palette.open')}</button>
+        <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon />Search <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
@@ -823,15 +824,22 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               proOptions={{ hideAttribution: false }}
             >
               <Background gap={24} />
-              <Controls showInteractive={false} showFitView={false} />
             </ReactFlow>
           </InteractionContext>
-          <div className="hint-bar">{hint}</div>
-          {toast && <div className="toast" role="status">{toast}</div>}
+          <div className="canvas-chrome">
+            <ViewportPill context={context} />
+            <div className="canvas-center">
+              <div className="canvas-above">
+                {toast && <div className="toast" role="status">{toast}</div>}
+                {hint && <div className="hint-pill">{hint}</div>}
+              </div>
+              <CanvasDock context={context} />
+            </div>
+          </div>
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
-      {palette && <CommandPalette context={contextFor.current()} onClose={() => setPalette(false)} />}
+      {palette && <CommandPalette context={context} onClose={() => setPalette(false)} />}
       <ErrorBoundary
         key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}${packageDialog ? 'p' : ''}`}
         onError={(e) => {

@@ -102,12 +102,19 @@ const oneNote = (c: ActionContext) => {
   return el?.kind === 'note' ? el : undefined;
 };
 
+/** The kinds most diagrams use: one click (or key) away in the dock and the canvas menu. */
+export const COMMON_KINDS: ElementKind[] = ['class', 'interface', 'abstract_class', 'enum'];
+/** The other kinds, behind "More types". */
+export const MORE_KINDS = ELEMENT_KINDS.filter(([k]) => !COMMON_KINDS.includes(k));
+const KIND_KEYS: Partial<Record<ElementKind, string>> = { class: 'C', interface: 'I', abstract_class: 'A', enum: 'E' };
+
 const newActions = ELEMENT_KINDS.map(([kind, name]): Action => ({
   id: `diagram.new.${kind}`,
   group: 'Diagram',
   label: (c) => `New ${name.toLowerCase()}${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
   hint: kind === 'class' ? 'double-click' : undefined,
   icon: kind,
+  keys: KIND_KEYS[kind] ? [KIND_KEYS[kind]] : undefined,
   enabled: (c) => c.model !== null,
   run: (c) => c.app.newElement(kind, c.at),
 }));
@@ -230,7 +237,8 @@ export const ACTIONS: ActionSource[] = [
   ...classKindActions,
   moveToActions,
   {
-    id: 'class.addNote', group: 'Class', label: 'Add note…', icon: 'note',
+    // Before note.new: with one class selected, N attaches the new note to it.
+    id: 'class.addNote', group: 'Class', label: 'Add note…', icon: 'note', keys: ['N'],
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.newNote(null, one(c)!.id),
   },
@@ -264,7 +272,8 @@ export const ACTIONS: ActionSource[] = [
     run: (c) => c.app.deletePackage(c.package!.id),
   },
   {
-    id: 'package.wrap', group: 'Class',
+    // Before package.create: with elements selected, P wraps them.
+    id: 'package.wrap', group: 'Class', keys: ['P'],
     label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package…` : 'Wrap in new package…'),
     enabled: (c) => c.elements.length > 0 && c.elements.every((e) => e.declared),
     run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
@@ -272,16 +281,20 @@ export const ACTIONS: ActionSource[] = [
 
   ...newActions,
   {
-    id: 'note.new', group: 'Diagram', icon: 'note',
+    id: 'note.new', group: 'Diagram', icon: 'note', keys: ['N'],
     label: (c) => `New note${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
     enabled: (c) => c.model !== null,
     run: (c) => c.app.newNote(c.at),
   },
   {
-    id: 'package.create', group: 'Diagram', icon: 'package',
+    id: 'package.create', group: 'Diagram', icon: 'package', keys: ['P'],
     label: (c) => `New package${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}…`,
     enabled: (c) => c.model !== null,
-    run: (c) => c.app.newPackage(c.at),
+    // From the dock, the P key or the palette with a selection that package.wrap refuses (some
+    // elements are only referenced): explain why instead of creating an unrelated empty package.
+    run: (c) => (!c.at && c.elements.some((e) => !e.declared)
+      ? c.app.wrapInPackage(c.elements.map((e) => e.id))
+      : c.app.newPackage(c.at)),
   },
   { id: 'diagram.autoLayout', group: 'Diagram', label: 'Auto layout', enabled: (c) => c.model !== null, run: (c) => c.app.autoLayout() },
   { id: 'view.fit', group: 'View', label: 'Fit view', run: (c) => c.app.fit() },
@@ -348,7 +361,11 @@ export type MenuSpec = string | '-' | { label: string; items: MenuSpec[] | ((c: 
 
 /** Right-click menus, by target. */
 export const MENUS = {
-  canvas: [...ELEMENT_KINDS.slice(0, 5).map(([k]) => `diagram.new.${k}`), 'note.new', 'package.create', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource'],
+  canvas: [
+    ...COMMON_KINDS.map((k) => `diagram.new.${k}`),
+    { label: 'More types', items: MORE_KINDS.map(([k]) => `diagram.new.${k}`) },
+    'note.new', 'package.create', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource',
+  ],
   classKind: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`),
   class: [
     'class.edit',

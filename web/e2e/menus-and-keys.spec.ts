@@ -88,12 +88,14 @@ test('the kind icon opens a kind picker', async ({ page }) => {
   await expectSource(page, '            abstract class Author\n');
 });
 
-test('the hint bar follows the selection', async ({ page }) => {
+test('the hint pill shows only while something is going on', async ({ page }) => {
   await open(page);
-  const hint = page.locator('.hint-bar');
-  await expect(hint).toContainText('Double-click to add a class');
+  const hint = page.locator('.hint-pill');
+  await expect(hint).toHaveCount(0);
   await node(page, `${P}.entity.Book`).click();
-  await expect(hint).toContainText('Enter or double-click to edit');
+  await expect(hint).toHaveCount(0); // one selected class is the resting state
+  await node(page, `${P}.entity.Author`).click({ modifiers: ['ControlOrMeta'] });
+  await expect(hint).toContainText('2 selected');
   await page.keyboard.press('Escape');
-  await expect(hint).toContainText('Double-click to add a class');
+  await expect(hint).toHaveCount(0);
 });

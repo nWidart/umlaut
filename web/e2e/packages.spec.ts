@@ -88,7 +88,7 @@ test('a click selects a package; Enter edits it and Backspace deletes it when em
   await open(page, `@startuml\nclass A\npackage empty {\n}\n' @pos empty 300 40\n@enduml\n`);
   await tab(page, 'empty').click();
   await expect(frame(page, 'empty').locator('.uml-package')).toHaveClass(/selected/);
-  await expect(page.locator('.hint-bar')).toContainText('Package empty');
+  await expect(page.locator('.hint-pill')).toContainText('Package empty');
   await page.keyboard.press('Enter');
   await expect(dialog(page).locator('h1')).toHaveText('Edit package empty');
   await page.keyboard.press('Escape');
@@ -107,7 +107,7 @@ test('a package with classes cannot be deleted', async ({ page }) => {
   await expect(menu(page)).toBeVisible();
   await expect(item(page, 'Delete (only when empty)')).toBeDisabled();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.hint-bar')).toContainText(`Package ${P}.entity`); // the right-click selected it
+  await expect(page.locator('.hint-pill')).toContainText(`Package ${P}.entity`); // the right-click selected it
   const before = await source(page);
   await page.keyboard.press('Backspace');
   await page.waitForTimeout(200);
@@ -133,7 +133,7 @@ test('dragging a package tab onto another frame moves the package into it', asyn
   await page.mouse.down();
   await page.mouse.move(target.x + 30, target.y + target.height - 10, { steps: 15 });
   await expect(frame(page, `${P}.service`).locator('.uml-package')).toHaveClass(/drop-target/);
-  await expect(page.locator('.hint-bar')).toContainText(`Drop to move into ${P}.service`);
+  await expect(page.locator('.hint-pill')).toContainText(`Drop to move into ${P}.service`);
   await page.mouse.up();
   await expectSource(page, '        package "service" {\n            package "repository" {\n');
   await expect(node(page, `${P}.service.repository.BookRepository`)).toBeVisible();
@@ -164,10 +164,10 @@ test('a class dropped on an empty package moves into it', async ({ page }) => {
   await expect(frame(page, 'box')).not.toContainText('empty');
 });
 
-test('the toolbar button creates a package inside the selected classes’ package', async ({ page }) => {
+test('the dock’s Wrap button creates a package inside the selected classes’ package', async ({ page }) => {
   await open(page);
   await node(page, `${P}.repository.BookRepository`).click();
-  await page.getByRole('button', { name: '+ Package' }).click();
+  await page.getByRole('button', { name: 'Wrap in new package…' }).click();
   const d = dialog(page);
   await expect(d.locator('h1')).toHaveText('New package with 1 class');
   await expect(d.locator('.context-line')).toContainText(`${P}.repository`);

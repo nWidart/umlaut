@@ -1,0 +1,235 @@
+import type { Page } from '@playwright/test';
+import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, relationKey, test } from './helpers';
+
+const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
+
+const dock = (page: Page) => page.getByRole('toolbar', { name: 'Create' });
+const dockButton = (page: Page, name: string) => dock(page).getByRole('button', { name, exact: true });
+const moreMenu = (page: Page) => page.getByRole('menu', { name: 'More types' });
+const hint = (page: Page) => page.locator('.hint-pill');
+const zoomLevel = (page: Page) => page.locator('.viewport-pill .zoom-level');
+/** Clicks a class's header beside its name: the middle of an empty class is its kind button. */
+async function select(page: Page, id: string, modifiers: ('ControlOrMeta')[] = []) {
+  const h = node(page, id).locator('.uml-header');
+  const b = (await h.boundingBox())!;
+  await h.click({ position: { x: b.width - 8, y: b.height / 2 }, modifiers });
+}
+
+/** Closes the open dialog and waits until the app has seen it close. */
+async function closeDialog(page: Page) {
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  // A note created attached starts with changes, so closing asks first.
+  const discard = dialog(page).getByRole('button', { name: 'Discard', exact: true });
+  if (await discard.isVisible()) await discard.click();
+  await expect(dialog(page)).toHaveCount(0);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+}
+
+async function create(page: Page, name: string) {
+  await dialog(page).getByLabel('Name', { exact: true }).fill(name);
+  await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+}
+
+const KINDS = [
+  ['Class', 'class'], ['Interface', 'interface'], ['Abstract class', 'abstract class'], ['Enum', 'enum'],
+] as const;
+
+for (const [button, keyword] of KINDS) {
+  test(`the dock’s ${button} button creates a ${keyword}`, async ({ page }) => {
+    await open(page, AB);
+    await dockButton(page, button).click();
+    await expect(dialog(page).locator('h1')).toHaveText(`New ${keyword}`);
+    await create(page, 'Made');
+    await expectSource(page, `${keyword} Made\n`);
+  });
+}
+
+test('dock buttons show labels on a wide canvas and only icons on a narrow one', async ({ page }) => {
+  await open(page, AB);
+  const label = dockButton(page, 'Interface').locator('.dock-label');
+  await expect(label).toBeVisible();
+  await expect(dockButton(page, 'Interface')).toHaveAttribute('title', 'Interface (I)');
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(label).toBeHidden();
+});
+
+test('More types opens a menu of the other kinds; the pick joins the dock', async ({ page }) => {
+  await open(page, AB);
+  const trigger = dockButton(page, 'More types');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(moreMenu(page).getByRole('menuitem')).toHaveText([/Entity$/, /Annotation$/, /Record$/, /Exception$/]);
+  await expect(moreMenu(page)).toContainText('for all actions');
+  await expect(moreMenu(page).getByRole('menuitem', { name: 'Entity' })).toBeFocused();
+
+  // Escape closes it and gives focus back; so does a click outside.
+  await page.keyboard.press('Escape');
+  await expect(moreMenu(page)).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  const at = await emptyCanvas(page);
+  await page.mouse.click(at.x, at.y);
+  await expect(moreMenu(page)).toHaveCount(0);
+
+  // From the keyboard: arrows move between the two columns, Enter picks.
+  await trigger.click();
+  await page.keyboard.press('ArrowRight');
+  await expect(moreMenu(page).getByRole('menuitem', { name: 'Annotation' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(moreMenu(page).getByRole('menuitem', { name: 'Exception' })).toBeFocused();
+  await page.keyboard.press('ArrowLeft');
+  await expect(moreMenu(page).getByRole('menuitem', { name: 'Record' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog(page).locator('h1')).toHaveText('New record');
+  await closeDialog(page);
+
+  // The pick stays in the dock as a fifth kind.
+  await expect(moreMenu(page)).toHaveCount(0);
+  await dockButton(page, 'Record').click();
+  await expect(dialog(page).locator('h1')).toHaveText('New record');
+  await closeDialog(page);
+  await trigger.click();
+  await moreMenu(page).getByRole('menuitem', { name: 'Annotation' }).click();
+  await create(page, 'Tag');
+  await expectSource(page, 'annotation Tag\n');
+  await expect(dockButton(page, 'Annotation')).toBeVisible();
+  await expect(dockButton(page, 'Record')).toHaveCount(0); // one recent slot
+});
+
+test('the dock’s Note attaches to the one selected class, otherwise floats', async ({ page }) => {
+  await open(page, AB);
+  await dockButton(page, 'Note').click();
+  await expect(dialog(page).locator('h1')).toHaveText('New note');
+  await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveCount(0);
+  await closeDialog(page);
+
+  const h = await header(page, 'A');
+  await page.mouse.click(h.x, h.y);
+  await dockButton(page, 'Note on A').click();
+  await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
+});
+
+test('the dock’s Package creates an empty package, or wraps the selection', async ({ page }) => {
+  await open(page, AB);
+  await dockButton(page, 'Package').click();
+  await expect(dialog(page).locator('h1')).toHaveText('New package');
+  await closeDialog(page);
+
+  await select(page, 'A');
+  await select(page, 'B', ['ControlOrMeta']);
+  const wrap = dockButton(page, 'Wrap 2 in new package…');
+  await expect(wrap.locator('.dock-label')).toHaveText('Wrap (2)');
+  await expect(wrap).toHaveClass(/\bon\b/);
+  await wrap.click();
+  await expect(dialog(page).locator('h1')).toHaveText('New package with 2 classes');
+});
+
+test('Package and P explain why a selection with only-referenced classes is not wrapped', async ({ page }) => {
+  // B is only referenced, so it cannot move into a package.
+  await open(page, '@startuml\nclass A\nA --> B\n@enduml\n');
+  await select(page, 'A');
+  await select(page, 'B', ['ControlOrMeta']);
+  const toast = page.locator('.toast');
+  await page.keyboard.press('p');
+  await expect(toast).toHaveText('B is only referenced, not declared. Declare it to wrap it in a package, or clear the selection for an empty package.');
+  await expect(dialog(page)).toHaveCount(0);
+
+  await expect(toast).toHaveCount(0, { timeout: 6000 });
+  await dockButton(page, 'Package').click();
+  await expect(toast).toContainText('B is only referenced');
+  await expect(dialog(page)).toHaveCount(0);
+  await expectNotInSource(page, 'package');
+});
+
+test('single keys create elements, notes and packages', async ({ page }) => {
+  await open(page, AB);
+  for (const [key, title] of [['c', 'New class'], ['i', 'New interface'], ['a', 'New abstract class'], ['e', 'New enum'], ['n', 'New note'], ['p', 'New package']]) {
+    await page.keyboard.press(key);
+    await expect(dialog(page).locator('h1')).toHaveText(title);
+    await closeDialog(page);
+  }
+  // With a class selected, N attaches the note and P wraps the class.
+  await select(page, 'A');
+  await page.keyboard.press('n');
+  await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
+  await closeDialog(page);
+  await page.keyboard.press('p');
+  await expect(dialog(page).locator('h1')).toHaveText('New package with 1 class');
+  await closeDialog(page);
+
+  // Not while typing in the source, nor with ⌘ / Ctrl.
+  await page.keyboard.press('ControlOrMeta+c');
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('c');
+  await page.waitForTimeout(100);
+  await expect(dialog(page)).toHaveCount(0);
+});
+
+test('the canvas menu reaches every kind through More types', async ({ page }) => {
+  await open(page, AB);
+  const at = await emptyCanvas(page);
+  await page.mouse.click(at.x, at.y, { button: 'right' });
+  await expect(page.locator('.ctx-item', { hasText: 'New enum' })).toHaveCount(1);
+  await page.locator('.ctx-item', { hasText: 'More types' }).hover();
+  const sub = page.locator('.ctx-menu').nth(1);
+  for (const kind of ['entity', 'annotation', 'record', 'exception']) await expect(sub.locator('.ctx-item', { hasText: `New ${kind}` })).toHaveCount(1);
+  await sub.locator('.ctx-item', { hasText: 'New exception' }).click();
+  await expect(dialog(page).locator('h1')).toHaveText('New exception');
+});
+
+test('the viewport pill zooms, resets, fits and lays out', async ({ page }) => {
+  await open(page);
+  await zoomLevel(page).click();
+  await expect(zoomLevel(page)).toHaveText('100%');
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(async () => parseInt((await zoomLevel(page).textContent())!)).toBeGreaterThan(100);
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect.poll(async () => parseInt((await zoomLevel(page).textContent())!)).toBeLessThan(100);
+  await zoomLevel(page).click();
+  await expect(zoomLevel(page)).toHaveText('100%');
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click();
+  await expect(zoomLevel(page)).not.toHaveText('100%'); // the sample does not fit at 100%
+
+  await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
+  await page.getByRole('toolbar', { name: 'View' }).getByRole('button', { name: 'Auto layout' }).click();
+  await expectSource(page, "' @pos A ", "' @pos B ");
+});
+
+test('the hint pill shows during a connection and on a selected edge, above the dock', async ({ page }) => {
+  await open(page);
+  await expect(hint(page)).toHaveCount(0);
+
+  const fromNode = node(page, `${P}.entry.LegacyShelfService`);
+  await fromNode.hover();
+  const start = await center(fromNode.locator('.react-flow__handle-bottom'));
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 40, start.y + 60, { steps: 5 });
+  await expect(hint(page)).toContainText('Release on a class to connect');
+  await page.mouse.up();
+  await expect(hint(page)).toHaveCount(0);
+
+  const p = await edgePoint(page, await relationKey(page, 'BookRepository', 'BookService'));
+  await page.mouse.click(p.x, p.y);
+  await expect(hint(page)).toContainText('1–8 change type');
+  const pill = (await hint(page).boundingBox())!, d = (await dock(page).boundingBox())!;
+  expect(pill.y + pill.height).toBeLessThanOrEqual(d.y);
+});
+
+test('the edge toolbar stays clickable where it overlaps a class', async ({ page }) => {
+  // C sits just above the middle of A --> B, where the selected edge's toolbar appears.
+  await open(page, "@startuml\nclass A\nclass B\nclass C\nA --> B\n' @pos A 0 100\n' @pos B 500 100\n' @pos C 210 72\n@enduml\n");
+  const p = await edgePoint(page, await relationKey(page, 'A', 'B'));
+  await page.mouse.click(p.x, p.y);
+  const button = page.locator('.edge-toolbar button', { hasText: '--*' });
+  const b = (await button.boundingBox())!, c = (await node(page, 'C').boundingBox())!;
+  const mid = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  expect(mid.x > c.x && mid.x < c.x + c.width && mid.y > c.y && mid.y < c.y + c.height, 'button over C').toBe(true);
+  await page.mouse.click(mid.x, mid.y);
+  await expectSource(page, 'A --* B\n');
+});
+
