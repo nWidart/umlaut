@@ -26,7 +26,7 @@ fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
 }
 
 /// Builds a new text from pieces of the old one, remembering where old offsets ended up.
-struct Rebuilder<'a> {
+pub(crate) struct Rebuilder<'a> {
     src: &'a str,
     /// Sorted, non-overlapping replacements applied while copying.
     replacements: Vec<(Range, String)>,
@@ -36,7 +36,7 @@ struct Rebuilder<'a> {
 }
 
 impl<'a> Rebuilder<'a> {
-    fn new(src: &'a str, mut replacements: Vec<(Range, String)>) -> Self {
+    pub(crate) fn new(src: &'a str, mut replacements: Vec<(Range, String)>) -> Self {
         replacements.sort_by_key(|(r, _)| (r.start, r.end));
         replacements.dedup_by_key(|(r, _)| r.start);
         Rebuilder {
@@ -47,7 +47,7 @@ impl<'a> Rebuilder<'a> {
         }
     }
 
-    fn copy(&mut self, from: usize, to: usize) {
+    pub(crate) fn copy(&mut self, from: usize, to: usize) {
         let mut at = from;
         let inside: Vec<(Range, String)> = self
             .replacements
@@ -72,7 +72,7 @@ impl<'a> Rebuilder<'a> {
         }
     }
 
-    fn push(&mut self, text: &str) {
+    pub(crate) fn push(&mut self, text: &str) {
         self.out.push_str(text);
     }
 
@@ -134,7 +134,7 @@ fn last_segment(src: &str, r: Range) -> Range {
 }
 
 /// The statement's full lines when it is alone on them, else just its range.
-fn whole_lines(src: &str, r: Range) -> Range {
+pub(crate) fn whole_lines(src: &str, r: Range) -> Range {
     let (start, end) = (r.start as usize, r.end as usize);
     let ls = line_start(src, start);
     let le = line_end(src, end);
@@ -159,7 +159,7 @@ fn ref_candidates(id: &str) -> Vec<String> {
 }
 
 /// Re-qualifies references in the rebuilt text that no longer resolve to their intended target.
-fn fix_refs(old: &Model, rb: &Rebuilder, id_map: &dyn Fn(&str) -> String) -> String {
+pub(crate) fn fix_refs(old: &Model, rb: &Rebuilder, id_map: &dyn Fn(&str) -> String) -> String {
     let text = rb.out.clone();
     let new = analyze(&text);
     let mut fixes: Vec<TextEdit> = Vec::new();
@@ -210,7 +210,7 @@ fn normalize(id: &str) -> String {
 }
 
 /// Checks that `text` means what `old` meant after mapping ids and dropping `removed` ids.
-fn verify(
+pub(crate) fn verify(
     old: &Model,
     text: &str,
     id_map: &dyn Fn(&str) -> String,
@@ -277,7 +277,7 @@ fn element<'m>(model: &'m Model, id: &str) -> Result<&'m crate::model::Element, 
         .ok_or_else(|| EditError(format!("unknown element `{id}`")))
 }
 
-fn check_name(name: &str) -> Result<(), EditError> {
+pub(crate) fn check_name(name: &str) -> Result<(), EditError> {
     if name.is_empty() || !name.chars().all(is_word_char) {
         return err(format!(
             "`{name}` is not a valid name (letters, digits, `_`, `$`)"
@@ -420,7 +420,7 @@ pub fn move_element(
 
 /// First line inside `package` (declarations go before the statements that use them), or the
 /// root insertion point.
-fn top_of(src: &str, model: &Model, package: Option<&str>) -> Option<(usize, String)> {
+pub(crate) fn top_of(src: &str, model: &Model, package: Option<&str>) -> Option<(usize, String)> {
     let Some(id) = package else {
         let start = src.split_inclusive('\n').scan(0, |at, l| {
             let here = *at;
@@ -550,7 +550,7 @@ fn clause_ref_removal(src: &str, r: Range) -> Option<Range> {
     Some(range.into())
 }
 
-fn removal_edits(mut ranges: Vec<Range>) -> Vec<TextEdit> {
+pub(crate) fn removal_edits(mut ranges: Vec<Range>) -> Vec<TextEdit> {
     ranges.sort_by_key(|r| (r.start, r.end));
     let mut merged: Vec<Range> = Vec::new();
     for r in ranges {
