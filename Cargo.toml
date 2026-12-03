@@ -3,8 +3,15 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
+# The release version of everything: the crates, the CLI and (in desktop/src-tauri/Cargo.toml,
+# its own workspace) the desktop app. scripts/check-version.sh checks they agree with the tag.
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/nWidart/umlaut"
+homepage = "https://github.com/nWidart/umlaut"
+# Nothing goes to crates.io: the CLI ships as release binaries and through Homebrew.
+publish = false
 
 [workspace.dependencies]
 umlaut-core = { path = "crates/umlaut-core" }

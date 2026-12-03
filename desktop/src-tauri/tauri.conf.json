@@ -1,12 +1,17 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "umlaut",
-  "version": "0.1.0",
-  "identifier": "dev.umlaut.editor",
+  "identifier": "io.github.nwidart.umlaut",
   "build": {
-    "beforeDevCommand": { "script": "npm run dev -- --port 1420 --strictPort", "cwd": "../../web" },
+    "beforeDevCommand": {
+      "script": "npm run dev -- --port 1420 --strictPort",
+      "cwd": "../../web"
+    },
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": { "script": "npm run build", "cwd": "../../web" },
+    "beforeBuildCommand": {
+      "script": "npm run build",
+      "cwd": "../../web"
+    },
     "frontendDist": "../../web/dist"
   },
   "app": {
@@ -21,7 +26,18 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": {
+        "default-src": "'self'",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "font-src": "'self' data:",
+        "connect-src": "'self' ipc: http://ipc.localhost",
+        "worker-src": "'self' blob:"
+      },
+      "dangerousDisableAssetCspModification": [
+        "style-src"
+      ]
     }
   },
   "bundle": {
@@ -29,14 +45,38 @@
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "Interactive editor for PlantUML class diagrams",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
     "fileAssociations": [
       {
-        "ext": ["puml", "plantuml", "pu", "iuml", "wsd"],
+        "ext": [
+          "puml",
+          "plantuml",
+          "pu",
+          "iuml",
+          "wsd"
+        ],
         "name": "PlantUML diagram",
         "description": "PlantUML diagram",
         "role": "Editor"
       }
-    ]
+    ],
+    "createUpdaterArtifacts": true,
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDg0Q0YwQTRDQTZERjY1NDUKUldSRlpkK21UQXJQaEdMOHd5SnF4MzhZU3BNTzZEODJLYzhIUk9TOEhNZGtSTzBDbmY3MUtEeVkK",
+      "endpoints": [
+        "https://github.com/nWidart/umlaut/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
