@@ -40,15 +40,20 @@ function Handles() {
 const stop = (e: MouseEvent) => e.stopPropagation();
 
 export function ElementNodeView({ data: { el }, width, height, selected }: NodeProps<ElementNode>) {
+  const { openEditor, openKindMenu } = useInteraction();
   if (el.kind === 'note') {
     return (
-      <div className={`uml-note${selected ? ' selected' : ''}`} style={{ width, height }}>
+      <div
+        className={`uml-note${selected ? ' selected' : ''}`}
+        style={{ width, height }}
+        title="Double-click to edit"
+        onDoubleClick={(e) => { stop(e); openEditor(el.id); }}
+      >
         <Handles />
         {el.text}
       </div>
     );
   }
-  const { openEditor, openKindMenu } = useInteraction();
   const [letter, color] = BADGES[el.kind] ?? ['?', '#d0d0d0'];
   const italic = el.kind === 'interface' || el.kind === 'abstract_class';
   const stereo = stereoText(el);

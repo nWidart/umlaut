@@ -80,3 +80,27 @@ export const updateRelation = (text: string, index: number, patch: RelationPatch
 
 /** The arrow written for `kind`, keeping the existing arrow's head side, length and hints. */
 export const rewriteArrow = (arrow: string, kind: RelationKind): string => wasm.rewrite_arrow(arrow, kind);
+
+export interface NoteSpec {
+  text: string;
+  /** Floating notes only; left null on a new note, one is generated. */
+  alias: string | null;
+  attach: { target: string; side: 'top' | 'bottom' | 'left' | 'right' } | null;
+  /** Elements linked with `alias .. X` (floating notes only). */
+  links: string[];
+}
+
+export interface NoteEdit {
+  edits: TextEdit[];
+  /** The note's id afterwards (it changes with the alias). */
+  id: string;
+}
+
+export const noteSpec = (text: string, id: string): NoteSpec => JSON.parse(wasm.note_spec(text, id));
+
+/** `pkg`: where a floating note goes (null = root). */
+export const addNote = (text: string, pkg: string | null, spec: NoteSpec, position?: [number, number]): NoteEdit =>
+  JSON.parse(wasm.add_note(text, pkg ?? '', JSON.stringify(spec), position?.[0] ?? NaN, position?.[1] ?? NaN));
+
+export const updateNote = (text: string, id: string, spec: NoteSpec): NoteEdit =>
+  JSON.parse(wasm.update_note(text, id, JSON.stringify(spec)));

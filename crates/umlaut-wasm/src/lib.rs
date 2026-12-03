@@ -208,6 +208,49 @@ pub fn rewrite_arrow(arrow: &str, relation_kind: &str) -> Result<String, JsError
     )?)
 }
 
+fn note_spec_arg(spec: &str) -> Result<umlaut_core::NoteSpec, JsError> {
+    Ok(serde_json::from_str(spec)?)
+}
+
+fn note_edit_json(
+    src: &str,
+    result: Result<umlaut_core::NoteEdit, umlaut_core::EditError>,
+) -> Result<String, JsError> {
+    let r = result?;
+    Ok(format!(
+        r#"{{"edits":{},"id":{}}}"#,
+        edits_json(src, r.edits),
+        to_json(&r.id)
+    ))
+}
+
+/// The note `id` as JSON `{ text, alias, attach: { target, side } | null, links }`.
+#[wasm_bindgen]
+pub fn note_spec(src: &str, id: &str) -> Result<String, JsError> {
+    Ok(to_json(&umlaut_core::note_spec(src, id)?))
+}
+
+/// `package`: empty for the root (ignored for attached notes). `spec`: JSON as `note_spec`
+/// returns it. `x`/`y`: NaN to skip the layout line. Returns `{ edits, id }`.
+#[wasm_bindgen]
+pub fn add_note(src: &str, package: &str, spec: &str, x: f64, y: f64) -> Result<String, JsError> {
+    let position = (!x.is_nan() && !y.is_nan()).then_some([x, y]);
+    let package = Some(package).filter(|p| !p.is_empty());
+    note_edit_json(
+        src,
+        umlaut_core::add_note(src, package, &note_spec_arg(spec)?, position),
+    )
+}
+
+/// Rewrites note `id` to match `spec`. Returns `{ edits, id }` (the id changes with the alias).
+#[wasm_bindgen]
+pub fn update_note(src: &str, id: &str, spec: &str) -> Result<String, JsError> {
+    note_edit_json(
+        src,
+        umlaut_core::update_note(src, id, &note_spec_arg(spec)?),
+    )
+}
+
 /// `parent`: empty for the root. `x`/`y`: NaN to skip the layout line.
 #[wasm_bindgen]
 pub fn add_package(src: &str, parent: &str, name: &str, x: f64, y: f64) -> Result<String, JsError> {

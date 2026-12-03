@@ -4,17 +4,20 @@ import {
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
 import fixture from '../../fixtures/library.puml?raw';
-import { ClassDialog, ELEMENT_KINDS, type DialogRequest } from './ClassDialog';
-import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
+import { MENUS, actionForKey, buildMenu, hintOf, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { ClassDialog, type DialogRequest } from './ClassDialog';
+import { CommandPalette } from './CommandPalette';
+import { ContextMenu, type MenuState } from './ContextMenu';
 import { ErrorBoundary } from './ErrorBoundary';
+import { NoteDialog, type NoteRequest } from './NoteDialog';
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
-import { KIND_ARROWS, MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
+import { MarkerDefs, edgeTypes, type RelationEdge } from './edges';
 import { PKG_PAD, elementSize, packageFrames, tabRect, type PackageFrame, type Rect } from './geometry';
 import { InteractionContext, type Interaction } from './interaction';
 import { elkLayout } from './layout';
-import { EDITABLE_KINDS, type ElementKind, type Model, type Range, type RelationKind } from './model';
+import type { Element, ElementKind, Model, Range, RelationKind } from './model';
 import { nodeTypes, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes } from './routing';
 import { Splitter, useSourcePane } from './Splitter';
@@ -25,8 +28,6 @@ type Positions = Map<string, [number, number]>;
 const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
 const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
 const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, height: n.height! });
-const isMac = navigator.platform.startsWith('Mac');
-const MOD = isMac ? '⌘' : 'Ctrl+';
 
 /** Deepest package frame containing `p`. */
 function frameAt(frames: PackageFrame[], p: XYPosition): PackageFrame | undefined {
@@ -58,8 +59,10 @@ function Workspace() {
   const [hovered, setHovered] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
   const [relationDialog, setRelationDialog] = useState<number | null>(null);
+  const [noteDialog, setNoteDialog] = useState<NoteRequest | null>(null);
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [palette, setPalette] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
   const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
@@ -138,13 +141,14 @@ function Workspace() {
 
   useEffect(() => {
     if (!model) return;
+    // Consumed here, not in the updater below: StrictMode runs updaters twice.
+    const select = pendingSelect.current && model.elements.some((el) => el.id === pendingSelect.current) ? pendingSelect.current : null;
+    if (select) pendingSelect.current = null;
     setElementNodes((prev) => {
       const selected = new Set(prev.filter((n) => n.selected).map((n) => n.id));
-      const select = pendingSelect.current;
-      if (select && model.elements.some((el) => el.id === select)) {
+      if (select) {
         selected.clear();
         selected.add(select);
-        pendingSelect.current = null;
       }
       return model.elements.flatMap((el): ElementNode[] => {
         const pos = el.position ?? fallback.get(el.id);
@@ -321,18 +325,21 @@ function Workspace() {
   }, []);
 
   const canvasEl = useRef<HTMLElement>(null);
-  const addClassAtCenter = useCallback(() => {
+  /** Creates at a right-clicked point, or in the middle of the view. */
+  const newElement = useCallback((kind: ElementKind, at: CanvasPoint | null) => {
+    if (at) return createElement(kind, at.pkg, at.point);
     const r = canvasEl.current?.getBoundingClientRect();
     if (!r) return;
-    const at = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-    createElement('class', frameAt(frames, at)?.pkg.id ?? null, at);
+    const point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+    createElement(kind, frameAt(frames, point)?.pkg.id ?? null, point);
   }, [screenToFlowPosition, createElement, frames]);
 
   const openEditor = useCallback((id: string) => {
     const n = nodesRef.current.find((x) => x.id === id);
     const el = modelRef.current?.elements.find((e) => e.id === id);
-    if (!el || el.kind === 'note') return;
+    if (!el) return;
     setMenu(null);
+    if (el.kind === 'note') return setNoteDialog({ mode: 'edit', id });
     setDialog({ mode: 'edit', id, anchor: [Math.round(n?.position.x ?? 0), Math.round(n?.position.y ?? 0)] });
   }, []);
 
@@ -357,8 +364,8 @@ function Workspace() {
     setMenu(null);
     if (rel.editable) setRelationDialog(index);
     else if (rel.arrow === 'extends' || rel.arrow === 'implements') openEditor(rel.from);
-    else showToast('This link belongs to the note; edit it in the source');
-  }, [openEditor, showToast]);
+    else openEditor(rel.from); // a note's `of` attachment: edit the note
+  }, [openEditor]);
 
   const saveDialog = useCallback((steps: Step[], selectId: string) => {
     if (!runEdit(steps)) return false;
@@ -380,20 +387,35 @@ function Workspace() {
     if (runEdit(steps)) pendingSelect.current = newId;
   }, [frames, runEdit]);
 
-  const kindItems = useCallback((id: string): MenuItem[] => {
-    const el = modelRef.current?.elements.find((e) => e.id === id);
-    return ELEMENT_KINDS.map(([k, label]) => ({
-      label,
-      checked: el?.kind === k,
-      disabled: !el?.declared,
-      action: () => runEdit((t) => core.setElementKind(t, id, k)),
-    }));
-  }, [runEdit]);
+  /** Opens the note editor to create a note at `at` (or mid-view), attached to `attachTo` if given. */
+  const newNote = useCallback((at: CanvasPoint | null, attachTo?: string) => {
+    setMenu(null);
+    let point = at?.point, pkg = at?.pkg ?? null;
+    if (attachTo) {
+      // Next to the element it is attached to.
+      const n = nodesRef.current.find((x) => x.id === attachTo);
+      if (n) point = { x: n.position.x + (n.width ?? 0) + 40, y: n.position.y };
+    }
+    if (!point) {
+      const r = canvasEl.current?.getBoundingClientRect();
+      if (!r) return;
+      point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      pkg = frameAt(frames, point)?.pkg.id ?? null;
+    }
+    setNoteDialog({ mode: 'create', pkg, anchor: [Math.round(point.x), Math.round(point.y)], attachTo });
+  }, [screenToFlowPosition, frames]);
+
+  /** Action context for the current selection, or for an explicit target (set each render). */
+  const contextFor = useRef<(target?: Partial<ActionContext>) => ActionContext>(null!);
+  const elementById = (id: string) => modelRef.current?.elements.find((e) => e.id === id);
 
   const interaction = useMemo((): Interaction => ({
     openEditor,
     openRelationEditor,
-    openKindMenu: (id, x, y) => setMenu({ x, y, title: 'Kind', items: kindItems(id) }),
+    openKindMenu: (id, x, y) => {
+      const el = elementById(id);
+      if (el) setMenu({ x, y, title: 'Kind', items: buildMenu(MENUS.classKind, contextFor.current({ elements: [el], relation: null })) });
+    },
     setRelationKind: (index, kind) => {
       if (runEdit((t) => core.setRelationKind(t, index, kind))) setLastKind(kind);
     },
@@ -407,7 +429,7 @@ function Workspace() {
     deleteRelation: (index) => {
       if (runEdit((t) => core.deleteRelation(t, index))) setSelectedEdge(null);
     },
-  }), [openEditor, openRelationEditor, runEdit, kindItems]);
+  }), [openEditor, openRelationEditor, runEdit]);
 
   const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
     const from = state.fromNode?.id;
@@ -423,101 +445,39 @@ function Workspace() {
     if (rel) selectEdge(`r${rel.index}`);
   }, [runEdit, lastKind, selectEdge]);
 
-  const paneMenu = (x: number, y: number): MenuItem[] => {
-    const at = screenToFlowPosition({ x, y });
-    const pkg = frameAt(frames, at)?.pkg.id ?? null;
-    const where = pkg ? ` in ${shortName(pkg)}` : '';
-    return [
-      ...ELEMENT_KINDS.slice(0, 5).map(([k, label]): MenuItem => ({
-        label: `New ${label.toLowerCase()}${where}`,
-        hint: k === 'class' ? 'double-click' : undefined,
-        action: () => createElement(k, pkg, at),
-      })),
-      { separator: true },
-      { label: 'Auto layout', action: autoLayout },
-      { label: 'Fit view', action: fit },
-      { separator: true },
-      { label: pane.collapsed ? 'Show source' : 'Hide source', hint: `${MOD}\\`, action: togglePane },
-    ];
-  };
-
-  const nodeMenu = (id: string): MenuItem[] => {
-    const m = modelRef.current!;
-    const el = m.elements.find((e) => e.id === id)!;
-    const packages = [...m.packages].sort((a, b) => a.id.localeCompare(b.id));
-    return [
-      { label: 'Edit…', hint: '↵', disabled: el.kind === 'note', action: () => openEditor(id) },
-      { label: 'Kind', disabled: el.kind === 'note', items: kindItems(id) },
-      {
-        label: 'Move to',
-        disabled: !el.declared,
-        items: [
-          { label: 'Diagram root', checked: !el.package, disabled: !el.package, action: () => moveTo(id, null) },
-          { separator: true },
-          ...packages.map((p): MenuItem => ({ label: p.id, checked: el.package === p.id, disabled: el.package === p.id, action: () => moveTo(id, p.id) })),
-        ],
-      },
-      { separator: true },
-      { label: 'Show in source', action: () => showInSource(el.range) },
-      { separator: true },
-      { label: 'Delete', hint: '⌫', danger: true, action: () => deleteElements([id]) },
-    ];
-  };
-
-  const edgeMenu = (index: number): MenuItem[] => {
-    const rel = modelRef.current!.relations[index];
-    return [
-      { label: 'Edit…', hint: '↵', action: () => openRelationEditor(index) },
-      { separator: true },
-      ...EDITABLE_KINDS.map((k, i): MenuItem => ({
-        label: `${KIND_ARROWS[k].padEnd(5, ' ')} ${kindLabel(k)}`,
-        hint: String(i + 1),
-        checked: rel.kind === k,
-        disabled: !rel.editable,
-        action: () => interaction.setRelationKind(index, k),
-      })),
-      { separator: true },
-      { label: 'Show in source', action: () => showInSource(rel.range) },
-      { label: 'Delete', hint: '⌫', danger: true, disabled: rel.arrow === 'of', action: () => interaction.deleteRelation(index) },
-    ];
-  };
-
   const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
 
-  // Global shortcuts. Typing in the editor or an inline field is left alone (except ⌘\).
+  const selectedRel = selectedEdge ? model?.relations[Number(selectedEdge.slice(1))] : undefined;
+  const commands: AppCommands = {
+    ...interaction,
+    runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit,
+    toggleSource: togglePane,
+    undo: () => editor.current?.undo(),
+    redo: () => editor.current?.redo(),
+    clearSelection: () => { selectEdge(null); selectNode(null); },
+    openPalette: () => { setMenu(null); setPalette(true); },
+  };
+  contextFor.current = (target) => ({
+    model,
+    elements: selectedIds.map((id) => model?.elements.find((e) => e.id === id)).filter((e): e is Element => !!e),
+    relation: selectedRel ?? null,
+    at: null,
+    sourceShown: !pane.collapsed,
+    history,
+    app: commands,
+    ...target,
+  });
+
+  // Global shortcuts, from the action registry. Typing in the editor or an inline field is left
+  // alone, except for actions marked `whileTyping` (⌘\, ⌘K).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key === '\\') {
-      e.preventDefault();
-      togglePane();
-      return;
-    }
-    if (isTyping(e.target) || menu || dialog || relationDialog !== null) return;
-    const edgeIndex = selectedEdge ? Number(selectedEdge.slice(1)) : null;
-    if (mod && e.key.toLowerCase() === 'z') {
-      e.preventDefault();
-      if (e.shiftKey) editor.current?.redo();
-      else editor.current?.undo();
-    } else if (mod && e.key.toLowerCase() === 'y') {
-      e.preventDefault();
-      editor.current?.redo();
-    } else if (e.key === 'Delete' || e.key === 'Backspace') {
-      e.preventDefault();
-      if (edgeIndex !== null) interaction.deleteRelation(edgeIndex);
-      else if (selectedIds.length) deleteElements(selectedIds);
-    } else if ((e.key === 'Enter' || e.key === 'F2') && edgeIndex !== null) {
-      e.preventDefault();
-      openRelationEditor(edgeIndex);
-    } else if ((e.key === 'Enter' || e.key === 'F2') && selectedIds.length === 1) {
-      e.preventDefault();
-      openEditor(selectedIds[0]);
-    } else if (edgeIndex !== null && /^[1-8]$/.test(e.key) && !mod) {
-      interaction.setRelationKind(edgeIndex, EDITABLE_KINDS[Number(e.key) - 1]);
-    } else if (e.key === 'Escape') {
-      selectEdge(null);
-      selectNode(null);
-    }
+    if (menu || dialog || noteDialog || relationDialog !== null || palette) return;
+    const c = contextFor.current();
+    const action = actionForKey(e, c, isTyping(e.target));
+    if (!action) return;
+    e.preventDefault();
+    action.run(c);
   };
   useEffect(() => {
     const handler = (e: KeyboardEvent) => onKey.current(e);
@@ -535,33 +495,35 @@ function Workspace() {
 
   const diagnostics = model?.diagnostics ?? [];
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
-  const selectedRel = selectedEdge ? model?.relations[Number(selectedEdge.slice(1))] : undefined;
+  const more = `right-click or ${hintOf('palette.open')} for more`;
   const hint = dropTarget
       ? `Drop to move into ${dropTarget}`
       : selectedRel
         ? selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
           : selectedRel.arrow === 'of'
-            ? 'Note link: edit it in the source'
+            ? 'Attached note: Enter or double-click edits the note'
             : `Declared on the class: Enter or double-click edits ${selectedRel.from.slice(selectedRel.from.lastIndexOf('.') + 1)} · ⌫ removes it`
         : selectedIds.length
-          ? 'Enter or double-click to edit · ⌫ delete · drag onto a package to move · right-click for more'
-          : 'Double-click to add a class · drag from a dot to connect · right-click for more';
+          ? `Enter or double-click to edit · ⌫ delete · drag onto a package to move · ${more}`
+          : `Double-click to add a class · drag from a dot to connect · ${more}`;
 
   return (
     <div className="app">
       <header className="toolbar">
         <strong className="brand">umlaut</strong>
-        <button className={pane.collapsed ? '' : 'on'} onClick={togglePane} title={`Show or hide the source (${MOD}\\)`}>
+        <button className={pane.collapsed ? '' : 'on'} onClick={togglePane} title={`Show or hide the source (${hintOf('view.toggleSource')})`}>
           Source
         </button>
         <span className="toolbar-sep" />
-        <button onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${MOD}Z)`}>↶</button>
-        <button onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${isMac ? '⇧⌘Z' : 'Ctrl+Y'})`}>↷</button>
+        <button onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}>↶</button>
+        <button onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}>↷</button>
         <span className="toolbar-sep" />
-        <button onClick={addClassAtCenter} disabled={!model} title="New class (or double-click empty canvas)">+ Class</button>
+        <button onClick={() => newElement('class', null)} disabled={!model} title="New class (or double-click empty canvas)">+ Class</button>
         <button onClick={autoLayout} disabled={!model}>Auto layout</button>
         <button onClick={fit}>Fit</button>
+        <span className="toolbar-sep" />
+        <button onClick={commands.openPalette} title="All actions">{hintOf('palette.open')}</button>
         <span className="spacer" />
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
@@ -609,20 +571,24 @@ function Workspace() {
               onPaneClick={() => selectEdge(null)}
               onPaneContextMenu={(e) => {
                 e.preventDefault();
-                setMenu({ x: e.clientX, y: e.clientY, items: paneMenu(e.clientX, e.clientY) });
+                const point = screenToFlowPosition({ x: e.clientX, y: e.clientY });
+                const at = { point, pkg: frameAt(frames, point)?.pkg.id ?? null };
+                setMenu({ x: e.clientX, y: e.clientY, items: buildMenu(MENUS.canvas, contextFor.current({ at })) });
               }}
               onNodeContextMenu={(e, n) => {
                 e.preventDefault();
                 if (n.type !== 'element') return;
                 selectNode(n.id);
                 setSelectedEdge(null);
-                setMenu({ x: e.clientX, y: e.clientY, title: shortName(n.id), items: nodeMenu(n.id) });
+                const el = elementById(n.id);
+                const spec = el?.kind === 'note' ? MENUS.note : MENUS.class;
+                if (el) setMenu({ x: e.clientX, y: e.clientY, title: el.kind === 'note' ? 'Note' : shortName(n.id), items: buildMenu(spec, contextFor.current({ elements: [el], relation: null })) });
               }}
               onEdgeContextMenu={(e, edge) => {
                 e.preventDefault();
                 const rel = (edge as RelationEdge).data!.rel;
                 selectEdge(edge.id);
-                setMenu({ x: e.clientX, y: e.clientY, title: 'Relation', items: edgeMenu(rel.index) });
+                setMenu({ x: e.clientX, y: e.clientY, title: 'Relation', items: buildMenu(MENUS.relation, contextFor.current({ elements: [], relation: rel })) });
               }}
               onEdgeDoubleClick={(_, edge) => openRelationEditor((edge as RelationEdge).data!.rel.index)}
               onConnectEnd={onConnectEnd}
@@ -642,10 +608,12 @@ function Workspace() {
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {palette && <CommandPalette context={contextFor.current()} onClose={() => setPalette(false)} />}
       <ErrorBoundary
-        key={`${dialog ? 'c' : ''}${relationDialog ?? ''}`}
+        key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}`}
         onError={(e) => {
           setDialog(null);
+          setNoteDialog(null);
           setRelationDialog(null);
           showToast(`The editor failed and was closed: ${e.message}. Your diagram is unchanged.`);
         }}
@@ -658,6 +626,9 @@ function Workspace() {
             onSave={(steps) => runEdit(steps) !== null}
             onClose={() => setRelationDialog(null)}
           />
+        )}
+        {noteDialog && model && (
+          <NoteDialog request={noteDialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setNoteDialog(null)} />
         )}
         {dialog && model && (
           <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />

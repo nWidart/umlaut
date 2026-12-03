@@ -267,3 +267,31 @@ button.link:hover { text-decoration: underline; }
 .refs-quiet summary { cursor: pointer; }
 .refs-quiet .refs { margin-top: 6px; }
 .edge-toolbar-note code { font-family: var(--mono); }
+
+/* Command palette */
+dialog.palette {
+  margin: 12vh auto auto; width: min(560px, calc(100vw - 32px)); padding: 0; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel); color: var(--text);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25); font-size: 13px;
+}
+dialog.palette::backdrop { background: rgba(15, 23, 42, 0.2); }
+.palette-input { display: block; width: 100%; border: 0; border-bottom: 1px solid var(--border); padding: 12px 14px; font: inherit; font-size: 15px; outline: none; background: none; color: inherit; }
+.palette-list { list-style: none; margin: 0; padding: 4px; max-height: min(420px, 60vh); overflow: auto; overscroll-behavior: contain; }
+.palette-item { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.palette-item.active { background: #eef2ff; }
+.palette-item.danger { color: #b91c1c; }
+.palette-item.danger.active { background: #fee2e2; }
+.palette-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-group { color: var(--muted); }
+.palette-label mark { background: none; color: var(--accent); font-weight: 600; }
+.palette-hint { font-family: inherit; font-size: 11px; color: var(--muted); flex: none; }
+.palette-empty { padding: 10px; color: var(--muted); }
+
+/* Note editor */
+.editor-dialog textarea {
+  font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; resize: vertical; min-height: 72px;
+}
+.editor-dialog textarea:focus-visible { outline: 2px solid rgba(37, 99, 235, 0.35); border-color: var(--accent); }
+.note-dialog .row { align-items: center; gap: 8px; }
+.note-dialog .chips select { border: 0; height: 24px; flex: 1; min-width: 120px; background: transparent; }
+.note-dialog p.small { margin: 0; }

@@ -77,7 +77,18 @@ fn oracle(svg: &str) -> (Vec<String>, Vec<(String, String)>) {
 
 fn ours(src: &str) -> (Vec<String>, Vec<(String, String)>) {
     let m = analyze(src);
+    // Links of anonymous notes cannot be matched by name. PlantUML draws a note linked to a
+    // single element next to it, without a link; links of a note linked more often are drawn.
     let is_note = |id: &str| m.element(id).is_some_and(|e| e.kind == ElementKind::Note);
+    let note_links = |id: &str| {
+        m.relations
+            .iter()
+            .filter(|r| r.from == id || r.to == id)
+            .count()
+    };
+    let is_anon = |id: &str| {
+        is_note(id) && (id.rsplit('.').next().unwrap().starts_with("__note") || note_links(id) < 2)
+    };
     let mut names: Vec<String> = m
         .elements
         .iter()
@@ -98,7 +109,7 @@ fn ours(src: &str) -> (Vec<String>, Vec<(String, String)>) {
     let mut links: Vec<(String, String)> = m
         .relations
         .iter()
-        .filter(|r| !is_note(&r.from) && !is_note(&r.to) && !r.arrow.contains("[hidden]")) // not drawn in SVG
+        .filter(|r| !is_anon(&r.from) && !is_anon(&r.to) && !r.arrow.contains("[hidden]")) // not drawn in SVG
         .map(|r| {
             if r.from <= r.to {
                 (r.from.clone(), r.to.clone())
@@ -273,6 +284,111 @@ fn refactors_match_plantuml() {
     ];
     for (label, edits) in cases {
         let edited = apply(&src, &edits.unwrap());
+        if !check(label, &edited) {
+            eprintln!("skipped: .tools/plantuml.jar or java not available");
+            return;
+        }
+    }
+}
+
+#[test]
+fn notes_match_plantuml() {
+    use umlaut_core::{Attach, NoteSpec};
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
+    let p = "org.example.library.lending";
+    let floating = |text: &str, alias: Option<&str>, links: Vec<String>| NoteSpec {
+        text: text.into(),
+        alias: alias.map(Into::into),
+        attach: None,
+        links,
+    };
+    let attached = |text: &str, target: String, side: &str| NoteSpec {
+        text: text.into(),
+        alias: None,
+        attach: Some(Attach {
+            target,
+            side: side.into(),
+        }),
+        links: vec![],
+    };
+    let cases = [
+        (
+            "floating note linked across packages",
+            umlaut_core::add_note(
+                &src,
+                Some(&format!("{p}.repository")),
+                &floating(
+                    "Spring Data",
+                    Some("Repos"),
+                    vec![
+                        format!("{p}.repository.BookRepository"),
+                        format!("{p}.service.BookService"),
+                    ],
+                ),
+                Some([10.0, 10.0]),
+            ),
+        ),
+        (
+            "multi-line floating note at the root",
+            umlaut_core::add_note(
+                &src,
+                None,
+                &floating("one\ntwo \"quoted\"", None, vec![]),
+                None,
+            ),
+        ),
+        (
+            "attached note",
+            umlaut_core::add_note(
+                &src,
+                None,
+                &attached(
+                    "entry point",
+                    format!("{p}.entry.LegacyDocumentService"),
+                    "top",
+                ),
+                None,
+            ),
+        ),
+        (
+            "multi-line attached note",
+            umlaut_core::add_note(
+                &src,
+                None,
+                &attached("a\nb", format!("{p}.service.BookService"), "right"),
+                None,
+            ),
+        ),
+        (
+            "floating note becomes attached",
+            umlaut_core::update_note(
+                &src,
+                &format!("{p}.n1"),
+                &attached(
+                    "Main entrypoint",
+                    format!("{p}.entry.LegacyDocumentService"),
+                    "left",
+                ),
+            ),
+        ),
+        (
+            "note renamed and relinked",
+            umlaut_core::update_note(
+                &src,
+                &format!("{p}.entity.n2"),
+                &floating(
+                    "Marker\ninterface",
+                    Some("Marker"),
+                    vec![format!("{p}.entity.Book")],
+                ),
+            ),
+        ),
+    ];
+    for (label, result) in cases {
+        let edited = apply(
+            &src,
+            &result.unwrap_or_else(|e| panic!("{label}: {e}")).edits,
+        );
         if !check(label, &edited) {
             eprintln!("skipped: .tools/plantuml.jar or java not available");
             return;

@@ -148,7 +148,7 @@ pub(crate) fn whole_lines(src: &str, r: Range) -> Range {
     }
 }
 
-fn ref_candidates(id: &str) -> Vec<String> {
+pub(crate) fn ref_candidates(id: &str) -> Vec<String> {
     let mut v = vec![
         quote_if_needed(short_name(id)),
         quote_if_needed(id),
@@ -271,7 +271,10 @@ pub(crate) fn verify(
     Ok(new)
 }
 
-fn element<'m>(model: &'m Model, id: &str) -> Result<&'m crate::model::Element, EditError> {
+pub(crate) fn element<'m>(
+    model: &'m Model,
+    id: &str,
+) -> Result<&'m crate::model::Element, EditError> {
     model
         .element(id)
         .ok_or_else(|| EditError(format!("unknown element `{id}`")))
@@ -607,9 +610,12 @@ pub fn delete_element(src: &str, id: &str) -> Result<Vec<TextEdit>, EditError> {
             .map(|l| whole_lines(src, l.range)),
     );
     let text = apply(src, &removal_edits(ranges));
+    // Anonymous notes after a removed one are numbered one lower now; so are their layout lines.
+    let text = crate::notes::renumber(&model, text, &[], None, &|x| removed.contains(x));
     let new = analyze(&text);
     let old_ids: BTreeSet<String> = model.elements.iter().map(|e| normalize(&e.id)).collect();
-    if new.element(id).is_some()
+    // (An anonymous note's id passes to the next one; only its count matters, checked below.)
+    if (new.element(id).is_some() && !crate::notes::is_anonymous(id))
         || new
             .elements
             .iter()
