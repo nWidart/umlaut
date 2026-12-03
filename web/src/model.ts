@@ -27,6 +27,7 @@ export interface Element {
   position: [number, number] | null; // from a "' @pos <id> x y" line
   extends: string[]; // ids, from clauses and `<|--` statements
   implements: string[];
+  anonymous?: true; // a note without an alias of its own (attached): nothing can link to it
 }
 
 export interface Package {

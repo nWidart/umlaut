@@ -102,10 +102,24 @@ fn canvas_links_to_notes_are_plain_and_need_a_name() {
         assert!(linked.contains(&format!("\n{from} .. {to}\n")), "{linked}");
     }
 
+    // An alias of its own may look like a generated id.
+    let (out, _) = add(SRC, None, &floating("t", Some("__notebook"), &[]), None);
+    assert!(!analyze(&out).element("__notebook").unwrap().anonymous);
+    assert_eq!(
+        note_spec(&out, "__notebook").unwrap().alias.as_deref(),
+        Some("__notebook")
+    );
+    let linked = apply(
+        &out,
+        &add_relation(&out, "C", "__notebook", RelationKind::Link).unwrap(),
+    );
+    assert!(linked.contains("\nC .. __notebook\n"), "{linked}");
+
     let (out, id) = add(SRC, None, &attached("t", "C", "right"), None);
+    assert!(analyze(&out).element(&id).unwrap().anonymous);
     for (from, to) in [("C", id.as_str()), (id.as_str(), "C")] {
         let e = add_relation(&out, from, to, RelationKind::Association).unwrap_err();
-        assert!(e.0.contains("attached note"), "{e:?}");
+        assert!(e.0.contains("make it a floating note"), "{e:?}");
     }
 }
 

@@ -145,6 +145,10 @@ pub struct Element {
     /// Ids this element extends / implements, from clauses and from `<|--` / `<|..` statements.
     pub extends: Vec<String>,
     pub implements: Vec<String>,
+    /// A note without an alias of its own (an attached note): its id is generated, so nothing can
+    /// link to it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub anonymous: bool,
     /// Syntax of the first declaration; `None` for implicit elements.
     #[serde(skip)]
     pub decl: Option<DeclSyntax>,
@@ -799,6 +803,7 @@ impl Builder<'_> {
                 position: None,
                 extends: Vec::new(),
                 implements: Vec::new(),
+                anonymous: false,
                 decl: None,
             });
         }
@@ -1028,6 +1033,7 @@ impl Builder<'_> {
         }
         let i = self.index[&id];
         self.model.elements[i].text = Some(text);
+        self.model.elements[i].anonymous = child(node, ALIAS).is_none();
         if self.model.elements[i].decl.is_none() {
             let keyword = tokens(node)
                 .next()

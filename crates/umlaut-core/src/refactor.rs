@@ -202,7 +202,7 @@ pub(crate) fn fix_refs(old: &Model, rb: &Rebuilder, id_map: &dyn Fn(&str) -> Str
 
 /// Anonymous notes are numbered in document order; compare them by kind only.
 fn normalize(id: &str) -> String {
-    if short_name(id).starts_with("__note") {
+    if crate::notes::is_anonymous(id) {
         "__note".into()
     } else {
         id.to_string()

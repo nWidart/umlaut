@@ -48,8 +48,12 @@ pub struct NoteEdit {
     pub id: String,
 }
 
+/// Whether `id` is an attached note's generated id (`__note1`, …), not an alias of its own, which
+/// may also start with `__note`.
 pub(crate) fn is_anonymous(id: &str) -> bool {
-    short_name(id).starts_with("__note")
+    short_name(id)
+        .strip_prefix("__note")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn note<'m>(model: &'m Model, id: &str) -> Result<&'m crate::model::Element, EditError> {

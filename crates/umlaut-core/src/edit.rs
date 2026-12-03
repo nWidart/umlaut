@@ -11,7 +11,6 @@ use crate::model::{
     Element, ElementKind, Model, Relation, RelationKind, RelationRef, Utf16Map, analyze,
     split_arrow,
 };
-use crate::notes::is_anonymous;
 use crate::parser::{is_word_char, line_end};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -285,8 +284,10 @@ pub fn add_relation(
         return err("unknown element");
     };
     let is_note = |e: &Element| e.kind == ElementKind::Note;
-    if [f, t].iter().any(|e| is_note(e) && is_anonymous(&e.id)) {
-        return err("an attached note has no name to link to");
+    if f.anonymous || t.anonymous {
+        return err(
+            "can't link to an attached note, which has no name: make it a floating note first",
+        );
     }
     let kind = if is_note(f) || is_note(t) {
         RelationKind::Link
