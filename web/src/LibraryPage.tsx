@@ -4,10 +4,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { isTyping } from './actions';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
 import type { Host } from './host';
-import { Chevron, DiagramIcon, FolderIcon, GridIcon, LibraryIcon, ListIcon, MoreIcon, PlusIcon, SearchIcon, StarIcon } from './icons';
+import { Chevron, DiagramIcon, FolderIcon, GridIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, StarIcon } from './icons';
 import {
-  SORTS, baseName, displayName, extensionOf, isInside, joinPath, matches, nameError, parentOf, sortEntries,
-  type LibraryEntry, type Listing, type SortKey,
+  SORTS, TEMPLATES, baseName, displayName, extensionOf, isInside, joinPath, matches, nameError, parentOf, sortEntries,
+  type LibraryEntry, type Listing, type SortKey, type Template,
 } from './library';
 import { ThemeToggle } from './ThemeToggle';
 import { Thumbnail, usePreview, type Preview } from './Thumbnail';
@@ -254,11 +254,11 @@ export function LibraryPage({ host }: { host: Host }) {
   const empty = !shownDiagrams.length && !shownFolders.length;
 
   /** Does what a dialog asks; resolves with the error to show in it, or null once it closes. */
-  const submitDialog = async (d: Dialog, value: string): Promise<string | null> => {
+  const submitDialog = async (d: Dialog, value: string, template: Template): Promise<string | null> => {
     try {
       switch (d.kind) {
         case 'new-diagram':
-          host.openDiagram(await lib.createDiagram(d.folder, value));
+          host.openDiagram(await lib.createDiagram(d.folder, value, template.text));
           return null; // the editor replaces the library
         case 'new-folder':
           await lib.createFolder(joinPath(d.parent, value));
@@ -292,7 +292,7 @@ export function LibraryPage({ host }: { host: Host }) {
   return (
     <div className="library">
       <nav className="lib-side" aria-label="Library">
-        <div className="lib-brand">umlaut</div>
+        <div className="lib-brand"><LogoMark />umlaut</div>
         <ul className="nav-list">
           <li>
             <button className={`nav-item${current.kind === 'all' ? ' current' : ''}`} onClick={() => setScope({ kind: 'all' })}>
@@ -500,7 +500,7 @@ export function LibraryPage({ host }: { host: Host }) {
           dialog={dialog}
           folders={folders}
           onClose={() => setDialog(null)}
-          onSubmit={(value) => submitDialog(dialog, value)}
+          onSubmit={(value, template) => submitDialog(dialog, value, template)}
         />
       )}
     </div>
@@ -551,12 +551,12 @@ function DiagramCard(props: ItemProps & { showFolder: boolean }) {
           <span className="card-meta">
             {showFolder && parentOf(entry.path) && <span className="card-folder"><FolderIcon />{baseName(parentOf(entry.path))}</span>}
             <span title={exactly(time)}>{sort === 'created' ? `Created ${when(time)}` : `Edited ${when(time)}`}</span>
+            {badge && <span className={`card-badge${preview?.errors ? ' error' : ''}`}>{badge}</span>}
           </span>
         </div>
         <StarButton name={name} starred={starred} onClick={onStar} />
         <MoreButton name={name} onMenu={onMenu} />
       </div>
-      {badge && <span className={`card-badge${preview?.errors ? ' error' : ''}`}>{badge}</span>}
     </li>
   );
 }
@@ -633,8 +633,8 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
   dialog: Dialog;
   folders: LibraryEntry[];
   onClose(): void;
-  /** Resolves with an error to show, or null when done. */
-  onSubmit(value: string): Promise<string | null>;
+  /** Resolves with an error to show, or null when done. `template` is for a new diagram. */
+  onSubmit(value: string, template: Template): Promise<string | null>;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -646,6 +646,7 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [template, setTemplate] = useState(TEMPLATES[0]);
 
   useLayoutEffect(() => {
     ref.current?.showModal();
@@ -660,7 +661,7 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
     e.preventDefault();
     if (busy || problem || unchanged) return;
     setBusy(true);
-    const err = await onSubmit(value.trim() === value ? value : value.trim());
+    const err = await onSubmit(value.trim() === value ? value : value.trim(), template);
     setBusy(false);
     if (err) setError(err);
   };
@@ -698,6 +699,18 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
             />
             {dialog.kind === 'rename' && dialog.entry.kind === 'diagram' && <p className="field-note">The file keeps its {extensionOf(dialog.entry.path)} extension.</p>}
           </div>
+        )}
+        {dialog.kind === 'new-diagram' && (
+          <fieldset className="templates">
+            <legend>Start from</legend>
+            {TEMPLATES.map((t) => (
+              <label key={t.name} className="template">
+                <input type="radio" name="template" checked={t === template} onChange={() => setTemplate(t)} />
+                <span className="template-name">{t.name}</span>
+                <span className="template-desc">{t.description}</span>
+              </label>
+            ))}
+          </fieldset>
         )}
         {dialog.kind === 'move' && (
           <div className="field">

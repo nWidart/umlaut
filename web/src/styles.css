@@ -54,6 +54,11 @@
   --vis-protected: #d97706;
   --vis-package: #64748b;
   /* Kind colours (icons, header accent strips, thumbnails); a kind's tint is its colour at --kind-tint. */
+  /* The logo mark keeps its brand colours in both themes. */
+  --logo-bg: #1e293b;
+  --logo-line: #334155;
+  --logo-fg: #f8fafc;
+  --logo-accent: #60a5fa;
   --kind-tint: 12%;
   --kind-class-fg: #2563eb;
   --kind-interface-fg: #7c3aed;
@@ -540,7 +545,8 @@ dialog.palette::backdrop { background: color-mix(in srgb, var(--backdrop) 60%, t
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .lib-side { display: flex; flex-direction: column; min-height: 0; background: var(--side); border-right: 1px solid var(--border-subtle); padding: 14px 10px 0; }
-.lib-brand { font-weight: 700; font-size: 15px; letter-spacing: 0.01em; padding: 2px 8px 14px; }
+.lib-brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; letter-spacing: 0.01em; padding: 2px 8px 14px; }
+.lib-brand .logo-mark { flex: none; }
 .nav-list { list-style: none; margin: 0; padding: 0; }
 .nav-list ul { list-style: none; margin: 0; padding: 0; }
 .nav-tree { flex: 1; overflow: auto; min-height: 0; padding-bottom: 8px; }
@@ -621,7 +627,7 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 
 .card-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 18px; }
 .card { position: relative; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-chrome); overflow: hidden; }
-.card:hover { border-color: var(--border-strong); }
+.card:hover { border-color: var(--border-strong); transform: translateY(-1px); box-shadow: var(--shadow-node-hover); }
 .card:has(.card-open:focus-visible) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .card-open { display: block; width: 100%; padding: 0; border: 0; background: none; outline: none !important; }
 .thumb {
@@ -646,10 +652,7 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .card-folder svg { width: 13px; height: 13px; flex: none; }
 .card .icon-btn.star:not(.on), .card .icon-btn.more { opacity: 0; }
 .card:hover .icon-btn, .card:focus-within .icon-btn { opacity: 1; }
-.card-badge {
-  position: absolute; top: 8px; left: 8px; pointer-events: none; font-size: 11px; font-weight: 500; color: var(--text-primary);
-  background: color-mix(in srgb, var(--surface-elevated) 92%, transparent); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px;
-}
+.card-badge { flex: none; font-size: 11px; font-weight: 500; color: var(--text-secondary); background: var(--surface-sunken); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; line-height: 16px; }
 .card-badge.error { color: var(--danger-text); border-color: var(--danger-border); background: var(--danger-soft); }
 
 .lib-table { width: 100%; border-collapse: collapse; }
@@ -674,6 +677,17 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .lib-empty-actions { display: flex; justify-content: center; gap: 8px; margin-top: 18px; }
 
 dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
+.templates { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
+.templates legend { padding: 0; margin-bottom: 6px; }
+.template {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; padding: 8px 10px;
+  border: 1px solid var(--border-subtle); border-radius: 8px; cursor: pointer; font-weight: 400 !important;
+}
+.template:hover { background: var(--surface-hover); }
+.template:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.template input { grid-row: span 2; margin: 0; accent-color: var(--accent); }
+.template-name { font-weight: 600; font-size: 13px; }
+.template-desc { color: var(--text-secondary); font-size: 12px; }
 .field-note { margin: 2px 0 0; font-size: 12px; color: var(--text-secondary); }
 .dialog-text { margin: 0; line-height: 1.5; color: var(--text-primary); }
 .dialog-foot button.danger-solid { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
@@ -683,14 +697,16 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
   .library { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .lib-side { border-right: 0; border-bottom: 1px solid var(--border-node); max-height: 38vh; padding-top: 10px; }
   .lib-brand { padding-bottom: 8px; }
-  .lib-location { display: none; }
+  /* The theme toggle stays; the location is too long for the narrow side bar. */
+  .lib-location { justify-content: flex-end; padding: 6px 18px; }
+  .lib-location .loc-path { display: none; }
   .lib-head { padding: 16px 16px 12px; flex-wrap: wrap; align-items: flex-start; }
   .lib-bar { padding: 0 16px 12px; flex-wrap: wrap; }
   .lib-content { padding: 16px; }
   .sort span { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .card, .folder-tile, .nav-item { transition: border-color 0.12s, background-color 0.12s; }
+  .card, .folder-tile, .nav-item { transition: border-color 0.12s, background-color 0.12s, transform 0.12s, box-shadow 0.12s; }
 }
 
 /* ---- Source editor: PlantUML highlighting, layout comments, diagnostics ---- */

@@ -23,8 +23,8 @@ export interface Listing {
 export interface Library {
   list(): Promise<Listing>;
   createFolder(path: string): Promise<void>;
-  /** Creates an empty diagram named after `name` (numbered if taken); returns its path. */
-  createDiagram(folder: string, name: string): Promise<string>;
+  /** Creates a diagram holding `text`, named after `name` (numbered if taken); returns its path. */
+  createDiagram(folder: string, name: string, text: string): Promise<string>;
   /** Renames or moves; never replaces an existing entry. */
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
@@ -36,6 +36,93 @@ export interface Library {
 }
 
 export const BLANK = '@startuml\n\n@enduml\n';
+
+/** What a new diagram can start from. */
+export interface Template {
+  name: string;
+  description: string;
+  text: string;
+}
+
+export const TEMPLATES: Template[] = [
+  { name: 'Blank', description: 'An empty diagram', text: BLANK },
+  {
+    name: 'Layered service',
+    description: 'Controller, service and repository packages',
+    text: `@startuml
+
+package "api" {
+    class OrderController {
+        +place(request: OrderRequest): OrderResponse
+        +find(id: Long): OrderResponse
+    }
+}
+
+package "service" {
+    interface OrderService {
+        +place(order: Order): Order
+        +find(id: Long): Order
+    }
+    class DefaultOrderService implements OrderService
+}
+
+package "repository" {
+    interface OrderRepository {
+        +save(order: Order): Order
+        +findById(id: Long): Order
+    }
+}
+
+OrderController --> OrderService
+DefaultOrderService --> OrderRepository
+
+@enduml
+`,
+  },
+  {
+    name: 'Domain model',
+    description: 'Entities, a value object and an enum',
+    text: `@startuml
+
+entity Customer {
+    id: UUID
+    name: String
+    email: String
+}
+
+entity Order {
+    id: UUID
+    placedAt: Instant
+    status: OrderStatus
+}
+
+class OrderLine {
+    quantity: int
+    unitPrice: Money
+}
+
+entity Product {
+    sku: String
+    name: String
+    price: Money
+}
+
+enum OrderStatus {
+    DRAFT
+    PLACED
+    SHIPPED
+    CANCELLED
+}
+
+Customer "1" -- "*" Order : places
+Order "1" *-- "1..*" OrderLine : contains
+OrderLine "*" --> "1" Product
+Order --> OrderStatus
+
+@enduml
+`,
+  },
+];
 export const EXTENSIONS = ['puml', 'plantuml', 'pu', 'iuml', 'wsd'];
 
 export const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);

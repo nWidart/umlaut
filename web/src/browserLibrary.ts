@@ -1,7 +1,7 @@
 // The library in the browser: folders and diagrams in IndexedDB, private to this browser. The
 // first visit seeds it with the sample diagram.
 import sample from '../../fixtures/library.puml?raw';
-import { BLANK, freeName, isInside, pathError, parentOf, type Library, type LibraryEntry, type Listing } from './library';
+import { freeName, isInside, pathError, parentOf, type Library, type LibraryEntry, type Listing } from './library';
 
 /** The diagram the first visit finds in the library. */
 export const SAMPLE_PATH = 'Library example.puml';
@@ -99,14 +99,14 @@ export class BrowserLibrary implements Library {
     await done(tx);
   }
 
-  async createDiagram(folder: string, name: string): Promise<string> {
+  async createDiagram(folder: string, name: string, text: string): Promise<string> {
     const tx = this.db.transaction(ENTRIES, 'readwrite');
     const store = tx.objectStore(ENTRIES);
     // A free name, so checkNew only checks the name and that the folder exists.
     const path = freeName((await request(store.getAllKeys())) as string[], folder, name, '.puml');
     await this.checkNew(store, path);
     const now = Date.now();
-    store.put({ path, kind: 'diagram', modified: now, created: now, text: BLANK } satisfies LibraryEntry);
+    store.put({ path, kind: 'diagram', modified: now, created: now, text } satisfies LibraryEntry);
     await done(tx);
     return path;
   }

@@ -94,3 +94,46 @@ test('rename, move and delete', async ({ page }) => {
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'This folder is empty' })).toBeVisible();
 });
+
+test('a new diagram starts from a template', async ({ page }) => {
+  await openLibrary(page);
+  await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
+  const templates = page.getByRole('group', { name: 'Start from' }).getByRole('radio');
+  await expect(templates).toHaveCount(3);
+  await expect(page.getByRole('radio', { name: /^Blank/ })).toBeChecked();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Shop');
+  await page.getByRole('radio', { name: /^Domain model/ }).check();
+  await page.getByRole('button', { name: 'Create' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  expect(await source(page)).toContain('enum OrderStatus {');
+  await expect(page.locator('.react-flow__node-element')).toHaveCount(5);
+  await expect(page.getByText('No problems')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Orders');
+  await page.getByRole('radio', { name: /^Layered service/ }).check();
+  await page.getByRole('button', { name: 'Create' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expect(page.locator('.react-flow__node-element')).toHaveCount(4);
+  await expect(page.locator('.uml-package-tab')).toHaveText(['api', 'service', 'repository']);
+  await expect(page.locator('.react-flow__edge')).toHaveCount(3);
+  await expect(page.getByText('No problems')).toBeVisible();
+});
+
+test('cards show the class count with their details, and the brand has its mark', async ({ page }) => {
+  await openLibrary(page);
+  await expect(page.locator('.lib-brand svg')).toBeVisible();
+  const card = page.locator('.card').first();
+  await expect(card.locator('.card-meta .card-badge')).toHaveText('20 classes');
+  await expect(card.locator('.thumb .card-badge')).toHaveCount(0);
+});
+
+test('the theme toggle is reachable in a narrow window', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 900 });
+  await openLibrary(page);
+  const dark = page.getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Dark' });
+  await expect(dark).toBeVisible();
+  await dark.click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});
