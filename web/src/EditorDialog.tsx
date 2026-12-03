@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { ElementKind, Package } from './model';
 import type { Lookup } from './core';
+import { TextInput } from './TextInput';
 
 export const ELEMENT_KINDS: [ElementKind, string][] = [
   ['class', 'Class'], ['interface', 'Interface'], ['abstract_class', 'Abstract class'], ['enum', 'Enum'],
@@ -275,7 +276,7 @@ export function ChipInput({ id, values, onChange, suggestions, placeholder }: {
           <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>✕</button>
         </span>
       ))}
-      <input
+      <TextInput
         id={id}
         className="mono"
         list={`${id}-list`}

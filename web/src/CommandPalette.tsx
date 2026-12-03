@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionsFor, hintOf, isEnabled, labelOf, matchesKey, type Action, type ActionContext } from './actions';
 import { fuzzyMatch } from './fuzzy';
+import { TextInput } from './TextInput';
 
 interface Entry {
   action: Action;
@@ -68,7 +69,7 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
         else if (matchesKey(e.nativeEvent, 'Mod+K')) { e.preventDefault(); ref.current?.close(); }
       }}
     >
-      <input
+      <TextInput
         className="palette-input"
         role="combobox"
         aria-expanded="true"

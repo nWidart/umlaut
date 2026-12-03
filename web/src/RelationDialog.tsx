@@ -5,6 +5,7 @@ import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from 
 import { EDITABLE_KINDS, type Model, type Relation, type RelationKind } from './model';
 import type { RelationRef } from './relationIds';
 import { mapOffset, sequence, type Step } from './textEdits';
+import { TextInput } from './TextInput';
 
 type Direction = core.RelationPatch['direction'];
 type Optional = 'label' | 'cards' | 'direction';
@@ -139,20 +140,20 @@ export function RelationDialog({ relationKey, model: liveModel, getText, getRef,
 
       {sections.has('label') && (
         <Section name="label" label="Label" htmlFor={`${id}-label`} onRemove={() => { update({ label: null }); sections.hide('label'); }}>
-          <input id={`${id}-label`} value={draft.label ?? ''} placeholder="uses >" onChange={(e) => update({ label: text(e.target.value) })} />
+          <TextInput id={`${id}-label`} value={draft.label ?? ''} placeholder="uses >" onChange={(e) => update({ label: text(e.target.value) })} />
         </Section>
       )}
       {sections.has('cards') && (
         <Section name="cards" label="Cardinalities" onRemove={() => { update({ fromCard: null, toCard: null }); sections.hide('cards'); }}>
           <div className="row">
-            <input
+            <TextInput
               className="mono grow"
               aria-label={`Cardinality at ${shortName(draft.from)}`}
               placeholder={`at ${shortName(draft.from)}, e.g. 1`}
               value={draft.fromCard ?? ''}
               onChange={(e) => update({ fromCard: text(e.target.value) })}
             />
-            <input
+            <TextInput
               className="mono grow"
               aria-label={`Cardinality at ${shortName(draft.to)}`}
               placeholder={`at ${shortName(draft.to)}, e.g. 0..*`}

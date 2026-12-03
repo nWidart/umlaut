@@ -6,6 +6,7 @@ import {
 } from './EditorDialog';
 import type { ElementKind, Model } from './model';
 import { sequence, type Step } from './textEdits';
+import { TextInput } from './TextInput';
 
 export { ELEMENT_KINDS };
 
@@ -276,7 +277,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
           <select aria-label="Kind" className="kind-select" value={draft.kind} onChange={(e) => update({ kind: e.target.value as ElementKind })}>
             {ELEMENT_KINDS.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
-          <input
+          <TextInput
             id={`${fieldId}-name`}
             ref={nameInput}
             className="mono"
@@ -322,7 +323,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
                       {vis || '·'}
                     </button>
                   )}
-                  <input
+                  <TextInput
                     ref={(el) => { if (el) memberInputs.current.set(m.key, el); else memberInputs.current.delete(m.key); }}
                     className="mono"
                     aria-label={`Member ${i + 1}`}
@@ -361,7 +362,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
         <Section name="generics" label="Type parameters" htmlFor={`${fieldId}-generics`} onRemove={() => { update({ generics: '' }); sections.hide('generics'); }}>
           <div className="affix mono">
             <span aria-hidden>&lt;</span>
-            <input
+            <TextInput
               id={`${fieldId}-generics`}
               className="mono"
               value={draft.generics}
@@ -385,7 +386,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
       )}
       {sections.has('stereotypes') && (
         <Section name="stereotypes" label="Stereotypes" htmlFor={`${fieldId}-stereo`} onRemove={() => { update({ stereotypes: '' }); sections.hide('stereotypes'); }}>
-          <input
+          <TextInput
             id={`${fieldId}-stereo`}
             value={draft.stereotypes}
             placeholder="Service, Legacy"

@@ -10,6 +10,7 @@ import {
 } from './library';
 import { Thumbnail, usePreview, type Preview } from './Thumbnail';
 import { useToast } from './toast';
+import { TextInput } from './TextInput';
 
 type Scope = { kind: 'all' } | { kind: 'starred' } | { kind: 'folder'; path: string };
 type View = 'grid' | 'list';
@@ -363,7 +364,7 @@ export function LibraryPage({ host }: { host: Host }) {
         <div className="lib-bar">
           <label className="search">
             <SearchIcon />
-            <input
+            <TextInput
               ref={search}
               type="search"
               placeholder={current.kind === 'folder' && folder ? `Search in ${baseName(folder)}` : current.kind === 'starred' ? 'Search starred' : 'Search diagrams and classes'}
@@ -683,7 +684,7 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
         {named && (
           <div className="field">
             <label htmlFor="lib-name">Name</label>
-            <input
+            <TextInput
               id="lib-name"
               ref={input}
               value={value}
