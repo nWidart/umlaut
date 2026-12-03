@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { center, dialog, edgePoint, emptyCanvas, expect, expectSource, header, node, open, P, relationKey, test } from './helpers';
+import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, relationKey, test } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
@@ -124,6 +124,23 @@ test('the dock’s Package creates an empty package, or wraps the selection', as
   await expect(wrap).toHaveClass(/\bon\b/);
   await wrap.click();
   await expect(dialog(page).locator('h1')).toHaveText('New package with 2 classes');
+});
+
+test('Package and P explain why a selection with only-referenced classes is not wrapped', async ({ page }) => {
+  // B is only referenced, so it cannot move into a package.
+  await open(page, '@startuml\nclass A\nA --> B\n@enduml\n');
+  await select(page, 'A');
+  await select(page, 'B', ['ControlOrMeta']);
+  const toast = page.locator('.toast');
+  await page.keyboard.press('p');
+  await expect(toast).toHaveText('B is only referenced, not declared. Declare it to wrap it in a package, or clear the selection for an empty package.');
+  await expect(dialog(page)).toHaveCount(0);
+
+  await expect(toast).toHaveCount(0, { timeout: 6000 });
+  await dockButton(page, 'Package').click();
+  await expect(toast).toContainText('B is only referenced');
+  await expect(dialog(page)).toHaveCount(0);
+  await expectNotInSource(page, 'package');
 });
 
 test('single keys create elements, notes and packages', async ({ page }) => {

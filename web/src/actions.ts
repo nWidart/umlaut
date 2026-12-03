@@ -290,7 +290,11 @@ export const ACTIONS: ActionSource[] = [
     id: 'package.create', group: 'Diagram', icon: 'package', keys: ['P'],
     label: (c) => `New package${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}…`,
     enabled: (c) => c.model !== null,
-    run: (c) => c.app.newPackage(c.at),
+    // From the dock, the P key or the palette with a selection that package.wrap refuses (some
+    // elements are only referenced): explain why instead of creating an unrelated empty package.
+    run: (c) => (!c.at && c.elements.some((e) => !e.declared)
+      ? c.app.wrapInPackage(c.elements.map((e) => e.id))
+      : c.app.newPackage(c.at)),
   },
   { id: 'diagram.autoLayout', group: 'Diagram', label: 'Auto layout', enabled: (c) => c.model !== null, run: (c) => c.app.autoLayout() },
   { id: 'view.fit', group: 'View', label: 'Fit view', run: (c) => c.app.fit() },

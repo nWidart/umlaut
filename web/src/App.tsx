@@ -454,12 +454,19 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   }, []);
 
   /** A new package around the declared elements among `ids`, in their deepest common package. */
+  // Only declared elements can move into a package; with any only referenced, nothing is wrapped.
   const wrapInPackage = useCallback((ids: string[]) => {
-    const els = (modelRef.current?.elements ?? []).filter((e) => ids.includes(e.id) && e.declared);
-    if (!els.length) {
-      showToast('Only declared classes can move into a package; declare them first');
+    const els = (modelRef.current?.elements ?? []).filter((e) => ids.includes(e.id));
+    const referenced = els.filter((e) => !e.declared).map((e) => shortName(e.id));
+    if (referenced.length) {
+      const one = referenced.length === 1;
+      showToast(
+        `${referenced.join(', ')} ${one ? 'is' : 'are'} only referenced, not declared. Declare ${one ? 'it' : 'them'} to wrap ` +
+        `${one ? 'it' : 'them'} in a package, or clear the selection for an empty package.`,
+      );
       return;
     }
+    if (!els.length) return;
     createPackage(commonPackage(els.map((e) => e.package)), null, els.map((e) => e.id));
   }, [createPackage, showToast]);
 
