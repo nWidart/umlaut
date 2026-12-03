@@ -8,6 +8,7 @@ mod document;
 mod json_file;
 mod library;
 mod recent;
+mod updates;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -106,6 +107,11 @@ fn close_window(app: AppHandle) {
     if let Some(w) = app.get_webview_window(WINDOW) {
         let _ = w.close();
     }
+}
+
+/// The open diagram has unsaved changes.
+fn is_dirty<R: Runtime>(app: &AppHandle<R>) -> bool {
+    lock(app).doc.dirty
 }
 
 fn with_library<T>(
@@ -236,6 +242,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     // Quit and Close go through the window's close request, which asks about unsaved changes
     // (the predefined Quit item would end the app without asking).
     let quit = item("quit", "Quit umlaut", "CmdOrCtrl+Q")?;
+    let updates = MenuItemBuilder::with_id("check-updates", "Check for Updates…").build(app)?;
     let recent = SubmenuBuilder::with_id(app, RECENT_MENU, "Open Recent").build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("library", "Library", "CmdOrCtrl+Shift+L")?)
@@ -264,6 +271,7 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let menu = {
         let app_menu = SubmenuBuilder::new(app, "umlaut")
             .about(None)
+            .item(&updates)
             .separator()
             .services()
             .separator()
@@ -278,7 +286,12 @@ fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     #[cfg(not(target_os = "macos"))]
     let menu = Menu::with_items(
         app,
-        &[&file.separator().item(&quit).build()?, &edit, &window],
+        &[
+            &file.separator().item(&quit).build()?,
+            &edit,
+            &window,
+            &SubmenuBuilder::new(app, "Help").item(&updates).build()?,
+        ],
     )?;
     Ok(menu)
 }
@@ -342,6 +355,7 @@ fn on_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
                 let _ = w.close();
             }
         }
+        "check-updates" => updates::check(app, true),
         "recent-clear" => {
             let mut s = lock(app);
             s.recent.clear();
@@ -386,6 +400,7 @@ fn path_argument() -> Option<PathBuf> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
         .menu(build_menu)
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
@@ -431,6 +446,11 @@ pub fn run() {
             s.recent = recent;
             save_recent(handle, &s);
             set_title(handle, &s.doc);
+            drop(s);
+            // Development builds are not released, so there is nothing to update them to.
+            if !cfg!(debug_assertions) {
+                updates::check(handle, false);
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

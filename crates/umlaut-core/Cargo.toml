@@ -1,8 +1,11 @@
 [package]
 name = "umlaut-core"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
 description = "Lossless PlantUML parser, semantic model and text edits"
 
 [dependencies]
