@@ -51,6 +51,10 @@ test('dock buttons show labels on a wide canvas and only icons on a narrow one',
   const label = dockButton(page, 'Interface').locator('.dock-label');
   await expect(label).toBeVisible();
   await expect(dockButton(page, 'Interface')).toHaveAttribute('title', 'Interface (I)');
+  // A laptop window with the source open still has room for labels.
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await expect.poll(async () => (await page.locator('.canvas').boundingBox())!.width).toBeLessThan(800);
+  await expect(label).toBeVisible();
   await page.setViewportSize({ width: 900, height: 800 });
   await expect(label).toBeHidden();
 });
@@ -120,7 +124,8 @@ test('the dock’s Package creates an empty package, or wraps the selection', as
   await select(page, 'A');
   await select(page, 'B', ['ControlOrMeta']);
   const wrap = dockButton(page, 'Wrap 2 in new package…');
-  await expect(wrap.locator('.dock-label')).toHaveText('Wrap (2)');
+  await expect(wrap.locator('.dock-label')).toHaveText('Wrap');
+  await expect(wrap.locator('.dock-badge')).toHaveText('2');
   await expect(wrap).toHaveClass(/\bon\b/);
   await wrap.click();
   await expect(dialog(page).locator('h1')).toHaveText('New package with 2 classes');

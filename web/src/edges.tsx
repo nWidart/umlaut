@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { BaseEdge, EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from '@xyflow/react';
 import * as core from './core';
 import { CloseIcon, MoreIcon, SwapIcon } from './icons';
@@ -21,13 +21,17 @@ export const KIND_ARROWS: Record<RelationKind, string> = {
   association: '--', directed_association: '-->', link: '..', other: '?',
 };
 
-export const kindLabel = (k: RelationKind) => k.replace('_', ' ');
-
-/** UML names for the toolbar, where PlantUML's kind names mean little. */
-const RELATION_NAMES: Record<RelationKind, string> = {
+/** UML name of each kind, shared by the toolbar, menus, palette and relation editor (PlantUML's
+ *  kind names, such as "extension", mean little to UML readers). Lowercase it inside a sentence. */
+export const RELATION_NAMES: Record<RelationKind, string> = {
   extension: 'Inheritance', implementation: 'Implementation', composition: 'Composition', aggregation: 'Aggregation',
   dependency: 'Dependency', association: 'Association', directed_association: 'Directed association', link: 'Link', other: 'Other',
 };
+
+/** Declared by an `extends` / `implements` clause on the class, which the class editor owns. */
+export const isClause = (r: Pick<Relation, 'arrow'>) => r.arrow === 'extends' || r.arrow === 'implements';
+/** An attached note (`note … of X`) or a note link (`N .. X`): the note's editor owns it. */
+export const isNoteLink = (r: Pick<Relation, 'arrow' | 'editable'>) => !r.editable && !isClause(r);
 
 /** Decoration and line style of each kind, as the core parses its arrow. */
 const KIND_STYLE: Record<RelationKind, { head: Head; dashed: boolean }> = {
@@ -60,14 +64,69 @@ function RelationPreview({ kind, arrow }: { kind: RelationKind; arrow: string })
   );
 }
 
+/** Gap between the toolbar and the edge, and the margin it keeps from the canvas sides, in screen px. */
+const GAP = 10;
+const MARGIN = 8;
+
+type Rect = { x: number; y: number; w: number; h: number };
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/**
+ * Where the toolbar goes, in screen px within the canvas: above the middle of the edge, else below
+ * it, beside it, or above or below the edge's classes, whichever first stays inside the canvas
+ * without covering those classes; slid sideways to stay inside the canvas.
+ */
+function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: number; h: number }, ends: Rect[]): { x: number; y: number } {
+  const { w, h } = size;
+  const clampX = (x: number) => Math.min(Math.max(x, MARGIN), Math.max(MARGIN, canvas.w - w - MARGIN));
+  const rect = (x: number, y: number): Rect => ({ x: clampX(x), y, w, h });
+  const centred = at.x - w / 2;
+  const top = Math.min(...ends.map((e) => e.y), at.y), bottom = Math.max(...ends.map((e) => e.y + e.h), at.y);
+  const candidates = [
+    rect(centred, at.y - GAP - h),
+    rect(centred, at.y + GAP),
+    rect(at.x + GAP, at.y - h / 2),
+    rect(at.x - GAP - w, at.y - h / 2),
+    rect(centred, top - GAP - h),
+    rect(centred, bottom + GAP),
+  ];
+  const fits = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN;
+  const pick = candidates.find((r) => fits(r) && !ends.some((e) => overlaps(r, e))) ?? candidates.find(fits) ?? candidates[0];
+  return { x: pick.x, y: Math.min(Math.max(pick.y, MARGIN), Math.max(MARGIN, canvas.h - h - MARGIN)) };
+}
+
 /** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
-function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
+function EdgeToolbar({ rel, at, ends }: { rel: Relation; at: Pt; ends: [string, string] }) {
   const { setRelationKind, deleteRelation, openRelationEditor, swapRelation } = useInteraction();
-  const zoom = useStore((s) => s.transform[2]);
+  const [tx, ty, zoom] = useStore((s) => s.transform);
+  const canvas = { w: useStore((s) => s.width), h: useStore((s) => s.height) };
+  // The two classes on screen, so the toolbar can avoid covering them.
+  const endRects = useStore((s) => ends.map((id): Rect | null => {
+    const n = s.nodeLookup.get(id);
+    if (!n) return null;
+    const { x, y } = n.internals.positionAbsolute;
+    return { x, y, w: n.measured.width ?? 0, h: n.measured.height ?? 0 };
+  }), shallowRects);
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && (el.offsetWidth !== size.w || el.offsetHeight !== size.h)) setSize({ w: el.offsetWidth, h: el.offsetHeight });
+  });
+  const screen = (r: Rect): Rect => ({ x: r.x * zoom + tx, y: r.y * zoom + ty, w: r.w * zoom, h: r.h * zoom });
+  const p = placeToolbar(
+    { x: at.x * zoom + tx, y: at.y * zoom + ty },
+    size,
+    canvas,
+    endRects.flatMap((r) => (r ? [screen(r)] : [])),
+  );
+  const note = isNoteLink(rel);
   return (
     <div
+      ref={ref}
       className="edge-toolbar nodrag nopan"
-      style={{ transform: `translate(-50%, -100%) translate(${at.x}px, ${at.y - 10 / zoom}px) scale(${1 / zoom})` }}
+      // Placed in screen px, then mapped back into the zoomed edge-label layer.
+      style={{ transform: `translate(${(p.x - tx) / zoom}px, ${(p.y - ty) / zoom}px) scale(${1 / zoom})` }}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {rel.editable ? (
@@ -89,15 +148,15 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
         })
       ) : (
         <span className="edge-toolbar-note">
-          {rel.arrow === 'of' ? 'attached note' : <>declared by <code>{rel.arrow}</code> on the class</>}
+          {rel.arrow === 'of' ? 'attached note' : note ? 'note link' : <>declared by <code>{rel.arrow}</code> on the class</>}
         </span>
       )}
       {rel.editable && (
         <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}><SwapIcon /></button>
       )}
       <button
-        title={rel.arrow === 'of' ? 'Edit note… (↵)' : 'Edit… (↵)'}
-        aria-label={rel.arrow === 'of' ? 'Edit note' : 'Edit relation'}
+        title={note ? 'Edit note… (↵)' : 'Edit… (↵)'}
+        aria-label={note ? 'Edit note' : 'Edit relation'}
         onClick={() => openRelationEditor(rel.key)}
       >
         <MoreIcon />
@@ -109,6 +168,9 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
   );
 }
 
+const shallowRects = (a: (Rect | null)[], b: (Rect | null)[]) =>
+  a.length === b.length && a.every((r, i) => (r && b[i] ? r.x === b[i].x && r.y === b[i].y && r.w === b[i].w && r.h === b[i].h : r === b[i]));
+
 const marker = (h: Head, active: boolean) => (h === 'none' ? undefined : `url(#uml-${h}${active ? '-accent' : ''})`);
 
 /** Label position `inset` px along the segment starting at `p` toward `q`, nudged to the side. */
@@ -118,7 +180,7 @@ function nearEnd(p: Pt, q: Pt): Pt {
   return { x: p.x + ux * 20 - uy * 12, y: p.y + uy * 20 + ux * 12 };
 }
 
-export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>) {
+export function RelationEdgeView({ id, source, target, data, selected }: EdgeProps<RelationEdge>) {
   if (!data || data.route.length < 2) return null;
   const { rel, route, highlight } = data;
   const dimmed = data.dimmed && !selected;
@@ -148,7 +210,7 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
       />
       {(rel.label || rel.fromCard || rel.toCard || selected) && (
         <EdgeLabelRenderer>
-          {selected && <EdgeToolbar rel={rel} at={midpoint(route)} />}
+          {selected && <EdgeToolbar rel={rel} at={midpoint(route)} ends={[source, target]} />}
           {rel.label && label(rel.label, midpoint(route), 'main')}
           {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'cardinality')}
           {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'cardinality')}

@@ -1,4 +1,4 @@
-import { dialog, edgePoint, expect, expectNotInSource, expectSource, open, relationKey, test } from './helpers';
+import { dialog, drag, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, node, open, relationKey, test } from './helpers';
 
 async function selectEdge(page: import('@playwright/test').Page, from: string, to: string) {
   const key = await relationKey(page, from, to);
@@ -57,6 +57,7 @@ test('the relation editor sets type, cardinalities, label and direction', async 
   await expect(d.locator('.meaning')).toHaveText('CrateService navigates to CrateRepository');
   await expect(d.getByLabel('Label', { exact: true })).toHaveCount(0); // on demand only
   await expect(d.getByRole('button', { name: 'Swap ends' }).locator('svg')).toHaveCount(1);
+  await expect(d.getByLabel('Type', { exact: true }).locator('option').first()).toContainText('Inheritance');
   await d.getByLabel('Type', { exact: true }).selectOption('composition');
   await expect(d.locator('.meaning')).toHaveText('CrateRepository is composed of CrateService');
   await d.getByRole('button', { name: '+ Cardinalities' }).click();
@@ -80,6 +81,55 @@ test('a relation declared on the class opens the class editor', async ({ page })
   await expect(dialog(page).locator('.chip').getByRole('button', { name: 'Remove Shipment' })).toBeVisible();
 });
 
+test('a note link has no type buttons, ignores number keys and opens its note’s editor from either end', async ({ page }) => {
+  await open(page);
+  for (const [from, to] of [['n2', 'Shipment'], ['Shipment', 'n2']]) {
+    if (from === 'Shipment') {
+      await page.evaluate(() => window.__umlaut.setText(window.__umlaut.getText().replace('n2 .. Shipment', 'Shipment .. n2')));
+      await expect.poll(() => relationKey(page, from, to).catch(() => null)).not.toBeNull();
+    }
+    await selectEdge(page, from, to);
+    await expect(page.locator('.edge-toolbar button:has(> svg.relation-preview)')).toHaveCount(0);
+    await expect(page.locator('.edge-toolbar')).toContainText('note link');
+    await page.keyboard.press('3');
+    await page.keyboard.press('Enter');
+    await expect(dialog(page).locator('h1')).toHaveText('Edit note');
+    await expect(dialog(page).getByLabel('Text', { exact: true })).toHaveValue('Marker Interface');
+    await expectSource(page, `            ${from} .. ${to}\n`);
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+  }
+});
+
+test('the edge toolbar stays inside the canvas and off the classes it connects', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 220 0\n@enduml\n");
+  const key = await relationKey(page, 'A', 'B');
+  const toolbar = page.locator('.edge-toolbar');
+  const inside = async () => {
+    const t = (await toolbar.boundingBox())!, c = (await page.locator('.react-flow').boundingBox())!;
+    return t.x >= c.x && t.y >= c.y && t.x + t.width <= c.x + c.width && t.y + t.height <= c.y + c.height;
+  };
+  let p = await edgePoint(page, key);
+  await page.mouse.click(p.x, p.y);
+  await expect(toolbar).toBeVisible();
+  const t = (await toolbar.boundingBox())!;
+  for (const id of ['A', 'B']) {
+    const n = (await node(page, id).boundingBox())!;
+    const overlap = t.x < n.x + n.width && n.x < t.x + t.width && t.y < n.y + n.height && n.y < t.y + t.height;
+    expect(overlap, `toolbar over ${id}`).toBe(false);
+  }
+  expect(await inside()).toBe(true);
+
+  // Panned so the edge sits by the canvas's left side, next to the source pane.
+  const c = (await page.locator('.react-flow').boundingBox())!;
+  const from = await emptyCanvas(page);
+  await drag(page, from, { x: from.x - (p.x - c.x) + 30, y: from.y });
+  p = await edgePoint(page, key);
+  expect(p.x - c.x).toBeLessThan(60);
+  await expect(toolbar).toBeVisible();
+  expect(await inside()).toBe(true);
+});
+
 test('the relation menu changes the type', async ({ page }) => {
   await open(page);
   const key = await relationKey(page, 'CrateRepository', 'CrateService');
@@ -87,6 +137,9 @@ test('the relation menu changes the type', async ({ page }) => {
   await page.mouse.click(p.x, p.y, { button: 'right' });
   const items = page.locator('.ctx-menu .ctx-item');
   await expect(items.filter({ hasText: 'composition' })).toBeVisible();
+  // UML names, as the edge toolbar and the relation editor use.
+  await expect(items.filter({ hasText: 'Inheritance' })).toBeVisible();
+  await expect(items.filter({ hasText: 'extension' })).toHaveCount(0);
   await items.filter({ hasText: 'aggregation' }).click();
   await expectSource(page, '            CrateRepository o-- CrateService\n');
 });

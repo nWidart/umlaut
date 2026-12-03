@@ -6,7 +6,7 @@ import type { XYPosition } from '@xyflow/react';
 import type { MenuItem } from './ContextMenu';
 import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
-import { KIND_ARROWS, kindLabel } from './edges';
+import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
 import type { IconKind } from './icons';
 import type { Interaction } from './interaction';
 import { EDITABLE_KINDS, type Element, type ElementKind, type Model, type Package, type Range, type Relation } from './model';
@@ -139,8 +139,8 @@ const classKindActions = ELEMENT_KINDS.map(([kind, name]): Action => ({
 const relationKindActions = EDITABLE_KINDS.map((kind, i): Action => ({
   id: `relation.kind.${kind}`,
   group: 'Relation',
-  label: `Change type to ${kindLabel(kind)}`,
-  menuLabel: `${KIND_ARROWS[kind].padEnd(5, ' ')} ${kindLabel(kind)}`,
+  label: `Change type to ${RELATION_NAMES[kind].toLowerCase()}`,
+  menuLabel: `${KIND_ARROWS[kind].padEnd(5, ' ')} ${RELATION_NAMES[kind]}`,
   keys: [String(i + 1)],
   checked: (c) => c.relation?.kind === kind,
   enabled: (c) => !!c.relation?.editable && c.relation.kind !== kind,
@@ -191,7 +191,7 @@ export const ACTIONS: ActionSource[] = [
   // Relation actions come first: with a relation selected, its Enter / ⌫ win.
   {
     id: 'relation.edit', group: 'Relation', keys: ['Enter', 'F2'],
-    label: (c) => (c.relation?.arrow === 'of' ? 'Edit note…' : 'Edit…'),
+    label: (c) => (c.relation && isNoteLink(c.relation) ? 'Edit note…' : 'Edit…'),
     enabled: (c) => !!c.relation,
     run: (c) => c.app.openRelationEditor(c.relation!.key),
   },

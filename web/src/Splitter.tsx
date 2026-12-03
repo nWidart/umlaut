@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { hintOf } from './actions';
 import { ChevronRightIcon } from './icons';
 
 export interface PaneState {
@@ -9,6 +10,12 @@ export interface PaneState {
 const KEY = 'umlaut.sourcePane';
 const MIN = 240;
 const SNAP = 120; // dragging narrower than this collapses the pane
+/** The canvas keeps at least this much of the window, and at least half of it (the pane never
+ *  goes below MIN). */
+const CANVAS_MIN = 480;
+
+/** Widest the pane may be in a window `win` px wide. */
+const maxWidth = (win: number) => Math.max(MIN, Math.min(win - CANVAS_MIN, Math.round(win / 2)));
 
 function load(): PaneState {
   try {
@@ -20,16 +27,25 @@ function load(): PaneState {
   return { width: Math.round(innerWidth * 0.36), collapsed: false };
 }
 
-/** Width and visibility of the source pane, remembered per browser. */
+/** Width and visibility of the source pane, remembered per browser. The width in effect is
+ *  clamped to the window, so a width remembered from a wider window never crushes the canvas;
+ *  the remembered width comes back when the window widens again. */
 export function useSourcePane() {
-  const [pane, setPane] = useState<PaneState>(load);
+  const [stored, setPane] = useState<PaneState>(load);
+  const [win, setWin] = useState(innerWidth);
+  useEffect(() => {
+    const resize = () => setWin(innerWidth);
+    addEventListener('resize', resize);
+    return () => removeEventListener('resize', resize);
+  }, []);
+  const pane = useMemo(() => ({ ...stored, width: Math.min(stored.width, maxWidth(win)) }), [stored, win]);
   useEffect(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(pane));
+      localStorage.setItem(KEY, JSON.stringify(stored));
     } catch {
       // storage unavailable: not remembered
     }
-  }, [pane]);
+  }, [stored]);
   const toggle = useCallback(() => setPane((p) => ({ ...p, collapsed: !p.collapsed })), []);
   const show = useCallback(() => setPane((p) => ({ ...p, collapsed: false })), []);
   return { pane, setPane, toggle, show };
@@ -42,7 +58,7 @@ export function Splitter({ pane, setPane, toggle }: { pane: PaneState; setPane: 
       className={`splitter${pane.collapsed ? ' collapsed' : ''}`}
       role="separator"
       aria-orientation="vertical"
-      title="Drag to resize · double-click to hide (⌘\)"
+      title={`Drag to resize · double-click to hide (${hintOf('view.toggleSource')})`}
       onDoubleClick={toggle}
       onPointerDown={(e) => {
         if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
@@ -56,7 +72,7 @@ export function Splitter({ pane, setPane, toggle }: { pane: PaneState; setPane: 
           setPane((p) =>
             w < SNAP
               ? { width: Math.max(p.width, MIN), collapsed: true }
-              : { width: Math.min(Math.max(w, MIN), innerWidth - 320), collapsed: false },
+              : { width: Math.min(Math.max(w, MIN), maxWidth(innerWidth)), collapsed: false },
           );
         };
         const up = () => {
@@ -69,7 +85,7 @@ export function Splitter({ pane, setPane, toggle }: { pane: PaneState; setPane: 
       }}
     >
       {pane.collapsed && (
-        <button className="splitter-open" onClick={toggle} title="Show source (⌘\)" aria-label="Show source">
+        <button className="splitter-open" onClick={toggle} title={`Show source (${hintOf('view.toggleSource')})`} aria-label="Show source">
           <ChevronRightIcon />
         </button>
       )}

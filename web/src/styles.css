@@ -207,7 +207,7 @@ body.resizing * { pointer-events: none; }
 .splitter-open:hover { color: var(--accent); border-color: var(--accent); }
 .editor { flex: 1; min-height: 0; overflow: hidden; }
 .editor .cm-editor { height: 100%; font-size: 12.5px; }
-.editor .cm-scroller { font-family: var(--mono); }
+.editor .cm-scroller { font-family: var(--mono); font-variant-ligatures: none; }
 .diagnostics { max-height: 25%; overflow: auto; border-top: 1px solid var(--border-subtle); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
 .diag { text-align: left; border: 0; background: none; padding: 2px 4px; font-size: 12px; border-radius: 4px; }
 .diag:hover { background: var(--surface-hover); }
@@ -334,7 +334,7 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 
 /* Edge toolbar */
 .edge-toolbar {
-  position: absolute; pointer-events: all; transform-origin: 50% 100%; display: flex; gap: 2px; padding: 3px;
+  position: absolute; pointer-events: all; transform-origin: 0 0; display: flex; gap: 2px; padding: 3px;
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop); z-index: 10;
 }
 .edge-toolbar button {
@@ -390,7 +390,7 @@ dialog::backdrop { backdrop-filter: blur(4px); }
   font: inherit; height: 30px; padding: 0 8px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary); min-width: 0;
 }
 .editor-dialog input:focus-visible, .editor-dialog select:focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
-.editor-dialog .mono, .editor-dialog code, .editor-dialog pre { font-family: var(--mono); font-size: 12.5px; }
+.editor-dialog .mono, .editor-dialog code, .editor-dialog pre { font-family: var(--mono); font-size: 12.5px; font-variant-ligatures: none; }
 .editor-dialog input:user-invalid, .editor-dialog input[aria-invalid='true']:not(:focus) { border-color: var(--danger); background: var(--danger-soft); }
 .field-error { display: none; margin: 0; font-size: 12px; color: var(--danger-text); }
 .field-error::before { content: '⚠ '; }
@@ -522,6 +522,7 @@ dialog.palette::backdrop { background: color-mix(in srgb, var(--backdrop) 60%, t
 /* Note editor */
 .editor-dialog textarea {
   font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border-node); border-radius: 6px; resize: vertical; min-height: 72px;
+  background: var(--bg-chrome); color: var(--text-primary);
 }
 .editor-dialog textarea:focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
 .note-dialog .row { align-items: center; gap: 8px; }
@@ -752,7 +753,7 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 
 .diagnostics { display: block; padding: 0; flex: none; }
 .diagnostics > summary { cursor: pointer; padding: 4px 8px; font-size: 12px; font-weight: 600; color: var(--text-secondary); user-select: none; }
-.diagnostics .diag-total { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--border); color: var(--text); font-weight: 500; text-align: center; }
+.diagnostics .diag-total { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--surface-sunken); color: var(--text-primary); font-weight: 500; text-align: center; }
 .diagnostics .diag-list { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 6px; }
 
 /* ---- Canvas chrome: creation dock, viewport pill, hint pill (design refresh step 2) ---- */
@@ -796,9 +797,11 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .dock-btn.on { background: var(--accent-soft); color: var(--accent); }
 .dock-btn[aria-expanded='true'] { background: var(--accent-soft); }
 .dock-sep, .pill-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border-node); }
-@container (max-width: 959px) {
+@container (max-width: 759px) {
   .dock-label { display: none; }
 }
+/* How many elements "Wrap" takes, shown with or without the label. */
+.dock-badge { min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .dock-more { position: relative; display: flex; }
 .dock-popover {
@@ -815,8 +818,9 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .viewport-pill { justify-self: start; border-radius: 10px; padding: 3px; }
 .viewport-pill button { padding: 4px 8px; }
 .viewport-pill .zoom-level { min-width: 52px; justify-content: center; font-variant-numeric: tabular-nums; }
-/* Too narrow for both in one row: the pill moves to the top left. */
-@container (max-width: 720px) {
+/* Too narrow for the labelled dock (with a recent kind and "Wrap (n)") beside the pill: the pill
+   moves to the top left. */
+@container (max-width: 909px) {
   .canvas-chrome { grid-template-columns: 1fr; }
   .canvas-chrome > * { grid-area: 1 / 1; }
   .viewport-pill { align-self: start; }
@@ -844,7 +848,8 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .empty-canvas-buttons button:disabled { opacity: 0.45; cursor: default; }
 .empty-canvas-hint { margin: 0; max-width: 100%; font-size: 12px; line-height: 1.8; }
 .empty-canvas kbd { font: 11px/1 inherit; font-family: inherit; color: var(--text-secondary); border: 1px solid var(--border-node); border-radius: 4px; padding: 2px 5px; }
-@container (max-width: 720px) {
+/* Clears the viewport pill, at the top left on these canvases. */
+@container (max-width: 909px) {
   .empty-canvas { top: 60px; }
 }
 @media (prefers-reduced-motion: no-preference) {
