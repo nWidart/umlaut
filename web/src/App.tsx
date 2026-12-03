@@ -18,7 +18,7 @@ import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
 import { MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
 import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
-import { BackIcon, RedoIcon, UndoIcon } from './icons';
+import { BackIcon, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
@@ -712,7 +712,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         <button className="icon" onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
         <button className="icon" onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
         <span className="toolbar-sep" />
-        <button className="search-btn" onClick={commands.openPalette} title="All actions">Search <kbd>{hintOf('palette.open')}</kbd></button>
+        <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon />Search <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">

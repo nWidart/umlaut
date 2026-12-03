@@ -65,7 +65,7 @@ export async function open(page: Page, source?: string) {
   await expect(page.locator('.react-flow__node-element').first()).toBeVisible();
   // The view was fitted to whichever diagram drew first (the sample may still be laying out
   // when `source` replaces it); fit the diagram under test, so points measured now stay valid.
-  if (source !== undefined) await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  if (source !== undefined) await page.getByRole('button', { name: 'Fit view', exact: true }).click();
   // Layout and fit-to-view settle over a few frames; wait until the view stops moving.
   let last = '', same = 0;
   await expect

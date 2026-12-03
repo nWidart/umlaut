@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { COMMON_KINDS, MORE_KINDS, actionsFor, hintOf, isEnabled, labelOf, type Action, type ActionContext } from './actions';
 import { ELEMENT_KINDS } from './EditorDialog';
-import { KindIcon } from './icons';
+import { Chevron, KindIcon } from './icons';
 import type { ElementKind } from './model';
 
 const NAMES = new Map(ELEMENT_KINDS);
@@ -77,7 +77,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
   const kindButton = (kind: ElementKind) => (
     <DockButton
       key={kind}
-      icon={<KindIcon kind={kind} />}
+      icon={<KindIcon kind={kind} size={18} />}
       label={SHORT[kind] ?? NAMES.get(kind)!}
       name={NAMES.get(kind)!}
       action={action(`diagram.new.${kind}`)}
@@ -112,7 +112,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
           disabled={!context.model}
           onClick={() => setOpen((o) => !o)}
         >
-          ▾
+          <Chevron open />
         </button>
         {open && (
           <div className="dock-popover" role="menu" aria-label="More types">
@@ -130,7 +130,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
                       a.run(context);
                     }}
                   >
-                    <KindIcon kind={kind} />
+                    <KindIcon kind={kind} size={16} />
                     {name}
                   </button>
                 );
@@ -142,14 +142,14 @@ export function CanvasDock({ context }: { context: ActionContext }) {
       </div>
       <span className="dock-sep" />
       <DockButton
-        icon={<KindIcon kind="note" />}
+        icon={<KindIcon kind="note" size={18} />}
         label="Note"
         name={note === addNote ? `Note on ${context.elements[0].name}` : 'Note'}
         action={note}
         context={context}
       />
       <DockButton
-        icon={<KindIcon kind="package" />}
+        icon={<KindIcon kind="package" size={18} />}
         label={wrapping ? `Wrap (${context.elements.length})` : 'Package'}
         name={wrapping ? labelOf(wrap, context) : 'Package'}
         action={wrapping ? wrap : action('package.create')}

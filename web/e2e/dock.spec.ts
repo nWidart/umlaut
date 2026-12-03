@@ -174,7 +174,7 @@ test('the viewport pill zooms, resets, fits and lays out', async ({ page }) => {
   await expect.poll(async () => parseInt((await zoomLevel(page).textContent())!)).toBeLessThan(100);
   await zoomLevel(page).click();
   await expect(zoomLevel(page)).toHaveText('100%');
-  await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click();
   await expect(zoomLevel(page)).not.toHaveText('100%'); // the sample does not fit at 100%
 
   await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
