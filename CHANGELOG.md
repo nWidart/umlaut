@@ -2,6 +2,12 @@
 
 The release workflow uses the section for a release as its GitHub Release notes.
 
+## 0.2.0
+
+- Library imports PlantUML files with an Import button or by dropping them on the library.
+- Large diagrams stay responsive: edges are rerouted only when the layout changes, and slow
+  routing runs in a background worker.
+
 ## 0.1.0
 
 First release.
