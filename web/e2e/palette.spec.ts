@@ -87,7 +87,7 @@ test('Enter runs the highlighted action; arrows move the highlight', async ({ pa
 
 test('with a class selected, its actions appear and run on it', async ({ page }) => {
   await open(page);
-  await node(page, `${P}.entity.Author`).click();
+  await node(page, `${P}.entity.Vessel`).click();
   await openPalette(page);
   await expect(paletteOption(page, 'Class', 'Edit…')).toContainText('↵');
   await expect(paletteOption(page, 'Class', 'Delete')).toContainText('⌫');
@@ -95,18 +95,18 @@ test('with a class selected, its actions appear and run on it', async ({ page })
   await expect(options(page).filter({ hasText: 'Change kind to entity' })).toHaveCount(0);
   await page.keyboard.type('kind interface');
   await page.keyboard.press('Enter');
-  await expectSource(page, '            interface Author\n');
+  await expectSource(page, '            interface Vessel\n');
   await openPalette(page);
   await page.keyboard.type('move repository');
   await expect(labels(page).first()).toHaveText(`Move to ${P}.repository`);
   await expect(options(page).first().locator('.palette-group')).toHaveText('Class');
   await page.keyboard.press('Enter');
-  await expectSource(page, 'package "repository" {\n            interface Author\n');
+  await expectSource(page, 'package "repository" {\n            interface Vessel\n');
 });
 
 test('with a relation selected, its actions appear and change it', async ({ page }) => {
   await open(page);
-  const p = await edgePoint(page, await relationKey(page, 'BookRepository', 'BookService'));
+  const p = await edgePoint(page, await relationKey(page, 'CrateRepository', 'CrateService'));
   await page.mouse.click(p.x, p.y);
   await expect(page.locator('.edge-toolbar')).toBeVisible();
   await openPalette(page);
@@ -114,12 +114,12 @@ test('with a relation selected, its actions appear and change it', async ({ page
   await expect(palette(page).getByRole('group', { name: 'Class' })).toHaveCount(0);
   await page.keyboard.type('compos');
   await page.keyboard.press('Enter');
-  await expectSource(page, '            BookRepository *-- BookService\n');
+  await expectSource(page, '            CrateRepository *-- CrateService\n');
   await openPalette(page);
   await page.keyboard.type('delete');
   await expect(paletteOption(page, 'Relation', 'Delete')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
-  await expectNotInSource(page, 'BookRepository *-- BookService');
+  await expectNotInSource(page, 'CrateRepository *-- CrateService');
 });
 
 test('the toolbar button opens the palette, and clicking an action runs it', async ({ page }) => {

@@ -119,52 +119,52 @@
     <!-- package frame -->
     <rect x="14" y="14" width="572" height="392" rx="14" fill="rgba(96,165,250,.04)" stroke="#334155" stroke-dasharray="5 5"/>
     <rect x="14" y="14" width="150" height="30" rx="8" fill="#1e293b" stroke="#334155"/>
-    <text x="30" y="34" font-size="14" font-family="var(--mono), monospace" fill="#94a3b8">lending.entity</text>
+    <text x="30" y="34" font-size="14" font-family="var(--mono), monospace" fill="#94a3b8">verdant.sensing</text>
 
     <!-- edges -->
     <path d="M150 196V150H300V118" fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#tri)"/>
     <path d="M450 196V150H300" fill="none" stroke="#cbd5e1" stroke-width="1.6" stroke-dasharray="6 5"/>
     <path d="M150 336V300" fill="none" stroke="#60a5fa" stroke-width="2.2" marker-end="url(#arr)"/>
     <rect x="160" y="306" width="50" height="20" rx="5" fill="#0f172a"/>
-    <text x="166" y="320" font-size="13" fill="#93c5fd">finds</text>
+    <text x="166" y="320" font-size="13" fill="#93c5fd">reads</text>
 
-    <!-- LibraryItem -->
+    <!-- SensorFeed -->
     <g filter="url(#sh)" transform="translate(210 56)">
       <rect width="180" height="60" rx="9" fill="#f8fafc"/>
       <path d="M0 9a9 9 0 0 1 9-9h162a9 9 0 0 1 9 9v31H0z" fill="#60a5fa"/>
       <circle cx="20" cy="20" r="10" fill="#c084fc"/><text x="20" y="25" font-size="13" font-weight="700" text-anchor="middle" fill="#fff">I</text>
-      <text x="38" y="26" font-size="16" font-weight="700" fill="#0f172a" font-style="italic">LibraryItem</text>
+      <text x="38" y="26" font-size="16" font-weight="700" fill="#0f172a" font-style="italic">SensorFeed</text>
     </g>
-    <!-- Book -->
+    <!-- MqttProbe -->
     <g filter="url(#sh)" transform="translate(60 196)">
       <rect width="180" height="104" rx="9" fill="#f8fafc"/>
       <path d="M0 9a9 9 0 0 1 9-9h162a9 9 0 0 1 9 9v31H0z" fill="#60a5fa"/>
       <circle cx="20" cy="20" r="10" fill="#0f172a"/><text x="20" y="25" font-size="13" font-weight="700" text-anchor="middle" fill="#fff">C</text>
-      <text x="38" y="26" font-size="16" font-weight="700" fill="#0f172a">Book</text>
-      <text x="14" y="64" font-size="13" font-family="Menlo, monospace" fill="#334155">- title : String</text>
-      <text x="14" y="86" font-size="13" font-family="Menlo, monospace" fill="#334155">+ isbn() : String</text>
+      <text x="38" y="26" font-size="16" font-weight="700" fill="#0f172a">MqttProbe</text>
+      <text x="14" y="64" font-size="13" font-family="Menlo, monospace" fill="#334155">- topic : String</text>
+      <text x="14" y="86" font-size="13" font-family="Menlo, monospace" fill="#334155">+ read() : Reading</text>
     </g>
-    <!-- Magazine -->
+    <!-- Smoothed -->
     <g filter="url(#sh)" transform="translate(360 196)">
       <rect width="180" height="82" rx="9" fill="#f8fafc"/>
       <path d="M0 9a9 9 0 0 1 9-9h162a9 9 0 0 1 9 9v31H0z" fill="#60a5fa"/>
       <circle cx="20" cy="20" r="10" fill="#0f172a"/><text x="20" y="25" font-size="13" font-weight="700" text-anchor="middle" fill="#fff">C</text>
-      <text x="38" y="26" font-size="16" font-weight="700" fill="#0f172a">Magazine</text>
-      <text x="14" y="64" font-size="13" font-family="Menlo, monospace" fill="#334155">+ issue : int</text>
+      <text x="38" y="26" font-size="16" font-weight="700" fill="#0f172a">Smoothed</text>
+      <text x="14" y="64" font-size="13" font-family="Menlo, monospace" fill="#334155">+ window : int</text>
     </g>
-    <!-- BookService (selected) -->
+    <!-- TrayMonitor (selected) -->
     <g filter="url(#sh)" transform="translate(60 336)">
       <rect x="-4" y="-4" width="188" height="56" rx="12" fill="none" stroke="#60a5fa" stroke-width="2"/>
       <rect width="180" height="48" rx="9" fill="#f8fafc"/>
       <path d="M0 9a9 9 0 0 1 9-9h162a9 9 0 0 1 9 9v39H0z" fill="#60a5fa"/>
       <circle cx="20" cy="24" r="10" fill="#0f172a"/><text x="20" y="29" font-size="13" font-weight="700" text-anchor="middle" fill="#fff">C</text>
-      <text x="38" y="30" font-size="16" font-weight="700" fill="#0f172a">BookService</text>
+      <text x="38" y="30" font-size="16" font-weight="700" fill="#0f172a">TrayMonitor</text>
     </g>
   </svg>
 
   <div class="code">
-    <div class="bar"><i></i><i></i><i></i><span>library.puml</span></div>
-<pre><span class="l"><span class="k">class</span> <span class="t">Book</span> <span class="k">implements</span> <span class="t">LibraryItem</span> {</span><span class="l">  - title : String</span><span class="l">}</span><span class="l new"><span class="t">BookService</span> --&gt; <span class="t">Book</span> : <span class="s">finds</span></span><span class="l"><span class="c">' @pos BookService 60 336</span></span></pre>
+    <div class="bar"><i></i><i></i><i></i><span>sensing.puml</span></div>
+<pre><span class="l"><span class="k">class</span> <span class="t">MqttProbe</span> <span class="k">implements</span> <span class="t">SensorFeed</span> {</span><span class="l">  - topic : String</span><span class="l">}</span><span class="l new"><span class="t">TrayMonitor</span> --&gt; <span class="t">MqttProbe</span> : <span class="s">reads</span></span><span class="l"><span class="c">' @pos TrayMonitor 60 336</span></span></pre>
   </div>
 </div>
 <script>

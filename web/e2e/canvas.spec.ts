@@ -2,7 +2,7 @@ import { center, drag, emptyCanvas, emptyPointIn, expect, expectSource, frame, h
 
 test('dragging a class stores its position as one layout line', async ({ page }) => {
   await open(page);
-  const id = `${P}.entity.Book`;
+  const id = `${P}.entity.Crate`;
   const from = await header(page, id);
   await drag(page, from, { x: from.x + 80, y: from.y + 40 });
   await expectSource(page, `' @pos ${id} `);
@@ -13,12 +13,12 @@ test('dragging a class stores its position as one layout line', async ({ page })
 
 test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {
   await open(page);
-  const id = `${P}.entity.Book`;
+  const id = `${P}.entity.Crate`;
   const own = (await frame(page, `${P}.entity`).boundingBox())!;
   const from = await header(page, id);
   await drag(page, from, { x: from.x, y: own.y + own.height + 60 }); // into the parent frame
   await expectSource(page, `' @pos ${id} `);
-  expect(await source(page)).toContain('            entity Book implements LibraryItem\n');
+  expect(await source(page)).toContain('            entity Crate implements Shipment\n');
 });
 
 test('dragging a package tab moves everything in it in one edit', async ({ page }) => {
@@ -26,7 +26,7 @@ test('dragging a package tab moves everything in it in one edit', async ({ page 
   const tab = frame(page, `${P}.repository`).locator('.uml-package-tab');
   const from = await center(tab);
   await drag(page, from, { x: from.x + 60, y: from.y + 30 });
-  for (const c of ['BookRepository', 'MagazineRepository', 'JournalRepository', 'AuthorRepository']) {
+  for (const c of ['CrateRepository', 'PalletRepository', 'TankRepository', 'VesselRepository']) {
     await expectSource(page, `' @pos ${P}.repository.${c} `);
   }
   await page.keyboard.press('ControlOrMeta+z');
@@ -35,7 +35,7 @@ test('dragging a package tab moves everything in it in one edit', async ({ page 
 
 test('dropping a class on a package frame moves its declaration there', async ({ page }) => {
   await open(page);
-  const id = `${P}.entity.Author`;
+  const id = `${P}.entity.Vessel`;
   const target = (await frame(page, `${P}.repository`).boundingBox())!;
   const h = await header(page, id);
   await page.mouse.move(h.x, h.y);
@@ -44,17 +44,17 @@ test('dropping a class on a package frame moves its declaration there', async ({
   await expect(frame(page, `${P}.repository`).locator('.uml-package')).toHaveClass(/drop-target/);
   await expect(page.locator('.hint-pill')).toContainText(`Drop to move into ${P}.repository`);
   await page.mouse.up();
-  await expectSource(page, 'package "repository" {\n            entity Author\n');
-  await expect(node(page, `${P}.repository.Author`)).toBeVisible();
+  await expectSource(page, 'package "repository" {\n            entity Vessel\n');
+  await expect(node(page, `${P}.repository.Vessel`)).toBeVisible();
 });
 
 test('dragging from a handle onto another class adds a relation and selects it', async ({ page }) => {
   await open(page);
-  const fromNode = node(page, `${P}.entry.LegacyShelfService`);
+  const fromNode = node(page, `${P}.gateway.TerminalBerthService`);
   await fromNode.hover();
   const handle = fromNode.locator('.react-flow__handle-bottom');
-  await drag(page, await center(handle), await center(node(page, `${P}.service.BookService`)));
-  await expectSource(page, '            LegacyShelfService --> BookService\n');
+  await drag(page, await center(handle), await center(node(page, `${P}.service.CrateService`)));
+  await expectSource(page, '            TerminalBerthService --> CrateService\n');
   await expect(page.locator('.edge-toolbar')).toBeVisible();
 });
 
@@ -76,10 +76,10 @@ test('hovering a class fades the edges that do not touch it', async ({ page }) =
   await open(page);
   const dimmed = page.locator('.react-flow__edge-path.dimmed');
   await expect(dimmed).toHaveCount(0);
-  const id = `${P}.service.BookService`;
+  const id = `${P}.service.CrateService`;
   await header(page, id).then((p) => page.mouse.move(p.x, p.y));
   const total = await page.locator('.react-flow__edge').count();
-  // BookService touches its repository and the legacy document service (and its interface).
+  // CrateService touches its repository and the terminal document service (and its interface).
   await expect.poll(() => dimmed.count()).toBeGreaterThan(total - 5);
   const touching = await page.evaluate((id) => window.__umlaut.model()!.relations.filter((r) => !r.hidden && (r.from === id || r.to === id)).map((r) => r.key), id);
   expect(touching.length).toBeGreaterThan(0);

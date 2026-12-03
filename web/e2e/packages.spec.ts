@@ -39,19 +39,19 @@ test('creates an empty package from the canvas menu, drawn where it was asked fo
 
 test('wraps the selected classes in a new package', async ({ page }) => {
   await open(page);
-  await node(page, `${P}.entity.Author`).click();
-  await node(page, `${P}.service.AuthorService`).click({ modifiers: ['ControlOrMeta'] });
-  const h = await header(page, `${P}.service.AuthorService`);
+  await node(page, `${P}.entity.Vessel`).click();
+  await node(page, `${P}.service.VesselService`).click({ modifiers: ['ControlOrMeta'] });
+  const h = await header(page, `${P}.service.VesselService`);
   await page.mouse.click(h.x, h.y, { button: 'right' });
   await item(page, 'Wrap 2 in new package…').click();
   const d = dialog(page);
   await expect(d.locator('h1')).toHaveText('New package with 2 classes');
   await expect(d.locator('.context-line')).toContainText(P); // their common package
   await d.getByLabel('Name', { exact: true }).fill('identity');
-  await expect(d.locator('.preview pre')).toContainText('entity Author');
+  await expect(d.locator('.preview pre')).toContainText('entity Vessel');
   await d.getByRole('button', { name: 'Create' }).click();
-  await expectSource(page, '        package "identity" {\n            class AuthorService\n            entity Author\n        }\n');
-  await expect(node(page, `${P}.identity.Author`)).toBeVisible();
+  await expectSource(page, '        package "identity" {\n            class VesselService\n            entity Vessel\n        }\n');
+  await expect(node(page, `${P}.identity.Vessel`)).toBeVisible();
   await expect(frame(page, `${P}.identity`)).toBeVisible();
 });
 
@@ -67,7 +67,7 @@ test('double-clicking a package tab renames the package and every qualified name
   await name.fill('model');
   await d.getByRole('button', { name: 'Save' }).click();
   await expectSource(page, '        package "model" { \n');
-  await expect(node(page, `${P}.model.Book`)).toBeVisible();
+  await expect(node(page, `${P}.model.Crate`)).toBeVisible();
   await expect(frame(page, `${P}.model`)).toBeVisible();
 });
 
@@ -112,7 +112,7 @@ test('a package with classes cannot be deleted', async ({ page }) => {
   await page.keyboard.press('Backspace');
   await page.waitForTimeout(200);
   expect(await source(page)).toBe(before);
-  await expect(node(page, `${P}.entity.Book`)).toBeVisible();
+  await expect(node(page, `${P}.entity.Crate`)).toBeVisible();
 });
 
 test('the package menu moves a package to the diagram root', async ({ page }) => {
@@ -120,8 +120,8 @@ test('the package menu moves a package to the diagram root', async ({ page }) =>
   await tab(page, `${P}.entity`).click({ button: 'right' });
   await item(page, 'Move to').hover();
   await item(page, 'Diagram root').click();
-  await expectSource(page, '@startuml\npackage "entity" { \n    interface LibraryItem {}\n');
-  await expect(node(page, 'entity.Book')).toBeVisible();
+  await expectSource(page, '@startuml\npackage "entity" { \n    interface Shipment {}\n');
+  await expect(node(page, 'entity.Crate')).toBeVisible();
   await expect(frame(page, 'entity')).toBeVisible();
 });
 
@@ -136,23 +136,23 @@ test('dragging a package tab onto another frame moves the package into it', asyn
   await expect(page.locator('.hint-pill')).toContainText(`Drop to move into ${P}.service`);
   await page.mouse.up();
   await expectSource(page, '        package "service" {\n            package "repository" {\n');
-  await expect(node(page, `${P}.service.repository.BookRepository`)).toBeVisible();
+  await expect(node(page, `${P}.service.repository.CrateRepository`)).toBeVisible();
   await page.keyboard.press('ControlOrMeta+z'); // move and positions are one step
-  await expectSource(page, `        package "repository" {\n            class BookRepository<Book>\n`);
+  await expectSource(page, `        package "repository" {\n            class CrateRepository<Crate>\n`);
   expect(await source(page)).not.toContain('@pos');
 });
 
 test('the package dialog moves a package into another one', async ({ page }) => {
   await open(page);
-  await tab(page, `${P}.entry`).dblclick();
+  await tab(page, `${P}.gateway`).dblclick();
   const d = dialog(page);
   await d.getByRole('button', { name: 'change' }).click();
   const parent = d.getByLabel('Parent package', { exact: true });
-  await expect(parent.locator('option', { hasText: `${P}.entry` })).toHaveCount(0); // not into itself
-  await parent.selectOption('org.example.library');
+  await expect(parent.locator('option', { hasText: `${P}.gateway` })).toHaveCount(0); // not into itself
+  await parent.selectOption('org.example.harbor');
   await d.getByRole('button', { name: 'Save' }).click();
   await expect(d).toHaveCount(0);
-  await expect(node(page, 'org.example.library.entry.LegacyDocumentService')).toBeVisible();
+  await expect(node(page, 'org.example.harbor.gateway.TerminalManifestService')).toBeVisible();
 });
 
 test('a class dropped on an empty package moves into it', async ({ page }) => {
@@ -166,13 +166,13 @@ test('a class dropped on an empty package moves into it', async ({ page }) => {
 
 test('the dock’s Wrap button creates a package inside the selected classes’ package', async ({ page }) => {
   await open(page);
-  await node(page, `${P}.repository.BookRepository`).click();
+  await node(page, `${P}.repository.CrateRepository`).click();
   await page.getByRole('button', { name: 'Wrap in new package…' }).click();
   const d = dialog(page);
   await expect(d.locator('h1')).toHaveText('New package with 1 class');
   await expect(d.locator('.context-line')).toContainText(`${P}.repository`);
   await d.getByRole('button', { name: 'Create' }).click();
-  await expect(node(page, `${P}.repository.newpackage.BookRepository`)).toBeVisible();
+  await expect(node(page, `${P}.repository.newpackage.CrateRepository`)).toBeVisible();
 });
 
 test('the command palette offers the actions on the selected package', async ({ page }) => {
@@ -191,12 +191,12 @@ test('the command palette offers the actions on the selected package', async ({ 
 test('frames are tinted by nesting depth, with the tab as a pill inset in the corner', async ({ page }) => {
   await open(page);
   const box = (pkg: string) => frame(page, pkg).locator('.uml-package');
-  await expect(box('org.example.library')).toHaveAttribute('data-depth', '0');
+  await expect(box('org.example.harbor')).toHaveAttribute('data-depth', '0');
   await expect(box(P)).toHaveAttribute('data-depth', '1');
   await expect(box(`${P}.entity`)).toHaveAttribute('data-depth', '2');
-  await expect(box('org.example.library.integration.catalogmanagement')).toHaveAttribute('data-depth', '1'); // a dotted chain is one level
+  await expect(box('org.example.harbor.integration.customs')).toHaveAttribute('data-depth', '1'); // a dotted chain is one level
   const fill = (pkg: string) => box(pkg).evaluate((e) => getComputedStyle(e).backgroundColor);
-  expect(new Set([await fill('org.example.library'), await fill(P), await fill(`${P}.entity`)]).size).toBe(3);
+  expect(new Set([await fill('org.example.harbor'), await fill(P), await fill(`${P}.entity`)]).size).toBe(3);
   // The tab sits 6px inside the frame's corner (as tabRect in geometry.ts has it), with an icon.
   const zoom = await page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform).a);
   const f = (await box(`${P}.entity`).boundingBox())!;

@@ -5,10 +5,10 @@ test('renders the sample diagram', async ({ page }) => {
   await expect(page.locator('.react-flow__node-element')).toHaveCount(22);
   expect(await page.locator('.react-flow__edge').count()).toBeGreaterThan(20);
   const tabs = page.locator('.uml-package-tab');
-  await expect(tabs.filter({ hasText: /^org\.example\.library$/ })).toHaveCount(1); // dotted chain drawn as one frame
-  await expect(tabs.filter({ hasText: /^integration\.catalogmanagement$/ })).toHaveCount(1);
+  await expect(tabs.filter({ hasText: /^org\.example\.harbor$/ })).toHaveCount(1); // dotted chain drawn as one frame
+  await expect(tabs.filter({ hasText: /^integration\.customs$/ })).toHaveCount(1);
   await expect(page.getByText('No problems')).toBeVisible();
-  await expect(node(page, `${P}.repository.BookRepository`)).toContainText('Book'); // generics badge
+  await expect(node(page, `${P}.repository.CrateRepository`)).toContainText('Crate'); // generics badge
 });
 
 test('editing the source redraws the canvas', async ({ page }) => {
@@ -29,18 +29,18 @@ test('reports syntax problems and lists them', async ({ page }) => {
 
 test('moving the editor cursor selects the class on the canvas', async ({ page }) => {
   await open(page);
-  await page.locator('.cm-line', { hasText: 'class LegacyShelfService {' }).click();
-  await expect(node(page, `${P}.entry.LegacyShelfService`)).toHaveClass(/selected/);
+  await page.locator('.cm-line', { hasText: 'class TerminalBerthService {' }).click();
+  await expect(node(page, `${P}.gateway.TerminalBerthService`)).toHaveClass(/selected/);
 });
 
 test('clicking a class selects its declaration in the source', async ({ page }) => {
   await open(page);
-  await node(page, `${P}.entity.Author`).click();
+  await node(page, `${P}.entity.Vessel`).click();
   await expect(page.locator('.cm-selectionBackground').first()).toBeVisible();
   expect(await page.evaluate(() => {
     const sel = window.getSelection()?.toString() ?? '';
     return sel || document.querySelector('.cm-activeLine')?.textContent || '';
-  })).toContain('Author');
+  })).toContain('Vessel');
 });
 
 test('the source pane resizes, collapses and remembers it', async ({ page }) => {
@@ -70,7 +70,7 @@ test('auto layout writes a position for every element', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Auto layout' }).click();
   await expect.poll(async () => ((await source(page)).match(/^' @pos /gm) ?? []).length).toBe(22);
-  await expectSource(page, `' @pos ${P}.entity.Book `);
+  await expectSource(page, `' @pos ${P}.entity.Crate `);
 });
 
 test('the browser loads no desktop code', async ({ page }) => {

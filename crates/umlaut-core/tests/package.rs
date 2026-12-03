@@ -1,7 +1,7 @@
 use umlaut_core::{analyze, apply};
 
-const FIXTURE: &str = include_str!("../../../fixtures/library.puml");
-const P: &str = "org.example.library.lending";
+const FIXTURE: &str = include_str!("../../../fixtures/harbor.puml");
+const P: &str = "org.example.harbor.shipping";
 
 fn run(src: &str, edits: Result<Vec<umlaut_core::TextEdit>, umlaut_core::EditError>) -> String {
     apply(src, &edits.unwrap())
@@ -55,7 +55,7 @@ fn add_package_inside_a_package_follows_quoting_and_indent() {
         umlaut_core::add_package(FIXTURE, Some(P), "billing", None),
     );
     assert!(
-        out.contains("    package \"lending\"  {\n        package \"billing\" {\n        }\n\n        package \"entity\" { \n"),
+        out.contains("    package \"shipping\"  {\n        package \"billing\" {\n        }\n\n        package \"entity\" { \n"),
         "{out}"
     );
     assert!(analyze(&out).package(&format!("{P}.billing")).is_some());
@@ -93,37 +93,37 @@ fn new_package_can_receive_classes() {
     let target = format!("{P}.billing");
     let src = run(
         &src,
-        umlaut_core::move_element(&src, &format!("{P}.entity.Author"), Some(&target)),
+        umlaut_core::move_element(&src, &format!("{P}.entity.Vessel"), Some(&target)),
     );
     let src = run(
         &src,
-        umlaut_core::move_element(&src, &format!("{P}.service.AuthorService"), Some(&target)),
+        umlaut_core::move_element(&src, &format!("{P}.service.VesselService"), Some(&target)),
     );
     assert!(
-        src.contains("        package \"billing\" {\n            class AuthorService\n            entity Author\n        }\n"),
+        src.contains("        package \"billing\" {\n            class VesselService\n            entity Vessel\n        }\n"),
         "{src}"
     );
     let m = analyze(&src);
-    assert!(m.element(&format!("{target}.Author")).is_some());
+    assert!(m.element(&format!("{target}.Vessel")).is_some());
 }
 
 #[test]
 fn rename_package_rewrites_its_name_everywhere() {
     let src = apply(
         FIXTURE,
-        &umlaut_core::set_positions(FIXTURE, &[(format!("{P}.entity.Book"), [1.0, 2.0])].into()),
+        &umlaut_core::set_positions(FIXTURE, &[(format!("{P}.entity.Crate"), [1.0, 2.0])].into()),
     );
     let out = run(
         &src,
         umlaut_core::rename_package(&src, &format!("{P}.entity"), "model"),
     );
     assert!(out.contains("        package \"model\" { \n"), "{out}");
-    assert!(out.contains(&format!("' @pos {P}.model.Book 1 2")));
+    assert!(out.contains(&format!("' @pos {P}.model.Crate 1 2")));
     let m = analyze(&out);
-    assert!(m.element(&format!("{P}.model.Book")).is_some());
+    assert!(m.element(&format!("{P}.model.Crate")).is_some());
     assert!(m.package(&format!("{P}.entity")).is_none());
     // Short references keep their spelling.
-    assert!(out.contains("BookRepository *- Book\n"));
+    assert!(out.contains("CrateRepository *- Crate\n"));
 }
 
 #[test]
@@ -168,10 +168,10 @@ fn rename_outer_level_of_a_dotted_declaration() {
         FIXTURE,
         umlaut_core::rename_package(FIXTURE, "org.example", "acme"),
     );
-    assert!(out.contains("package \"org.acme.library\" {"), "{out}");
+    assert!(out.contains("package \"org.acme.harbor\" {"), "{out}");
     assert!(
         analyze(&out)
-            .element("org.acme.library.lending.entity.Book")
+            .element("org.acme.harbor.shipping.entity.Crate")
             .is_some()
     );
 }
@@ -183,13 +183,13 @@ fn move_package_to_root() {
         umlaut_core::move_package(FIXTURE, &format!("{P}.entity"), None),
     );
     assert!(
-        out.starts_with("@startuml\npackage \"entity\" { \n    interface LibraryItem {}\n    note \"Marker Interface\" as n2\n"),
+        out.starts_with("@startuml\npackage \"entity\" { \n    interface Shipment {}\n    note \"Marker Interface\" as n2\n"),
         "{out}"
     );
     let m = analyze(&out);
-    assert!(m.element("entity.Book").is_some());
+    assert!(m.element("entity.Crate").is_some());
     assert!(m.package(&format!("{P}.entity")).is_none());
-    assert!(m.relations.iter().any(|r| r.to == "entity.Book"));
+    assert!(m.relations.iter().any(|r| r.to == "entity.Crate"));
 }
 
 #[test]
@@ -226,33 +226,33 @@ fn move_package_into_a_sibling() {
         umlaut_core::move_package(FIXTURE, &format!("{P}.repository"), Some(&target)),
     );
     assert!(
-        out.contains("        package \"service\" {\n            package \"repository\" {\n                class BookRepository<Book>\n"),
+        out.contains("        package \"service\" {\n            package \"repository\" {\n                class CrateRepository<Crate>\n"),
         "{out}"
     );
     assert!(
         analyze(&out)
-            .element(&format!("{target}.repository.BookRepository"))
+            .element(&format!("{target}.repository.CrateRepository"))
             .is_some()
     );
 }
 
 #[test]
 fn move_package_into_a_blockless_package_writes_it_qualified() {
-    let id = "org.example.library.integration.catalogmanagement";
+    let id = "org.example.harbor.integration.customs";
     let out = run(
         FIXTURE,
         umlaut_core::move_package(FIXTURE, id, Some("org.example")),
     );
     assert!(
         out.starts_with(
-            "@startuml\npackage \"org.example.catalogmanagement\"  {\n    class DocumentService\n"
+            "@startuml\npackage \"org.example.customs\"  {\n    class ManifestService\n"
         ),
         "{out}"
     );
     let ps = packages(&out);
-    assert!(ps.contains(&"org.example.catalogmanagement".to_string()));
-    // `integration` only existed in front of `catalogmanagement`.
-    assert!(!ps.contains(&"org.example.library.integration".to_string()));
+    assert!(ps.contains(&"org.example.customs".to_string()));
+    // `integration` only existed in front of `customs`.
+    assert!(!ps.contains(&"org.example.harbor.integration".to_string()));
 }
 
 #[test]

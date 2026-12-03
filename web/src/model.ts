@@ -9,16 +9,16 @@ export type ElementKind =
   | 'circle' | 'diamond' | 'note';
 
 export interface Member {
-  text: string; // raw member line, trimmed, e.g. "+getByCriteria(): Document" or "--" separator
+  text: string; // raw member line, trimmed, e.g. "+getByCriteria(): Manifest" or "--" separator
   range: Range;
 }
 
 export interface Element {
-  id: string; // fully qualified name, e.g. "org.example.library.lending.entity.Book"
+  id: string; // fully qualified name, e.g. "org.example.harbor.shipping.entity.Crate"
   name: string; // short display name
   kind: ElementKind;
   package: string | null; // FQN of owning package
-  generics: string | null; // "Book" for BookRepository<Book>
+  generics: string | null; // "Crate" for CrateRepository<Crate>
   stereotypes: string[];
   members: Member[];
   text: string | null; // note body (notes only)
@@ -30,7 +30,7 @@ export interface Element {
 }
 
 export interface Package {
-  id: string; // FQN, e.g. "org.example.library.lending"
+  id: string; // FQN, e.g. "org.example.harbor.shipping"
   name: string; // last segment
   parent: string | null;
   range: Range; // first statement that declares it

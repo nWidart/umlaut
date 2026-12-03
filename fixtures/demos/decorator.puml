@@ -1,0 +1,57 @@
+@startuml
+' Decorator: sensor feeds are wrapped in layers that each add one concern.
+' A pipeline is built by nesting, e.g.
+'   new Cached(new Smoothed(new Calibrated(new MqttProbe(id)), 5))
+' and callers only see SensorFeed.
+
+package "farm.verdant.sensing" {
+
+    interface SensorFeed {
+        +read(): SensorReading
+    }
+
+    class MqttProbe implements SensorFeed {
+        -topic: String
+    }
+
+    class SimulatedProbe implements SensorFeed {
+        -seed: long
+    }
+
+    abstract class FeedDecorator implements SensorFeed {
+        #inner: SensorFeed
+        +read(): SensorReading
+    }
+
+    class Calibrated extends FeedDecorator {
+        -offset: CalibrationTable
+    }
+
+    class Smoothed extends FeedDecorator {
+        -window: int
+        -history: Deque<SensorReading>
+    }
+
+    class Cached extends FeedDecorator {
+        -ttl: Duration
+        -last: SensorReading
+    }
+
+    class AlertOnThreshold extends FeedDecorator {
+        -limits: Limits
+        -alerts: AlertSink
+    }
+
+    FeedDecorator o-- SensorFeed : inner
+
+    interface AlertSink {
+        +raise(alert: Alert)
+    }
+    AlertOnThreshold --> AlertSink
+
+    note bottom of FeedDecorator
+      Forwards read() to inner and
+      transforms the result.
+    end note
+}
+@enduml

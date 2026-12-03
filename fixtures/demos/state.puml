@@ -1,0 +1,54 @@
+@startuml
+' State pattern: a grow tray delegates to its current stage object.
+' Each stage decides which transitions are legal and what the next stage is,
+' so the tray has no switch over stages.
+
+package "farm.verdant.lifecycle" {
+
+    class TrayContext {
+        -state: TrayState
+        +onDayElapsed()
+        +onReading(reading: SensorReading)
+        +harvest()
+        ~transitionTo(next: TrayState)
+    }
+
+    interface TrayState {
+        +onDayElapsed(tray: TrayContext)
+        +onReading(tray: TrayContext, reading: SensorReading)
+        +harvest(tray: TrayContext)
+        +name(): String
+    }
+
+    abstract class ActiveState implements TrayState {
+        #daysInStage: int
+        +harvest(tray: TrayContext)
+        #{abstract} stageLength(): int
+    }
+
+    class Germinating extends ActiveState
+    class Vegetative extends ActiveState
+    class Flowering extends ActiveState
+
+    class Quarantined implements TrayState {
+        -cause: String
+    }
+    class Harvested implements TrayState
+
+    exception IllegalTransition
+
+    TrayContext "1" o-- "1" TrayState : current
+    TrayState ..> TrayContext : transitionTo
+
+    Germinating ..> Vegetative : next
+    Vegetative ..> Flowering : next
+    Flowering ..> Harvested : harvest
+    ActiveState ..> Quarantined : pathogen detected
+    Harvested ..> IllegalTransition : throws
+
+    note right of Quarantined
+      Any active stage moves here when
+      a reading crosses a disease threshold.
+    end note
+}
+@enduml

@@ -48,8 +48,8 @@ test('edges go around class boxes and package tabs', async ({ page }) => {
 
 test('edges keep going around boxes while a class is dragged across others', async ({ page }) => {
   await open(page);
-  const from = await header(page, 'org.example.library.lending.service.AuthorService');
-  const past = await header(page, 'org.example.library.lending.service.MagazineService');
+  const from = await header(page, 'org.example.harbor.shipping.service.VesselService');
+  const past = await header(page, 'org.example.harbor.shipping.service.PalletService');
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(from.x + 5, from.y + 5, { steps: 2 });

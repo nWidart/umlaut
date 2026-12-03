@@ -1,0 +1,144 @@
+@startuml
+' Verdant: control software for an indoor vertical farm.
+' Hexagonal architecture: the domain core knows nothing about MQTT, HTTP or Postgres.
+' Commands change grow trays through event-sourced aggregates; queries read projections.
+
+package "farm.verdant" {
+
+    package "domain" {
+
+        package "model" {
+            abstract class AggregateRoot {
+                #version: long
+                -pending: List<DomainEvent>
+                #apply(event: DomainEvent)
+                +pendingEvents(): List<DomainEvent>
+            }
+
+            class GrowTray extends AggregateRoot {
+                -id: TrayId
+                -crop: Crop
+                -stage: GrowthStage
+                +sow(crop: Crop, recipe: RecipeId)
+                +recordReading(reading: SensorReading)
+                +harvest(yieldGrams: int)
+            }
+
+            entity Crop {
+                +species: String
+                +daysToHarvest: int
+            }
+
+            enum GrowthStage {
+                SEEDED
+                GERMINATING
+                VEGETATIVE
+                FLOWERING
+                HARVESTED
+            }
+
+            record SensorReading {
+                +sensor: SensorId
+                +ph: double
+                +ec: double
+                +lux: double
+            }
+
+            GrowTray "1" *-- "1" Crop
+            GrowTray --> GrowthStage
+            GrowTray ..> SensorReading : consumes
+        }
+
+        package "events" {
+            interface DomainEvent {
+                +aggregateId(): String
+                +occurredAt(): Instant
+            }
+            record TraySown implements DomainEvent
+            record ReadingRecorded implements DomainEvent
+            record NutrientsDrifted implements DomainEvent
+            record TrayHarvested implements DomainEvent
+        }
+
+        AggregateRoot "1" o-- "*" DomainEvent : pending
+    }
+
+    package "application" {
+
+        package "port" {
+
+        package "inbound" {
+            interface SowTrayUseCase {
+                +sow(command: SowTray): TrayId
+            }
+            interface RecordReadingUseCase {
+                +record(command: RecordReading)
+            }
+            interface YieldForecastQuery {
+                +forecast(week: Week): List<YieldLine>
+            }
+        }
+
+        package "outbound" {
+            interface EventStore {
+                +append(stream: String, expectedVersion: long, events: List<DomainEvent>)
+                +load(stream: String): List<DomainEvent>
+            }
+            interface EventBus {
+                +publish(event: DomainEvent)
+            }
+            interface NutrientDoser {
+                +dose(tray: TrayId, ml: double)
+            }
+        }
+        }
+
+        class TrayCommandHandler
+        TrayCommandHandler ..|> SowTrayUseCase
+        TrayCommandHandler ..|> RecordReadingUseCase
+        TrayCommandHandler --> EventStore : rehydrates and appends
+        TrayCommandHandler --> EventBus
+        TrayCommandHandler ..> GrowTray
+
+        class NutrientBalancingSaga {
+            +on(event: NutrientsDrifted)
+            +on(event: ReadingRecorded)
+        }
+        note "Reacts to drift events and doses\nuntil readings are back in range" as sagaNote
+        sagaNote .. NutrientBalancingSaga
+        NutrientBalancingSaga --> NutrientDoser
+        NutrientBalancingSaga ..> NutrientsDrifted
+
+        class YieldProjection {
+            -rows: Map<Week, YieldLine>
+            +on(event: TraySown)
+            +on(event: TrayHarvested)
+        }
+        YieldProjection ..|> YieldForecastQuery
+        EventBus ..> YieldProjection : feeds
+        EventBus ..> NutrientBalancingSaga : feeds
+    }
+
+    package "adapter" {
+
+        package "driving" {
+            class MqttSensorListener
+            class TrayController <<REST>>
+            class ForecastController <<REST>>
+
+            MqttSensorListener --> RecordReadingUseCase
+            TrayController --> SowTrayUseCase
+            ForecastController --> YieldForecastQuery
+        }
+
+        package "driven" {
+            class PostgresEventStore
+            PostgresEventStore ..|> EventStore
+            class KafkaEventBus
+            KafkaEventBus ..|> EventBus
+            class PeristalticPumpDriver
+            PeristalticPumpDriver ..|> NutrientDoser
+        }
+    }
+}
+@enduml

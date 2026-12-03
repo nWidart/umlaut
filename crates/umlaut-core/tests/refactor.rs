@@ -1,9 +1,9 @@
 use umlaut_core::model::ElementKind;
 use umlaut_core::{RelationKind, analyze, apply};
 
-const FIXTURE: &str = include_str!("../../../fixtures/library.puml");
+const FIXTURE: &str = include_str!("../../../fixtures/harbor.puml");
 const SNIPPETS: &str = include_str!("../../../fixtures/snippets.puml");
-const P: &str = "org.example.library.lending";
+const P: &str = "org.example.harbor.shipping";
 
 fn run(src: &str, edits: Result<Vec<umlaut_core::TextEdit>, umlaut_core::EditError>) -> String {
     apply(src, &edits.unwrap())
@@ -11,7 +11,7 @@ fn run(src: &str, edits: Result<Vec<umlaut_core::TextEdit>, umlaut_core::EditErr
 
 #[test]
 fn rename_updates_declaration_references_and_layout() {
-    let id = format!("{P}.service.BookService");
+    let id = format!("{P}.service.CrateService");
     let src = apply(
         FIXTURE,
         &umlaut_core::set_positions(FIXTURE, &[(id.clone(), [1.0, 2.0])].into()),
@@ -20,24 +20,24 @@ fn rename_updates_declaration_references_and_layout() {
         &src,
         umlaut_core::rename_element(&src, &id, "AdviceService"),
     );
-    assert!(out.contains("class AdviceService implements DocumentService"));
-    assert!(out.contains("BookRepository <-- AdviceService"));
-    assert!(out.contains("LegacyDocumentService --> AdviceService"));
+    assert!(out.contains("class AdviceService implements ManifestService"));
+    assert!(out.contains("CrateRepository <-- AdviceService"));
+    assert!(out.contains("TerminalManifestService --> AdviceService"));
     assert!(out.contains(&format!("' @pos {P}.service.AdviceService 1 2")));
-    assert!(!out.contains("BookService"));
+    assert!(!out.contains("CrateService"));
 }
 
 #[test]
 fn rename_only_touches_the_right_homonym() {
-    let id = "org.example.library.integration.catalogmanagement.DocumentService";
+    let id = "org.example.harbor.integration.customs.ManifestService";
     let out = run(
         FIXTURE,
-        umlaut_core::rename_element(FIXTURE, id, "LoanDocumentService"),
+        umlaut_core::rename_element(FIXTURE, id, "VoyageManifestService"),
     );
-    assert!(out.contains("class LoanDocumentService\n"));
-    assert!(out.contains("LoanDocumentService --> LegacyDocumentService"));
+    assert!(out.contains("class VoyageManifestService\n"));
+    assert!(out.contains("VoyageManifestService --> TerminalManifestService"));
     assert_eq!(
-        out.matches("implements DocumentService").count(),
+        out.matches("implements ManifestService").count(),
         3,
         "service interface untouched"
     );
@@ -45,60 +45,57 @@ fn rename_only_touches_the_right_homonym() {
 
 #[test]
 fn rename_rejects_collisions_and_bad_names() {
-    let id = format!("{P}.service.BookService");
-    assert!(umlaut_core::rename_element(FIXTURE, &id, "MagazineService").is_err());
+    let id = format!("{P}.service.CrateService");
+    assert!(umlaut_core::rename_element(FIXTURE, &id, "PalletService").is_err());
     assert!(umlaut_core::rename_element(FIXTURE, &id, "has space").is_err());
 }
 
 #[test]
 fn move_into_sibling_package_reindents_and_keeps_meaning() {
-    let id = format!("{P}.entity.Author");
+    let id = format!("{P}.entity.Vessel");
     let edits = umlaut_core::move_element(FIXTURE, &id, Some(&format!("{P}.repository"))).unwrap();
     let out = apply(FIXTURE, &edits);
-    assert!(out.contains("package \"repository\" {\n            entity Author\n            class BookRepository<Book>\n"), "{out}");
+    assert!(out.contains("package \"repository\" {\n            entity Vessel\n            class CrateRepository<Crate>\n"), "{out}");
     let m = analyze(&out);
-    assert!(m.element(&format!("{P}.repository.Author")).is_some());
+    assert!(m.element(&format!("{P}.repository.Vessel")).is_some());
     assert!(m.element(&id).is_none());
 }
 
 #[test]
 fn move_requalifies_forward_references() {
-    // LegacyShelfService moves into a package declared later in the file: the reference in
-    // `entry` would otherwise create a new implicit class, so it becomes absolute.
-    let id = format!("{P}.entry.LegacyShelfService");
-    let target = "org.example.library.integration.catalogmanagement";
+    // TerminalBerthService moves into a package declared later in the file: the reference in
+    // `gateway` would otherwise create a new implicit class, so it becomes absolute.
+    let id = format!("{P}.gateway.TerminalBerthService");
+    let target = "org.example.harbor.integration.customs";
     let out = run(
         FIXTURE,
         umlaut_core::move_element(FIXTURE, &id, Some(target)),
     );
     assert!(
-        out.contains(&format!(".{target}.LegacyShelfService --> JournalService")),
+        out.contains(&format!(".{target}.TerminalBerthService --> TankService")),
         "{out}"
     );
-    assert!(out.contains("        class LegacyShelfService {\n            +getShelfWithBooks(branchNumber): Uni<Shelf>\n        }\n"));
+    assert!(out.contains("        class TerminalBerthService {\n            +getBerthWithCrates(berthNumber): Future<Berth>\n        }\n"));
 }
 
 #[test]
 fn move_rejects_name_clash() {
-    let id = format!("{P}.service.DocumentService");
-    let err = umlaut_core::move_element(
-        FIXTURE,
-        &id,
-        Some("org.example.library.integration.catalogmanagement"),
-    )
-    .unwrap_err();
+    let id = format!("{P}.service.ManifestService");
+    let err =
+        umlaut_core::move_element(FIXTURE, &id, Some("org.example.harbor.integration.customs"))
+            .unwrap_err();
     assert!(err.0.contains("already exists"), "{err}");
 }
 
 #[test]
 fn move_to_root() {
-    let id = format!("{P}.entity.Author");
+    let id = format!("{P}.entity.Vessel");
     let out = run(FIXTURE, umlaut_core::move_element(FIXTURE, &id, None));
     assert!(
-        out.starts_with("@startuml\nentity Author\n\npackage"),
+        out.starts_with("@startuml\nentity Vessel\n\npackage"),
         "{out}"
     );
-    assert!(analyze(&out).element("Author").is_some());
+    assert!(analyze(&out).element("Vessel").is_some());
 }
 
 #[test]
@@ -115,12 +112,18 @@ fn add_element_with_position() {
         ),
     );
     assert!(out.contains(
-        "            AuthorRepository <-- AuthorService\n            interface Auditable\n"
+        "            VesselRepository <-- VesselService\n            interface Auditable\n"
     ));
     assert!(out.contains(&format!("' @pos {pkg}.Auditable 5 6\n@enduml")));
     assert!(
-        umlaut_core::add_element(FIXTURE, Some(&pkg), ElementKind::Class, "BookService", None)
-            .is_err()
+        umlaut_core::add_element(
+            FIXTURE,
+            Some(&pkg),
+            ElementKind::Class,
+            "CrateService",
+            None
+        )
+        .is_err()
     );
 }
 
@@ -128,10 +131,10 @@ fn add_element_with_position() {
 fn delete_element_removes_relations_and_clauses() {
     let out = run(
         FIXTURE,
-        umlaut_core::delete_element(FIXTURE, &format!("{P}.entity.LibraryItem")),
+        umlaut_core::delete_element(FIXTURE, &format!("{P}.entity.Shipment")),
     );
-    assert!(!out.contains("LibraryItem"), "{out}");
-    assert!(out.contains("            entity Book\n"));
+    assert!(!out.contains("Shipment"), "{out}");
+    assert!(out.contains("            entity Crate\n"));
     assert!(
         out.contains("note \"Marker Interface\" as n2\n"),
         "note itself stays"
@@ -148,7 +151,7 @@ fn delete_relation_statement_and_clause_reference() {
         FIXTURE,
         umlaut_core::delete_relation(FIXTURE, &umlaut_core::RelationRef::from(r)),
     );
-    assert!(!out.contains("BookRepository <-- BookService"));
+    assert!(!out.contains("CrateRepository <-- CrateService"));
 
     let m = analyze(SNIPPETS);
     let r = m.relations.iter().find(|r| r.to == "Comparable").unwrap();
@@ -173,47 +176,45 @@ fn delete_relation_statement_and_clause_reference() {
 
 #[test]
 fn members_edit_add_and_create_body() {
-    let legacy = format!("{P}.entry.LegacyShelfService");
+    let terminal = format!("{P}.gateway.TerminalBerthService");
     let out = run(
         FIXTURE,
-        umlaut_core::set_member(FIXTURE, &legacy, 0, "+getShelf(id): Shelf"),
+        umlaut_core::set_member(FIXTURE, &terminal, 0, "+getBerth(id): Berth"),
     );
-    assert!(out.contains("    +getShelf(id): Shelf\n            }"));
+    assert!(out.contains("    +getBerth(id): Berth\n            }"));
 
     let out = run(
         FIXTURE,
-        umlaut_core::add_member(FIXTURE, &legacy, "-cache: Map", Some(0)),
+        umlaut_core::add_member(FIXTURE, &terminal, "-cache: Map", Some(0)),
     );
     assert!(out.contains(
-        "+getShelfWithBooks(branchNumber): Uni<Shelf>\n                -cache: Map\n            }"
+        "+getBerthWithCrates(berthNumber): Future<Berth>\n                -cache: Map\n            }"
     ));
 
     let out = run(
         FIXTURE,
         umlaut_core::add_member(
             FIXTURE,
-            &format!("{P}.entity.LibraryItem"),
+            &format!("{P}.entity.Shipment"),
             "+id(): String",
             None,
         ),
     );
-    assert!(
-        out.contains("interface LibraryItem {\n                +id(): String\n            }\n")
-    );
+    assert!(out.contains("interface Shipment {\n                +id(): String\n            }\n"));
 
     let out = run(
         FIXTURE,
         umlaut_core::add_member(
             FIXTURE,
-            &format!("{P}.entity.Author"),
+            &format!("{P}.entity.Vessel"),
             "-name: String",
             None,
         ),
     );
-    assert!(out.contains("entity Author {\n                -name: String\n            }\n"));
+    assert!(out.contains("entity Vessel {\n                -name: String\n            }\n"));
 
-    let out = run(FIXTURE, umlaut_core::set_member(FIXTURE, &legacy, 0, ""));
-    assert!(out.contains("class LegacyShelfService {\n            }"));
+    let out = run(FIXTURE, umlaut_core::set_member(FIXTURE, &terminal, 0, ""));
+    assert!(out.contains("class TerminalBerthService {\n            }"));
 }
 
 #[test]
@@ -222,14 +223,14 @@ fn element_kind_rewrites_keyword() {
         FIXTURE,
         umlaut_core::set_element_kind(
             FIXTURE,
-            &format!("{P}.entity.Author"),
+            &format!("{P}.entity.Vessel"),
             ElementKind::AbstractClass,
         ),
     );
-    assert!(out.contains("abstract class Author\n"));
+    assert!(out.contains("abstract class Vessel\n"));
     let m = analyze(&out);
     assert_eq!(
-        m.element(&format!("{P}.entity.Author")).unwrap().kind,
+        m.element(&format!("{P}.entity.Vessel")).unwrap().kind,
         ElementKind::AbstractClass
     );
 }
@@ -244,20 +245,20 @@ fn hidden_relations_are_flagged() {
 
 #[test]
 fn generics_set_replace_and_remove() {
-    let repo = format!("{P}.repository.BookRepository");
+    let repo = format!("{P}.repository.CrateRepository");
     let out = run(
         FIXTURE,
-        umlaut_core::set_generics(FIXTURE, &repo, "Book, Long"),
+        umlaut_core::set_generics(FIXTURE, &repo, "Crate, Long"),
     );
-    assert!(out.contains("class BookRepository<Book, Long>\n"));
+    assert!(out.contains("class CrateRepository<Crate, Long>\n"));
     let out = run(FIXTURE, umlaut_core::set_generics(FIXTURE, &repo, ""));
-    assert!(out.contains("class BookRepository\n"));
-    let svc = format!("{P}.service.BookService");
+    assert!(out.contains("class CrateRepository\n"));
+    let svc = format!("{P}.service.CrateService");
     let out = run(FIXTURE, umlaut_core::set_generics(FIXTURE, &svc, "T"));
-    assert!(out.contains("class BookService<T> implements DocumentService\n"));
+    assert!(out.contains("class CrateService<T> implements ManifestService\n"));
     assert!(umlaut_core::set_generics(FIXTURE, &svc, "List<T").is_err());
     assert!(
-        umlaut_core::set_generics(FIXTURE, &repo, "Book")
+        umlaut_core::set_generics(FIXTURE, &repo, "Crate")
             .unwrap()
             .is_empty()
     );
@@ -265,50 +266,53 @@ fn generics_set_replace_and_remove() {
 
 #[test]
 fn stereotypes_replace_all() {
-    let svc = format!("{P}.service.BookService");
+    let svc = format!("{P}.service.CrateService");
     let out = run(
         FIXTURE,
-        umlaut_core::set_stereotypes(FIXTURE, &svc, &["Service".into(), "Legacy".into()]),
+        umlaut_core::set_stereotypes(FIXTURE, &svc, &["Service".into(), "Terminal".into()]),
     );
     assert!(
-        out.contains("class BookService <<Service>> <<Legacy>> implements DocumentService\n"),
+        out.contains("class CrateService <<Service>> <<Terminal>> implements ManifestService\n"),
         "{out}"
     );
     let m = analyze(&out);
-    assert_eq!(m.element(&svc).unwrap().stereotypes, ["Service", "Legacy"]);
+    assert_eq!(
+        m.element(&svc).unwrap().stereotypes,
+        ["Service", "Terminal"]
+    );
     let back = run(&out, umlaut_core::set_stereotypes(&out, &svc, &[]));
     assert_eq!(back, FIXTURE);
 }
 
 #[test]
 fn members_replace_whole_body() {
-    let legacy = format!("{P}.entry.LegacyDocumentService");
+    let terminal = format!("{P}.gateway.TerminalManifestService");
     let m = analyze(FIXTURE);
     let mut members: Vec<String> = m
-        .element(&legacy)
+        .element(&terminal)
         .unwrap()
         .members
         .iter()
         .map(|m| m.text.clone())
         .collect();
     assert!(
-        umlaut_core::set_members(FIXTURE, &legacy, &members)
+        umlaut_core::set_members(FIXTURE, &terminal, &members)
             .unwrap()
             .is_empty(),
         "unchanged => no edit"
     );
     members.reverse();
-    members.push("-cache: Map<Long, Document>".into());
-    let edits = umlaut_core::set_members(FIXTURE, &legacy, &members).unwrap();
+    members.push("-cache: Map<Long, Manifest>".into());
+    let edits = umlaut_core::set_members(FIXTURE, &terminal, &members).unwrap();
     let out = apply(FIXTURE, &edits);
-    assert!(out.contains("class LegacyDocumentService {\n                +getAllDocumentsForPerson(personId): Uni<List<Document>>\n                +getItemsForBranchNumber(memberNumber): Uni<List<Document>>\n                -cache: Map<Long, Document>\n            }\n"), "{out}");
+    assert!(out.contains("class TerminalManifestService {\n                +getAllManifestsForShipper(shipperId): Future<List<Manifest>>\n                +getManifestsForBerth(berthNumber): Future<List<Manifest>>\n                -cache: Map<Long, Manifest>\n            }\n"), "{out}");
 
-    let ent = format!("{P}.entity.Author");
+    let ent = format!("{P}.entity.Vessel");
     let out = run(
         FIXTURE,
         umlaut_core::set_members(FIXTURE, &ent, &["-name: String".into()]),
     );
-    assert!(out.contains("entity Author {\n                -name: String\n            }\n"));
+    assert!(out.contains("entity Vessel {\n                -name: String\n            }\n"));
     let back = run(&out, umlaut_core::set_members(&out, &ent, &[]));
     assert_eq!(back, FIXTURE);
 }
@@ -319,21 +323,21 @@ fn lookup_matches_plantuml_rules() {
     let m = analyze(FIXTURE);
     let found = |id: &str| Lookup::Found { id: id.into() };
     assert_eq!(
-        m.lookup(Some(&format!("{P}.repository")), "Book"),
-        found(&format!("{P}.entity.Book"))
+        m.lookup(Some(&format!("{P}.repository")), "Crate"),
+        found(&format!("{P}.entity.Crate"))
     );
     assert_eq!(
         m.lookup(
-            Some("org.example.library.integration.catalogmanagement"),
-            "DocumentService"
+            Some("org.example.harbor.integration.customs"),
+            "ManifestService"
         ),
-        found("org.example.library.integration.catalogmanagement.DocumentService")
+        found("org.example.harbor.integration.customs.ManifestService")
     );
     assert!(matches!(
-        m.lookup(Some(&format!("{P}.entry")), "DocumentService"),
+        m.lookup(Some(&format!("{P}.gateway")), "ManifestService"),
         Lookup::Ambiguous { .. }
     ));
-    assert_eq!(m.lookup(None, "Document"), Lookup::Missing);
+    assert_eq!(m.lookup(None, "Manifest"), Lookup::Missing);
 }
 
 #[test]
@@ -354,7 +358,7 @@ fn add_element_declares_implicit_elements() {
 
 #[test]
 fn add_element_in_blockless_package_uses_qualified_name() {
-    // `package "org.example.library"` creates `be` and `org.example` without blocks of their own.
+    // `package "org.example.harbor"` creates `be` and `org.example` without blocks of their own.
     let out = run(
         FIXTURE,
         umlaut_core::add_element(
@@ -380,8 +384,8 @@ fn add_element_in_blockless_package_uses_qualified_name() {
 fn supertypes_from_clauses_and_statements() {
     let m = analyze(FIXTURE);
     assert_eq!(
-        m.element(&format!("{P}.entity.Book")).unwrap().implements,
-        [format!("{P}.entity.LibraryItem")]
+        m.element(&format!("{P}.entity.Crate")).unwrap().implements,
+        [format!("{P}.entity.Shipment")]
     );
     let s = analyze(SNIPPETS);
     let foo = s.element("Foo").unwrap();
@@ -401,39 +405,39 @@ fn supertypes_from_clauses_and_statements() {
 
 #[test]
 fn set_supertypes_writes_clauses() {
-    let ident = format!("{P}.entity.Author");
+    let ident = format!("{P}.entity.Vessel");
     let out = run(
         FIXTURE,
-        umlaut_core::set_supertypes(FIXTURE, &ident, &[], &[format!("{P}.entity.LibraryItem")]),
+        umlaut_core::set_supertypes(FIXTURE, &ident, &[], &[format!("{P}.entity.Shipment")]),
     );
     assert!(
-        out.contains("            entity Author implements LibraryItem\n"),
+        out.contains("            entity Vessel implements Shipment\n"),
         "{out}"
     );
 
-    let book = format!("{P}.entity.Book");
+    let crate_el = format!("{P}.entity.Crate");
     let out = run(
         FIXTURE,
-        umlaut_core::set_supertypes(FIXTURE, &book, &[], &[]),
+        umlaut_core::set_supertypes(FIXTURE, &crate_el, &[], &[]),
     );
-    assert!(out.contains("            entity Book\n"));
+    assert!(out.contains("            entity Crate\n"));
 
-    // The integration DocumentService is shadowed by the local one and declared later in the
+    // The integration ManifestService is shadowed by the local one and declared later in the
     // file, so the reference has to be absolute (leading `.`).
-    let svc = format!("{P}.service.BookService");
-    let other = "org.example.library.integration.catalogmanagement.DocumentService".to_string();
+    let svc = format!("{P}.service.CrateService");
+    let other = "org.example.harbor.integration.customs.ManifestService".to_string();
     let out = run(
         FIXTURE,
         umlaut_core::set_supertypes(
             FIXTURE,
             &svc,
             std::slice::from_ref(&other),
-            &[format!("{P}.service.DocumentService")],
+            &[format!("{P}.service.ManifestService")],
         ),
     );
     assert!(
         out.contains(&format!(
-            "class BookService extends .{other} implements DocumentService\n"
+            "class CrateService extends .{other} implements ManifestService\n"
         )),
         "{out}"
     );
@@ -481,7 +485,7 @@ fn update_relation_rewrites_statement() {
     let rel = m
         .relations
         .iter()
-        .find(|r| r.arrow == "<--" && r.to.ends_with("BookService"))
+        .find(|r| r.arrow == "<--" && r.to.ends_with("CrateService"))
         .unwrap();
     assert!(
         umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &patch(rel))
@@ -500,7 +504,7 @@ fn update_relation_rewrites_statement() {
         umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &p),
     );
     assert!(
-        out.contains("            BookRepository \"1\" *-left- \"*\" BookService : uses\n"),
+        out.contains("            CrateRepository \"1\" *-left- \"*\" CrateService : uses\n"),
         "{out}"
     );
     let r = &analyze(&out).relations[rel.index];
@@ -517,18 +521,18 @@ fn update_relation_rewrites_statement() {
         umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &p),
     );
     assert!(
-        out.contains("            BookService <-- BookRepository\n"),
+        out.contains("            CrateService <-- CrateRepository\n"),
         "{out}"
     );
     let mut p = patch(rel);
-    p.to = "org.example.library.integration.catalogmanagement.DocumentService".into();
+    p.to = "org.example.harbor.integration.customs.ManifestService".into();
     let out = run(
         FIXTURE,
         umlaut_core::update_relation(FIXTURE, &umlaut_core::RelationRef::from(rel), &p),
     );
     assert!(
         out.contains(
-            "BookRepository <-- .org.example.library.integration.catalogmanagement.DocumentService\n"
+            "CrateRepository <-- .org.example.harbor.integration.customs.ManifestService\n"
         ),
         "{out}"
     );
@@ -546,9 +550,9 @@ fn update_relation_rewrites_statement() {
 
 #[test]
 fn refused_moves_say_why() {
-    // `repository` uses Author before `service`, and PlantUML rejects declaring an entity
+    // `repository` uses Vessel before `service`, and PlantUML rejects declaring an entity
     // after its first use.
-    let id = format!("{P}.entity.Author");
+    let id = format!("{P}.entity.Vessel");
     let e = umlaut_core::move_element(FIXTURE, &id, Some(&format!("{P}.service"))).unwrap_err();
     assert!(e.0.contains("declare it before its first use"), "{e}");
 }

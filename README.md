@@ -58,7 +58,7 @@ crates/umlaut-wasm   wasm-bindgen bindings (JSON in/out, UTF-16 offsets)
 crates/umlaut-cli    `umlaut import`: class diagrams from Java sources
 web/                 React + xyflow canvas, elkjs auto-layout, CodeMirror source pane
 desktop/             Tauri 2 app wrapping web/
-fixtures/            sample diagrams, also used by the conformance tests
+fixtures/            test diagrams; fixtures/demos holds the examples a new browser library starts with
 ```
 
 The JSON contract between core and canvas is `web/src/model.ts`. Box positions are kept as

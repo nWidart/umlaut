@@ -1,0 +1,60 @@
+@startuml
+' Visitor over a Composite: nutrient recipes are expression trees
+' ("nitrogen 120 ppm, then +15% while flowering"). New operations on
+' the tree are new visitors; the node classes never change.
+
+package "farm.verdant.recipe" {
+
+    interface RecipeNode {
+        +accept<R>(visitor: RecipeVisitor<R>): R
+    }
+
+    class Dose implements RecipeNode {
+        +nutrient: Nutrient
+        +ppm: double
+    }
+
+    class Sequence implements RecipeNode {
+        +steps: List<RecipeNode>
+    }
+
+    class WhenStage implements RecipeNode {
+        +stage: GrowthStage
+        +body: RecipeNode
+    }
+
+    class Scale implements RecipeNode {
+        +factor: double
+        +body: RecipeNode
+    }
+
+    enum Nutrient {
+        NITROGEN
+        PHOSPHORUS
+        POTASSIUM
+        CALCIUM
+    }
+
+    Dose --> Nutrient
+    Sequence "1" o-- "*" RecipeNode : steps
+    WhenStage o-- RecipeNode : body
+    Scale o-- RecipeNode : body
+
+    interface RecipeVisitor<R> {
+        +visitDose(node: Dose): R
+        +visitSequence(node: Sequence): R
+        +visitWhenStage(node: WhenStage): R
+        +visitScale(node: Scale): R
+    }
+
+    class DosingPlanner implements RecipeVisitor
+    class RecipeValidator implements RecipeVisitor
+    class CostEstimator implements RecipeVisitor
+    class RecipePrinter implements RecipeVisitor
+
+    note "Double dispatch: node.accept(v) calls\nv.visitX(this), so each visitor gets\nthe concrete node type" as dispatch
+    dispatch .. RecipeNode
+
+    RecipeNode ..> RecipeVisitor : accept
+}
+@enduml

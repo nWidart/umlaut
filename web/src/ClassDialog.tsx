@@ -365,7 +365,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
               id={`${fieldId}-generics`}
               className="mono"
               value={draft.generics}
-              placeholder="T, or Book"
+              placeholder="T, or Crate"
               spellCheck={false}
               onChange={(e) => update({ generics: e.target.value })}
             />
@@ -388,7 +388,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
           <TextInput
             id={`${fieldId}-stereo`}
             value={draft.stereotypes}
-            placeholder="Service, Legacy"
+            placeholder="Service, Terminal"
             spellCheck={false}
             onChange={(e) => update({ stereotypes: e.target.value })}
           />

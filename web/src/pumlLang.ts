@@ -16,7 +16,7 @@ const ARROW = /^(?:<\||<|\*|o|#|x|\}|\+|\^)?(?:-+|\.+)(?:\[[^\]\n]*\])?(?:(?:lef
 
 interface State { blockComment: boolean }
 
-/** Skips a balanced `<...>` (generics may nest: `Uni<List<Document>>`). */
+/** Skips a balanced `<...>` (generics may nest: `Future<List<Manifest>>`). */
 function eatGenerics(stream: StringStream): boolean {
   const start = stream.pos;
   let depth = 0;
@@ -57,7 +57,7 @@ const plantuml = StreamLanguage.define<State>({
     if (first && stream.match(/^[+\-#~](?=[\w{"])/)) return 'modifier';
     if (stream.match(/^"[^"\n]*"?/)) return 'string';
     if (stream.match(/^<<[^>\n]*>>/)) return 'annotation';
-    // `<` straight after a name opens generics: `BookRepository<Book>`.
+    // `<` straight after a name opens generics: `CrateRepository<Crate>`.
     if (stream.peek() === '<' && /\w/.test(stream.string.charAt(stream.pos - 1)) && eatGenerics(stream)) return 'typeName';
     const arrow = stream.match(ARROW, false) as RegExpMatchArray | null;
     if (arrow && arrow[0].length > 1) {
