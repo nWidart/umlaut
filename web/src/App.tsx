@@ -17,6 +17,7 @@ import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
 import { MarkerDefs, edgeTypes, type RelationEdge } from './edges';
 import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
+import { BackIcon, RedoIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
@@ -24,6 +25,8 @@ import type { Element, ElementKind, Model, Package, Range, RelationKind } from '
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes } from './routing';
 import { Splitter, useSourcePane } from './Splitter';
+import { ThemeToggle } from './ThemeToggle';
+import { useTheme } from './theme';
 import { useToast } from './toast';
 import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, sequence, type Step } from './textEdits';
@@ -75,6 +78,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
   const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
+  const { theme } = useTheme();
 
   const modelRef = useRef(model);
   modelRef.current = model;
@@ -688,7 +692,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     <div className="app">
       <header className="toolbar">
         <button className="back" onClick={() => host.showLibrary()} title="Back to the library">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m10 3-5 5 5 5" /></svg>
+          <BackIcon />
           Library
         </button>
         <strong className="doc-name" title={name}>{name}</strong>
@@ -697,8 +701,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           Source
         </button>
         <span className="toolbar-sep" />
-        <button onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}>↶</button>
-        <button onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}>↷</button>
+        <button className="icon" onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
+        <button className="icon" onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
         <span className="toolbar-sep" />
         <button onClick={() => newElement('class', null)} disabled={!model} title="New class (or double-click empty canvas)">+ Class</button>
         <button
@@ -720,6 +724,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         ) : (
           <span className="muted">No problems</span>
         )}
+        <ThemeToggle />
       </header>
       <div className="split">
         <aside className="source-pane" style={{ width: pane.collapsed ? 0 : pane.width }} inert={pane.collapsed}>
@@ -805,6 +810,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               // Same platform test as the shortcuts (xyflow's own reads the user agent).
               multiSelectionKeyCode={isMac ? 'Meta' : 'Control'}
               minZoom={0.1}
+              colorMode={theme}
               proOptions={{ hideAttribution: false }}
             >
               <Background gap={24} />

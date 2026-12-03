@@ -1,5 +1,6 @@
 import { BaseEdge, EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from '@xyflow/react';
 import * as core from './core';
+import { CloseIcon, MoreIcon, SwapIcon } from './icons';
 import { useInteraction } from './interaction';
 import { EDITABLE_KINDS, type Head, type Relation, type RelationKind } from './model';
 import { midpoint, roundedPath, type Pt } from './routing';
@@ -41,11 +42,17 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
         </span>
       )}
       {rel.editable && (
-        <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}>⇄</button>
+        <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}><SwapIcon /></button>
       )}
-      <button title={rel.arrow === 'of' ? 'Edit note… (↵)' : 'Edit… (↵)'} onClick={() => openRelationEditor(rel.key)}>⋯</button>
+      <button
+        title={rel.arrow === 'of' ? 'Edit note… (↵)' : 'Edit… (↵)'}
+        aria-label={rel.arrow === 'of' ? 'Edit note' : 'Edit relation'}
+        onClick={() => openRelationEditor(rel.key)}
+      >
+        <MoreIcon />
+      </button>
       {rel.arrow !== 'of' && (
-        <button className="danger" title="Delete (⌫)" onClick={() => deleteRelation(rel.key)}>✕</button>
+        <button className="danger" title="Delete (⌫)" aria-label="Delete relation" onClick={() => deleteRelation(rel.key)}><CloseIcon /></button>
       )}
     </div>
   );
@@ -108,16 +115,16 @@ function Markers({ suffix, color }: { suffix: string; color: string }) {
           <path d="M0,0 L12,6 L0,12" fill="none" {...stroke} />
         </marker>
         <marker id={`uml-triangle${suffix}`} {...common} viewBox="-1 -1 18 18" refX={15} refY={8} markerWidth={18} markerHeight={18}>
-          <path d="M0,0 L15,8 L0,16 Z" fill="var(--node-bg)" {...stroke} />
+          <path d="M0,0 L15,8 L0,16 Z" fill="var(--bg-canvas)" {...stroke} />
         </marker>
         <marker id={`uml-diamond_filled${suffix}`} {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
           <path d="M0,6 L9,0 L18,6 L9,12 Z" fill={color} {...stroke} />
         </marker>
         <marker id={`uml-diamond_hollow${suffix}`} {...common} viewBox="-1 -1 20 14" refX={18} refY={6} markerWidth={20} markerHeight={14}>
-          <path d="M0,6 L9,0 L18,6 L9,12 Z" fill="var(--node-bg)" {...stroke} />
+          <path d="M0,6 L9,0 L18,6 L9,12 Z" fill="var(--bg-canvas)" {...stroke} />
         </marker>
         <marker id={`uml-square${suffix}`} {...common} viewBox="-1 -1 12 12" refX={10} refY={5} markerWidth={12} markerHeight={12}>
-          <rect x={0} y={0} width={10} height={10} fill="var(--node-bg)" {...stroke} />
+          <rect x={0} y={0} width={10} height={10} fill="var(--bg-canvas)" {...stroke} />
         </marker>
         <marker id={`uml-cross${suffix}`} {...common} viewBox="-1 -1 22 12" refX={20} refY={5} markerWidth={22} markerHeight={12}>
           <path d="M2,0 L12,10 M2,10 L12,0" fill="none" {...stroke} />
@@ -126,11 +133,11 @@ function Markers({ suffix, color }: { suffix: string; color: string }) {
           <path d="M0,6 L12,0 M0,6 L12,6 M0,6 L12,12" fill="none" {...stroke} />
         </marker>
         <marker id={`uml-plus${suffix}`} {...common} viewBox="-1 -1 16 16" refX={14} refY={7} markerWidth={16} markerHeight={16}>
-          <circle cx={7} cy={7} r={7} fill="var(--node-bg)" {...stroke} />
+          <circle cx={7} cy={7} r={7} fill="var(--bg-canvas)" {...stroke} />
           <path d="M7,2 L7,12 M2,7 L12,7" {...stroke} />
         </marker>
         <marker id={`uml-caret${suffix}`} {...common} viewBox="-1 -1 14 14" refX={12} refY={6} markerWidth={14} markerHeight={14}>
-          <path d="M0,0 L12,6 L0,12 Z" fill="var(--node-bg)" {...stroke} />
+          <path d="M0,0 L12,6 L0,12 Z" fill="var(--bg-canvas)" {...stroke} />
         </marker>
     </>
   );

@@ -1,7 +1,8 @@
-import type { MouseEvent, PointerEvent } from 'react';
+import type { CSSProperties, MouseEvent, PointerEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
-import type { Element, ElementKind, Package } from './model';
-import { compartmentHeight, compartments, stereoText } from './geometry';
+import type { Element, Package } from './model';
+import { compartmentHeight, compartments, italicName, stereoText } from './geometry';
+import { KIND_LABELS, KindIcon, kindColor } from './icons';
 import { useInteraction } from './interaction';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
@@ -29,24 +30,28 @@ export function labelSegments(pkg: Package, label: string): { text: string; id: 
 export const segmentAt = (target: EventTarget | null, fallback: string) =>
   (target instanceof HTMLElement && target.closest<HTMLElement>('[data-pkg]')?.dataset.pkg) || fallback;
 
-const BADGES: Partial<Record<ElementKind, [string, string]>> = {
-  class: ['C', '#add1b2'],
-  abstract_class: ['A', '#a9dcdf'],
-  interface: ['I', '#b4a7e5'],
-  enum: ['E', '#eb937f'],
-  annotation: ['@', '#e3664a'],
-  entity: ['E', '#add1b2'],
-  exception: ['X', '#f4a6a6'],
-  struct: ['S', '#d0d0d0'],
-  record: ['R', '#d0d0d0'],
-  protocol: ['P', '#d0d0d0'],
-  metaclass: ['M', '#d0d0d0'],
-  stereotype: ['S', '#d0d0d0'],
-  circle: ['○', '#d0d0d0'],
-  diamond: ['◇', '#d0d0d0'],
-};
-
 const SEPARATOR = /^(--|\.\.|==|__)(.*?)(--|\.\.|==|__)?$/;
+
+const VISIBILITY: Record<string, string> = { '+': 'public', '-': 'private', '#': 'protected', '~': 'package' };
+
+/** A member line split into visibility, name and `: Type`, each tinted; the characters are
+ *  exactly the member's text, so its measured width holds. */
+function MemberText({ text }: { text: string }) {
+  const vis = VISIBILITY[text[0]] ? text[0] : '';
+  const rest = text.slice(vis.length);
+  // The type follows the parameter list of a method, or the first colon of a field.
+  const first = rest.indexOf(':'), paren = rest.indexOf('(');
+  const from = paren >= 0 && (first < 0 || paren < first) ? Math.max(0, rest.lastIndexOf(')')) : 0;
+  const colon = rest.indexOf(':', from);
+  const at = colon < 0 ? rest.length : colon;
+  return (
+    <>
+      {vis && <span className={`vis-${VISIBILITY[vis]}`}>{vis}</span>}
+      {rest.slice(0, at)}
+      {at < rest.length && <span className="uml-type">{rest.slice(at)}</span>}
+    </>
+  );
+}
 
 // Edges are routed independently of handles; handles are only grips to start a connection.
 function Handles() {
@@ -76,13 +81,11 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
       </div>
     );
   }
-  const [letter, color] = BADGES[el.kind] ?? ['?', '#d0d0d0'];
-  const italic = el.kind === 'interface' || el.kind === 'abstract_class';
   const stereo = stereoText(el);
   return (
     <div
       className={`uml-class${selected ? ' selected' : ''}${el.declared ? '' : ' implicit'}`}
-      style={{ width, height }}
+      style={{ width, height, '--kind': kindColor(el.kind) } as CSSProperties}
       title="Double-click to edit"
       onDoubleClick={(e) => { stop(e); openEditor(el.id); }}
     >
@@ -91,20 +94,20 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
         {stereo && <div className="uml-stereo">{stereo}</div>}
         <div className="uml-title">
           <button
-            className="uml-badge nodrag"
-            style={{ background: color }}
-            title="Change kind"
+            className="uml-kind nodrag"
+            aria-label={`${KIND_LABELS[el.kind]}: change kind`}
+            title={`${KIND_LABELS[el.kind]}: change kind`}
             onClick={(e) => { stop(e); openKindMenu(el.id, e.clientX, e.clientY); }}
             onDoubleClick={stop}
           >
-            {letter}
+            <KindIcon kind={el.kind} />
           </button>
-          <span className={italic ? 'uml-name italic' : 'uml-name'}>{el.name}</span>
+          <span className={italicName(el) ? 'uml-name italic' : 'uml-name'}>{el.name}</span>
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>
       {compartments(el).map((members, ci) => (
-        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members, ci) }}>
+        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members.length) }}>
           {members.map((m) => {
             const index = el.members.indexOf(m);
             const sep = m.text.match(SEPARATOR);
@@ -113,7 +116,7 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
                 {sep[2] && <span>{sep[2].trim()}</span>}
               </div>
             ) : (
-              <div key={index} className="uml-member">{m.text}</div>
+              <div key={index} className="uml-member"><MemberText text={m.text} /></div>
             );
           })}
         </div>

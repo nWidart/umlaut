@@ -4,10 +4,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { isTyping } from './actions';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
 import type { Host } from './host';
+import { Chevron, DiagramIcon, FolderIcon, GridIcon, LibraryIcon, ListIcon, MoreIcon, PlusIcon, SearchIcon, StarIcon } from './icons';
 import {
   SORTS, baseName, displayName, extensionOf, isInside, joinPath, matches, nameError, parentOf, sortEntries,
   type LibraryEntry, type Listing, type SortKey,
 } from './library';
+import { ThemeToggle } from './ThemeToggle';
 import { Thumbnail, usePreview, type Preview } from './Thumbnail';
 import { useToast } from './toast';
 import { TextInput } from './TextInput';
@@ -327,8 +329,9 @@ export function LibraryPage({ host }: { host: Host }) {
               {lib.changeLocation && <button className="link-btn" onClick={() => void change(async () => { if (await lib.changeLocation!()) setScope({ kind: 'all' }); })}>Change…</button>}
             </>
           ) : (
-            <span>Saved in this browser</span>
+            <span className="loc-path">Saved in this browser</span>
           )}
+          <ThemeToggle />
         </div>
       </nav>
 
@@ -720,24 +723,3 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
     </dialog>
   );
 }
-
-// Icons: 16px, drawn with the current text colour.
-const Svg = ({ children, size = 16 }: { children: ReactNode; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {children}
-  </svg>
-);
-const FolderIcon = () => <Svg><path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" /></Svg>;
-const LibraryIcon = () => <Svg><path d="M2.5 3h4v10h-4zM6.5 3h4v10h-4zM11 3.6l2.6-.6 1.9 9.5-2.6.6z" /></Svg>;
-const GridIcon = () => <Svg><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="9" y="2.5" width="4.5" height="4.5" rx="1" /><rect x="2.5" y="9" width="4.5" height="4.5" rx="1" /><rect x="9" y="9" width="4.5" height="4.5" rx="1" /></Svg>;
-const ListIcon = () => <Svg><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01" /></Svg>;
-const PlusIcon = () => <Svg><path d="M8 3v10M3 8h10" /></Svg>;
-const SearchIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3" /></Svg>;
-const MoreIcon = () => <Svg><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></Svg>;
-const DiagramIcon = () => <Svg><rect x="2" y="2.5" width="6" height="4.5" rx=".8" /><rect x="8" y="9" width="6" height="4.5" rx=".8" /><path d="M5 7v4h3" /></Svg>;
-const Chevron = ({ open }: { open: boolean }) => <Svg size={12}><path d={open ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></Svg>;
-const StarIcon = ({ filled }: { filled: boolean }) => (
-  <Svg>
-    <path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z" fill={filled ? 'currentColor' : 'none'} />
-  </Svg>
-);

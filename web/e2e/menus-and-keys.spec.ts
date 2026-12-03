@@ -81,9 +81,9 @@ test('undo and redo buttons follow the history', async ({ page }) => {
   await expect.poll(() => source(page)).toContain('entity Book implements LibraryItem');
 });
 
-test('the kind badge opens a kind picker', async ({ page }) => {
+test('the kind icon opens a kind picker', async ({ page }) => {
   await open(page);
-  await node(page, `${P}.entity.Author`).locator('.uml-badge').click();
+  await node(page, `${P}.entity.Author`).getByRole('button', { name: /change kind/ }).click();
   await page.locator('.ctx-item', { hasText: /^Abstract class$/ }).click();
   await expectSource(page, '            abstract class Author\n');
 });

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { CheckIcon, ChevronRightIcon, KindIcon, type IconKind } from './icons';
 
 export type MenuItem =
   | { separator: true }
@@ -6,6 +7,8 @@ export type MenuItem =
       label: string;
       /** Shortcut shown on the right (display only). */
       hint?: string;
+      /** Kind icon before the label (for items that create or change a kind). */
+      icon?: IconKind;
       action?(): void;
       items?: MenuItem[];
       disabled?: boolean;
@@ -142,10 +145,11 @@ export function ContextMenu({ x, y, items, title, onClose, onBack, onPointerInsi
               }}
               onClick={() => activate(i)}
             >
-              <span className="ctx-check">{item.checked ? '✓' : ''}</span>
+              <span className="ctx-check">{item.checked && <CheckIcon size={12} />}</span>
+              {item.icon && <KindIcon kind={item.icon} size={16} />}
               <span className="ctx-label">{item.label}</span>
               {item.hint && <kbd className="ctx-hint">{item.hint}</kbd>}
-              {item.items && <span className="ctx-arrow">›</span>}
+              {item.items && <span className="ctx-arrow"><ChevronRightIcon /></span>}
             </button>
           ) : (
             <div key={i} className="ctx-sep" role="separator" />

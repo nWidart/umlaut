@@ -1,15 +1,45 @@
 // Deterministic node sizing (mirrored by styles.css) and package frame computation.
 import type { Element, Member, Package } from './model';
 
-export const CHAR_W = 7.25; // 12px monospace advance
-export const LINE_H = 18;
-export const HEADER_H = 30;
+/** Fonts of the measured texts, as in styles.css (bundled, so every host measures the same). */
+export const FONTS = {
+  title: '600 13px "Inter Variable"',
+  titleItalic: 'italic 600 13px "Inter Variable"',
+  stereo: '11px "Inter Variable"',
+  generics: '11px "JetBrains Mono Variable"',
+  member: '11.5px "JetBrains Mono Variable"',
+  note: '12px "Inter Variable"',
+  tab: '600 11.5px "Inter Variable"',
+};
+
+/** Loads the measured fonts; sizes computed before this resolves use fallback metrics. */
+export const loadFonts = () =>
+  Promise.all(Object.values(FONTS).map((f) => document.fonts.load(f))).catch(() => undefined);
+
+let ctx: CanvasRenderingContext2D | null | undefined;
+/** Rendered width in px of `text` in `font`. Without a canvas, a monospace estimate. */
+export function textWidth(text: string, font: string): number {
+  if (ctx === undefined) ctx = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  if (!ctx) return text.length * 0.6 * parseFloat(font.match(/([\d.]+)px/)![1]);
+  ctx.font = font;
+  return ctx.measureText(text).width;
+}
+
+export const LINE_H = 18; // one member or note line
+export const ACCENT_H = 3; // top accent strip, above the title row
+export const TITLE_H = 29;
 export const STEREO_H = 14;
 export const COMP_PAD = 4; // top + bottom padding of each member compartment
+const BORDER = 1;
+const TITLE_PAD = 12; // each side of the title row
+const ICON = 20;
+const GAP = 6; // between the kind icon, the name and the type parameters
+const MEMBER_PAD = 10; // each side of a member line
+const NOTE_PAD = { x: 10 + 12, y: 8 }; // left + right, and top / bottom padding of a note
+const NOTE_BAR = 3; // a note's left accent bar
 export const PKG_PAD = 14;
 export const PKG_TAB = 26;
 export const TAB_H = 20; // mirrored by .uml-package-tab
-const TAB_CHAR_W = 6.9; // 11.5px monospace advance
 
 export type Size = { width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -18,33 +48,48 @@ const SEPARATOR = /^(--|\.\.|==|__)/;
 export const isSeparator = (m: Member) => SEPARATOR.test(m.text);
 
 /** Member compartments: source order when the class has explicit separators, otherwise
- *  fields then methods (a member with `(` is a method), as PlantUML draws them. */
+ *  fields then methods (a member with `(` is a method), as PlantUML draws them. Empty
+ *  compartments are left out: a class without members is drawn as its header alone. */
 export function compartments(el: Element): Member[][] {
   if (el.members.some(isSeparator)) return [el.members];
-  return [el.members.filter((m) => !m.text.includes('(')), el.members.filter((m) => m.text.includes('('))];
+  return [el.members.filter((m) => !m.text.includes('(')), el.members.filter((m) => m.text.includes('('))].filter((ms) => ms.length);
 }
 
-/** Height of compartment `i`; later compartments add their 1px divider. */
-export const compartmentHeight = (members: Member[], i: number) => members.length * LINE_H + 2 * COMP_PAD + (i > 0 ? 1 : 0);
+/** Height of a compartment of `lines` members, with its 1px divider. */
+export const compartmentHeight = (lines: number) => 1 + 2 * COMP_PAD + lines * LINE_H;
+
+/** Height of a class's header: accent strip, stereotypes and title. */
+export const headerHeight = (el: Element) => ACCENT_H + (el.stereotypes.length ? STEREO_H : 0) + TITLE_H;
 
 export const stereoText = (el: Element) => (el.stereotypes.length ? `«${el.stereotypes.join(', ')}»` : '');
+
+/** Interfaces and abstract classes have italic names. */
+export const italicName = (el: Element) => el.kind === 'interface' || el.kind === 'abstract_class';
 
 export function elementSize(el: Element): Size {
   if (el.kind === 'note') {
     const lines = (el.text ?? '').split('\n');
-    const chars = Math.max(...lines.map((l) => l.length));
-    return { width: Math.max(80, Math.ceil(chars * CHAR_W + 34)), height: lines.length * LINE_H + 16 };
+    const text = Math.max(...lines.map((l) => textWidth(l, FONTS.note)));
+    return {
+      width: Math.max(80, Math.ceil(text + NOTE_PAD.x + NOTE_BAR + BORDER + 1)),
+      height: lines.length * LINE_H + 2 * NOTE_PAD.y + 2 * BORDER,
+    };
   }
-  const title = el.name.length + (el.generics ? el.generics.length + 3 : 0) + 4; // + kind badge
-  const chars = Math.max(title, stereoText(el).length, ...el.members.map((m) => m.text.length));
+  const name = textWidth(el.name, italicName(el) ? FONTS.titleItalic : FONTS.title);
+  // The type parameters chip has 3px padding and a 1px border on each side.
+  const generics = el.generics ? GAP + textWidth(el.generics, FONTS.generics) + 8 : 0;
+  const title = 2 * TITLE_PAD + ICON + GAP + name + generics;
+  const stereo = el.stereotypes.length ? 2 * TITLE_PAD + textWidth(stereoText(el), FONTS.stereo) : 0;
+  const members = Math.max(0, ...el.members.map((m) => 2 * MEMBER_PAD + textWidth(m.text, FONTS.member)));
   return {
-    width: Math.max(110, Math.ceil(chars * CHAR_W + 26)),
-    height: HEADER_H + (el.stereotypes.length ? STEREO_H : 0) + compartments(el).reduce((h, ms, i) => h + compartmentHeight(ms, i), 0),
+    // +1: subpixel text widths round up in layout, never clip.
+    width: Math.max(110, Math.ceil(Math.max(title, stereo, members) + 2 * BORDER + 1)),
+    height: 2 * BORDER + headerHeight(el) + compartments(el).reduce((h, ms) => h + compartmentHeight(ms.length), 0),
   };
 }
 
 /** The tab drawn at a frame's top-left corner. */
-export const tabRect = (f: PackageFrame): Rect => ({ x: f.rect.x, y: f.rect.y, width: Math.ceil(f.label.length * TAB_CHAR_W + 18), height: TAB_H });
+export const tabRect = (f: PackageFrame): Rect => ({ x: f.rect.x, y: f.rect.y, width: Math.ceil(textWidth(f.label, FONTS.tab) + 18), height: TAB_H });
 
 export interface PackageFrame {
   pkg: Package;

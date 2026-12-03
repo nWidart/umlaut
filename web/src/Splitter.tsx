@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { ChevronRightIcon } from './icons';
 
 export interface PaneState {
   width: number;
@@ -68,8 +69,8 @@ export function Splitter({ pane, setPane, toggle }: { pane: PaneState; setPane: 
       }}
     >
       {pane.collapsed && (
-        <button className="splitter-open" onClick={toggle} title="Show source (⌘\)">
-          ›
+        <button className="splitter-open" onClick={toggle} title="Show source (⌘\)" aria-label="Show source">
+          <ChevronRightIcon />
         </button>
       )}
     </div>
