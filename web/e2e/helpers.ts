@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { test as base, expect as baseExpect, type Locator, type Page } from '@playwright/test';
 import type { Model } from '../src/model';
+
+/** Playwright's expect, with `expect.poll` probing every 50 ms by default instead of backing off
+ *  to 1 s: the app answers within a frame or two (or the 150 ms reparse pause), and a probe is a
+ *  cheap page.evaluate, so the backoff only made each wait overshoot. */
+export const expect = baseExpect.extend({});
+const poll = expect.poll;
+expect.poll = (actual, options) =>
+  poll(actual, typeof options === 'string' ? { message: options, intervals: [50] } : { intervals: [50], ...options });
 
 /** Fails the test on any uncaught page error or console error (React logs errors its
  *  boundaries catch, so a crash hidden behind a toast still fails). */
@@ -18,7 +26,6 @@ export const test = base.extend<{ pageErrors: string[] }>({
     { auto: true },
   ],
 });
-export { expect };
 
 /** Package of the harbor diagram (fixtures/harbor.puml) most tests work in. */
 export const P = 'org.example.harbor.shipping';
@@ -40,57 +47,40 @@ declare global {
 export const HARBOR = readFileSync(new URL('../../fixtures/harbor.puml', import.meta.url), 'utf8');
 export const SAMPLE_URL = '/#/edit/Harbor.puml';
 
-/** Adds the harbor diagram to a fresh browser's library and opens it in the editor. */
-export async function openSample(page: Page) {
-  await page.goto('/');
-  // The library page shows once the library is open and seeded, so the database exists.
-  await expect(page.getByRole('heading', { name: 'All diagrams' })).toBeVisible();
-  await page.evaluate(
-    (text) =>
-      new Promise<void>((resolve, reject) => {
-        const r = indexedDB.open('umlaut-library');
-        r.onerror = () => reject(r.error);
-        r.onsuccess = () => {
-          const tx = r.result.transaction('entries', 'readwrite');
-          const now = Date.now();
-          tx.objectStore('entries').put({ path: 'Harbor.puml', kind: 'diagram', modified: now, created: now, text });
-          tx.oncomplete = () => (r.result.close(), resolve());
-          tx.onerror = () => reject(tx.error);
-        };
-      }),
-    HARBOR,
-  );
+/** Adds `text` (the harbor diagram by default) to a fresh browser's library as Harbor.puml and
+ *  opens it in the editor. */
+export async function openSample(page: Page, text = HARBOR) {
+  // Creates the library database before the app's scripts run, with the diagram in it, so the
+  // editor loads once instead of after a visit to the library page. Writing inside the upgrade
+  // means the app's own open waits for it, and later navigations (reloads) leave the database be.
+  // The schema mirrors openDb in src/browserLibrary.ts; the app still seeds its examples.
+  await page.addInitScript((text) => {
+    const r = indexedDB.open('umlaut-library', 1);
+    r.onupgradeneeded = () => {
+      const entries = r.result.createObjectStore('entries', { keyPath: 'path' });
+      r.result.createObjectStore('meta');
+      const now = Date.now();
+      entries.put({ path: 'Harbor.puml', kind: 'diagram', modified: now, created: now, text });
+    };
+    r.onsuccess = () => r.result.close();
+  }, text);
   await page.goto(SAMPLE_URL);
   await page.waitForFunction(() => window.__umlaut?.ready());
 }
 
 /** Opens the app on the harbor diagram, or on `source` when given. */
-export async function open(page: Page, source?: string) {
-  await openSample(page);
-  if (source !== undefined) {
-    // The app re-parses the text after a short pause, so until then the sample's model (and its
-    // drawing) is still current: remember it to tell them apart.
-    await page.evaluate((s) => {
-      (window as unknown as { __before: unknown }).__before = window.__umlaut.model();
-      window.__umlaut.setText(s);
-    }, source);
-    // Wait until the new diagram is parsed and every element of it is drawn (laid out, if it has
-    // no position).
-    await expect
-      .poll(() =>
-        page.evaluate(() => {
-          const m = window.__umlaut.model();
-          if (!m || m === (window as unknown as { __before: unknown }).__before) return false;
-          const drawn = new Set([...document.querySelectorAll('.react-flow__node-element')].map((n) => n.getAttribute('data-id')));
-          return m.elements.length > 0 && m.elements.every((el) => drawn.has(el.id));
-        }),
-      )
-      .toBe(true);
-  }
-  await expect(page.locator('.react-flow__node-element').first()).toBeVisible();
-  // The view was fitted to whichever diagram drew first (the sample may still be laying out
-  // when `source` replaces it); fit the diagram under test, so points measured now stay valid.
-  if (source !== undefined) await page.getByRole('button', { name: 'Fit view', exact: true }).click();
+export async function open(page: Page, source = HARBOR) {
+  await openSample(page, source);
+  // Wait until every element is drawn (laid out, if it has no position).
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const m = window.__umlaut.model();
+        const drawn = new Set([...document.querySelectorAll('.react-flow__node-element')].map((n) => n.getAttribute('data-id')));
+        return !!m && m.elements.length > 0 && m.elements.every((el) => drawn.has(el.id));
+      }),
+    )
+    .toBe(true);
   // Layout and fit-to-view settle over a few frames; wait until the view stops moving.
   let last = '', same = 0;
   await expect
@@ -99,7 +89,7 @@ export async function open(page: Page, source?: string) {
       same = now === last ? same + 1 : 0;
       last = now;
       return same >= 2;
-    }, { intervals: [100] })
+    }, { intervals: [50] })
     .toBe(true);
 }
 
