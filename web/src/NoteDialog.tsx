@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react';
+import type { Place } from './ClassDialog';
 import * as core from './core';
 import { CloseIcon } from './icons';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
@@ -8,8 +9,9 @@ import { TextArea, TextInput } from './TextInput';
 
 export type NoteRequest =
   | { mode: 'edit'; id: string }
-  /** `attachTo`: create the note attached to this element; otherwise floating in `pkg`. */
-  | { mode: 'create'; pkg: string | null; anchor: [number, number]; attachTo?: string };
+  /** `attachTo`: create the note attached to this element; otherwise floating in `pkg`. `place`
+   *  as for a new class. */
+  | { mode: 'create'; pkg: string | null; anchor: [number, number]; attachTo?: string; place?: Place };
 
 type Side = NonNullable<core.NoteSpec['attach']>['side'];
 type Optional = 'attach' | 'alias' | 'links';

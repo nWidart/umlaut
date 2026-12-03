@@ -10,7 +10,7 @@ export function ViewportPill({ context }: { context: ActionContext }) {
   const fit = byId.get('view.fit')!, layout = byId.get('diagram.autoLayout')!;
   const percent = `${Math.round(zoom * 100)}%`;
   return (
-    <div className="viewport-pill" role="toolbar" aria-label="View">
+    <div className="viewport-pill" role="toolbar" aria-label="View" data-canvas-control>
       <button aria-label="Zoom out" title="Zoom out" onClick={() => zoomOut({ duration: 150 })}><ZoomOutIcon /></button>
       <button className="zoom-level" aria-label={`Zoom ${percent}, reset to 100%`} title="Reset to 100%" onClick={() => zoomTo(1, { duration: 150 })}>
         {percent}

@@ -110,6 +110,11 @@ const oneNote = (c: ActionContext) => {
   return el?.kind === 'note' ? el : undefined;
 };
 
+/** What `from` can be connected to with "Connect to…": the other elements but notes, which are
+ *  linked from their own editor. */
+export const connectTargets = (model: Model | null, from: string) =>
+  (model?.elements ?? []).filter((e) => e.id !== from && e.kind !== 'note');
+
 /** The kinds most diagrams use: one click (or key) away in the dock and the canvas menu. */
 export const COMMON_KINDS: ElementKind[] = ['class', 'interface', 'abstract_class', 'enum'];
 /** The other kinds, behind "More types". */
@@ -244,7 +249,7 @@ export const ACTIONS: ActionSource[] = [
   },
   {
     id: 'class.connect', group: 'Class', label: 'Connect to…', keys: ['R'],
-    enabled: (c) => !!oneClass(c) && (c.model?.elements.length ?? 0) > 1,
+    enabled: (c) => !!oneClass(c) && connectTargets(c.model, one(c)!.id).length > 0,
     run: (c) => c.app.pickConnectTarget(one(c)!.id),
   },
   {

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, node, open, P, relationKey, source, test } from './helpers';
+import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, node, open, overlaps, P, relationKey, source, test } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
@@ -46,8 +46,12 @@ test('the dock’s kind buttons create each kind', async ({ page }) => {
   }
 });
 
-test('elements created without a point go beside the selected class, else in free space mid-view', async ({ page }) => {
-  await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 600 0\n@enduml\n");
+test('elements created without a point go beside the selected class, else in free space mid-view, clear of others at their final size', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 370 0\n@enduml\n");
+  // Room for a short name between A and B, not for this one.
+  await select(page, 'A');
+  await page.keyboard.press('c');
+  await create(page, 'PaymentAuthorizationRequest');
   await select(page, 'A');
   await page.keyboard.press('i');
   await create(page, 'I1');
@@ -66,15 +70,14 @@ test('elements created without a point go beside the selected class, else in fre
   await page.keyboard.type('new enum');
   await page.keyboard.press('Enter');
   await create(page, 'E1');
-  const ids = ['A', 'B', 'I1', 'C1', 'C2', 'E1'];
+  const ids = ['A', 'B', 'PaymentAuthorizationRequest', 'I1', 'C1', 'C2', 'E1'];
   const text = await source(page);
   const positions = ids.map((id) => text.match(new RegExp(`' @pos ${id} (-?\\d+) (-?\\d+)\n`))?.slice(1).join(' '));
   expect(new Set(positions).size, positions.join(', ')).toBe(ids.length);
   const boxes = await Promise.all(ids.map(async (id) => (await node(page, id).boundingBox())!));
   for (const [n, p] of boxes.entries()) {
     for (const [m, q] of boxes.entries()) {
-      const overlap = n < m && p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
-      expect(overlap, `${ids[n]} overlaps ${ids[m]}`).toBe(false);
+      expect(n < m && overlaps(p, q), `${ids[n]} overlaps ${ids[m]}`).toBe(false);
     }
   }
 });
@@ -135,8 +138,8 @@ test('More types opens a menu of the other kinds; the pick joins the dock', asyn
   await expect(dockButton(page, 'Record')).toHaveCount(0); // one recent slot
 });
 
-test('the dock’s Note attaches to the one selected class, otherwise floats', async ({ page }) => {
-  await open(page, AB);
+test('the dock’s Note attaches to the one selected class, otherwise floats, clear of others at its final size', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 370 0\n@enduml\n");
   await dockButton(page, 'Note').click();
   await expect(dialog(page).locator('h1')).toHaveText('New note');
   await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveCount(0);
@@ -146,6 +149,10 @@ test('the dock’s Note attaches to the one selected class, otherwise floats', a
   await page.mouse.click(h.x, h.y);
   await dockButton(page, 'Note on A').click();
   await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
+  await dialog(page).getByLabel('Text', { exact: true }).fill('Authorizes the payment before the order is confirmed.');
+  await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(overlaps((await node(page, '__note1').boundingBox())!, (await node(page, 'B').boundingBox())!), 'note over B').toBe(false);
 });
 
 test('the dock’s Package creates an empty package, or wraps the selection', async ({ page }) => {

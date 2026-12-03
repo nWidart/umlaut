@@ -74,9 +74,10 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
 /**
  * Where the toolbar goes, in screen px within the canvas: above the middle of the edge, else below
  * it, beside it, or above or below the edge's classes, whichever first stays inside the canvas
- * without covering those classes; slid sideways to stay inside the canvas.
+ * without covering those classes or the canvas `controls` (which would take its clicks); slid
+ * sideways to stay inside the canvas.
  */
-function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: number; h: number }, ends: Rect[]): { x: number; y: number } {
+function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: number; h: number }, ends: Rect[], controls: Rect[]): { x: number; y: number } {
   const { w, h } = size;
   const clampX = (x: number) => Math.min(Math.max(x, MARGIN), Math.max(MARGIN, canvas.w - w - MARGIN));
   const rect = (x: number, y: number): Rect => ({ x: clampX(x), y, w, h });
@@ -90,7 +91,7 @@ function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: numbe
     rect(centred, top - GAP - h),
     rect(centred, bottom + GAP),
   ];
-  const fits = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN;
+  const fits = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN && !controls.some((c) => overlaps(r, c));
   const pick = candidates.find((r) => fits(r) && !ends.some((e) => overlaps(r, e))) ?? candidates.find(fits) ?? candidates[0];
   return { x: pick.x, y: Math.min(Math.max(pick.y, MARGIN), Math.max(MARGIN, canvas.h - h - MARGIN)) };
 }
@@ -109,9 +110,19 @@ function EdgeToolbar({ rel, at, ends }: { rel: Relation; at: Pt; ends: [string, 
   }), shallowRects);
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  // The canvas's own controls (`data-canvas-control`: viewport pill, dock), in screen px within the canvas.
+  const [controls, setControls] = useState<Rect[]>([]);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && (el.offsetWidth !== size.w || el.offsetHeight !== size.h)) setSize({ w: el.offsetWidth, h: el.offsetHeight });
+    if (!el) return;
+    if (el.offsetWidth !== size.w || el.offsetHeight !== size.h) setSize({ w: el.offsetWidth, h: el.offsetHeight });
+    const flowEl = el.closest('.react-flow')!;
+    const flow = flowEl.getBoundingClientRect();
+    const next = [...flowEl.parentElement!.querySelectorAll('[data-canvas-control]')].map((c): Rect => {
+      const r = c.getBoundingClientRect();
+      return { x: r.left - flow.left, y: r.top - flow.top, w: r.width, h: r.height };
+    });
+    if (!shallowRects(controls, next)) setControls(next);
   });
   const screen = (r: Rect): Rect => ({ x: r.x * zoom + tx, y: r.y * zoom + ty, w: r.w * zoom, h: r.h * zoom });
   const p = placeToolbar(
@@ -119,6 +130,7 @@ function EdgeToolbar({ rel, at, ends }: { rel: Relation; at: Pt; ends: [string, 
     size,
     canvas,
     endRects.flatMap((r) => (r ? [screen(r)] : [])),
+    controls,
   );
   const note = isNoteLink(rel);
   return (

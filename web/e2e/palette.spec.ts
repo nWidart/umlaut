@@ -126,7 +126,7 @@ test('with a relation selected, its actions appear and change it', async ({ page
   await expectNotInSource(page, 'CrateRepository *-- CrateService');
 });
 
-test('searching finds elements and packages, by package when names repeat; picking one selects it, centres it at a readable zoom and shows it in the source', async ({ page }) => {
+test('searching finds elements and packages, by package when names repeat; picking one selects it, centres it at a readable zoom, shows it in the source and takes keys from the source editor', async ({ page }) => {
   await open(page);
   const zoom = () => page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform).a);
   const centred = async (target: import('@playwright/test').Locator) => {
@@ -135,6 +135,7 @@ test('searching finds elements and packages, by package when names repeat; picki
   };
   await page.getByRole('button', { name: 'Zoom out' }).click();
   await expect.poll(zoom).toBeLessThan(0.85);
+  await page.locator('.cm-content').click();
   await openPalette(page);
   await page.keyboard.type('ManifestService');
   // Same-named classes are told apart by their package.
@@ -146,12 +147,14 @@ test('searching finds elements and packages, by package when names repeat; picki
   await expect(palette(page)).toHaveCount(0);
   const customs = node(page, 'org.example.harbor.integration.customs.ManifestService');
   await expect(customs).toHaveClass(/selected/);
+  await expect(customs).toBeFocused();
   await expect.poll(async () => (await centred(customs)) && (await zoom())).toBeCloseTo(0.85);
   await expect(page.locator('.cm-activeLine')).toHaveText(/^\s*class ManifestService$/);
 
   // A closer view keeps its zoom; packages are found too.
   await page.getByRole('button', { name: /^Zoom .*, reset to 100%$/ }).click();
   await expect.poll(zoom).toBe(1);
+  await page.locator('.cm-content').click();
   await openPalette(page);
   await page.keyboard.type('gateway');
   await expect(options(page).first().locator('.palette-label')).toHaveText('gateway');
@@ -161,6 +164,7 @@ test('searching finds elements and packages, by package when names repeat; picki
   await expect.poll(async () => (await centred(frame(page, `${P}.gateway`))) && (await zoom())).toBe(1);
   await expect(customs).not.toHaveClass(/selected/);
   await expect(page.locator('.cm-activeLine')).toHaveText(/^\s*package "gateway" \{$/);
+  await expect(page.locator('.cm-content')).not.toBeFocused();
 });
 
 test('the toolbar button opens the palette, and clicking an action runs it', async ({ page }) => {

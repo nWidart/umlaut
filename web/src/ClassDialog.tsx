@@ -5,6 +5,7 @@ import {
   type Creation, type RefItem,
 } from './EditorDialog';
 import { Chevron, CloseIcon, KindIcon } from './icons';
+import type { Size } from './geometry';
 import type { ElementKind, Model } from './model';
 import { sequence, type Step } from './textEdits';
 import { TextInput } from './TextInput';
@@ -13,7 +14,11 @@ export { ELEMENT_KINDS };
 
 export type DialogRequest =
   | { mode: 'edit'; id: string; anchor: [number, number] }
-  | { mode: 'create'; kind: ElementKind; pkg: string | null; anchor: [number, number] };
+  /** `place`, without an explicit point: the box's top-left for its final size, applied on save. */
+  | { mode: 'create'; kind: ElementKind; pkg: string | null; anchor: [number, number]; place?: Place };
+
+/** Top-left of a box of `size` in a free spot. */
+export type Place = (size: Size) => [number, number];
 
 interface Props {
   request: DialogRequest;

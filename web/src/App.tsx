@@ -5,7 +5,7 @@ import {
 } from '@xyflow/react';
 import { MENUS, actionForKey, buildMenu, hintOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { CanvasDock } from './CanvasDock';
-import { ClassDialog, type DialogRequest } from './ClassDialog';
+import { ClassDialog, type DialogRequest, type Place } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
 import { EmptyCanvas } from './EmptyCanvas';
@@ -45,7 +45,6 @@ const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
 const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
 const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, height: n.height! });
 
-/** Deepest package frame containing `p`. */
 /** Why `attempt` (a core command tried on the current text) is refused, or null if it is not. */
 function refusal(attempt: () => unknown): string | null {
   try {
@@ -56,6 +55,15 @@ function refusal(attempt: () => unknown): string | null {
   }
 }
 
+/** Where a dialog places a new box once its size is known (see freeSpot), if it does. */
+const placeOf = (r: DialogRequest | NoteRequest) => (r.mode === 'create' ? r.place : undefined);
+
+/** Moves focus out of a text field (the source editor), so the canvas shortcuts work. */
+function blurEditor() {
+  if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
+}
+
+/** Deepest package frame containing `p`. */
 function frameAt(frames: PackageFrame[], p: XYPosition): PackageFrame | undefined {
   return frames
     .filter(({ rect: r }) => p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height)
@@ -322,9 +330,14 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   }, [runEdit]);
 
   // Arrow keys on a focused, selected node move the selection (xyflow does it). A burst of presses
-  // is written once the keys rest, as one undo step.
+  // is written once the keys rest, as one undo step, or sooner when something else needs the text
+  // to be current (undo, leaving the canvas or the document).
+  /** Set while a move by arrow keys is unwritten: the commit timer, or 0 while a key is down. */
   const nudge = useRef<number | undefined>(undefined);
-  const commitNudge = useCallback(() => {
+  const flushNudge = useCallback(() => {
+    if (nudge.current === undefined) return;
+    clearTimeout(nudge.current);
+    nudge.current = undefined;
     const m = modelRef.current;
     if (!m) return;
     const stored = new Map(m.elements.map((e) => [e.id, e.position ?? fallbackRef.current.get(e.id)]));
@@ -338,8 +351,12 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const onNudgeKey = (e: ReactKeyboardEvent) => {
     if (!e.key.startsWith('Arrow') || !(e.target as HTMLElement).closest('.react-flow__node')) return;
     clearTimeout(nudge.current);
-    if (e.type === 'keyup') nudge.current = window.setTimeout(commitNudge, 300);
+    nudge.current = e.type === 'keyup' ? window.setTimeout(flushNudge, 300) : 0;
   };
+  useEffect(() => {
+    window.addEventListener('hashchange', flushNudge); // the browser's back button
+    return () => window.removeEventListener('hashchange', flushNudge);
+  }, [flushNudge]);
 
   const selectPackage = useCallback((id: string | null) => {
     setSelectedPkg(id);
@@ -498,30 +515,33 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const select = useCallback((r: Range) => editor.current?.select(r), []);
   const showInSource = useCallback((r: Range) => { showPane(); select(r); }, [showPane, select]);
 
-  /** Opens the class dialog for a new element whose box gets its top-left at `anchor`. */
-  const createElement = useCallback((kind: ElementKind, pkg: string | null, anchor: [number, number]) => {
+  /** Opens the class dialog for a new element whose box gets its top-left at `anchor`, or at
+   *  `place` for its final size. */
+  const createElement = useCallback((kind: ElementKind, pkg: string | null, anchor: [number, number], place?: Place) => {
     setMenu(null);
-    setDialog({ mode: 'create', kind, pkg, anchor });
+    setDialog({ mode: 'create', kind, pkg, anchor, place });
   }, []);
   /** A new element's top-left when it is created at the point `at`. */
   const pointAnchor = (at: XYPosition): [number, number] => [Math.round(at.x - 60), Math.round(at.y - 15)];
 
   const canvasEl = useRef<HTMLElement>(null);
-  /** Where a new `size` box goes without an explicit point: beside element `beside` (by default
-   *  the one selected element), in its package, else nearest the middle of the view. Either way
-   *  clear of every element, empty package and frame of a package the box would not be in. */
-  const freeSpot = useCallback((size: Size, beside?: string): { pkg: string | null; anchor: [number, number] } | null => {
+  /** Where a new box goes without an explicit point: beside element `beside` (by default the one
+   *  selected element), in its package, else nearest the middle of the view. Either way clear of
+   *  every element, empty package and frame of a package the box would not be in. `place` gives
+   *  the top-left for a box size, so a dialog can place the box once its size is known. */
+  const freeSpot = useCallback((beside?: string): { pkg: string | null; place: Place } | null => {
     const selected = nodesRef.current.filter((n) => n.selected);
     const next = nodesRef.current.find((n) => n.id === (beside ?? (selected.length === 1 ? selected[0].id : undefined)));
-    let want: XYPosition, pkg: string | null;
+    let want: (size: Size) => XYPosition, pkg: string | null;
     if (next) {
-      want = { x: next.position.x + next.width! + 40, y: next.position.y };
+      const at = { x: next.position.x + next.width! + 40, y: next.position.y };
+      want = () => at;
       pkg = modelRef.current?.elements.find((e) => e.id === next.id)?.package ?? null;
     } else {
       const r = canvasEl.current?.getBoundingClientRect();
       if (!r) return null;
       const mid = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-      want = { x: mid.x - size.width / 2, y: mid.y - size.height / 2 };
+      want = (size) => ({ x: mid.x - size.width / 2, y: mid.y - size.height / 2 });
       pkg = frameAt(frames, mid)?.pkg.id ?? null;
     }
     const taken = [
@@ -529,15 +549,20 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       ...placeholdersRef.current.values(),
       ...frames.filter((f) => !(pkg && within(pkg, f.pkg.id))).map((f) => f.rect),
     ];
-    const p = freeSlot(want, size, taken);
-    return { pkg, anchor: [Math.round(p.x), Math.round(p.y)] };
+    return {
+      pkg,
+      place: (size) => {
+        const p = freeSlot(want(size), size, taken);
+        return [Math.round(p.x), Math.round(p.y)];
+      },
+    };
   }, [screenToFlowPosition, frames]);
 
   /** Creates at a right-clicked point, or in a free spot (see freeSpot). */
   const newElement = useCallback((kind: ElementKind, at: CanvasPoint | null) => {
     if (at) return createElement(kind, at.pkg, pointAnchor(at.point));
-    const spot = freeSpot(NEW_ELEMENT);
-    if (spot) createElement(kind, spot.pkg, spot.anchor);
+    const spot = freeSpot();
+    if (spot) createElement(kind, spot.pkg, spot.place(NEW_ELEMENT), spot.place);
   }, [createElement, freeSpot]);
 
   const openEditor = useCallback((id: string) => {
@@ -618,8 +643,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const newPackage = useCallback((at: CanvasPoint | null) => {
     if (at) return createPackage(at.pkg, [Math.round(at.point.x - EMPTY_PKG.width / 2), Math.round(at.point.y - EMPTY_PKG.height / 2)], []);
     // The spot is for the whole frame; the placeholder sits inside it, under the tab.
-    const spot = freeSpot({ width: EMPTY_PKG.width + 2 * PKG_PAD, height: EMPTY_PKG.height + 2 * PKG_PAD + PKG_TAB });
-    if (spot) createPackage(spot.pkg, [spot.anchor[0] + PKG_PAD, spot.anchor[1] + PKG_PAD + PKG_TAB], []);
+    const spot = freeSpot();
+    if (!spot) return;
+    const [x, y] = spot.place({ width: EMPTY_PKG.width + 2 * PKG_PAD, height: EMPTY_PKG.height + 2 * PKG_PAD + PKG_TAB });
+    createPackage(spot.pkg, [x + PKG_PAD, y + PKG_PAD + PKG_TAB], []);
   }, [createPackage, freeSpot]);
 
   useEffect(() => host.connect({
@@ -662,8 +689,13 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     }
   }, [openEditor, relationByKey]);
 
-  const saveDialog = useCallback((steps: Step[], selectId: string) => {
-    if (!runEdit(steps)) return false;
+  const saveDialog = useCallback((steps: Step[], selectId: string, place?: Place) => {
+    // A box placed in a free spot moves to the spot that fits its final size.
+    const placed: Step[] = place ? [...steps, (t) => {
+      const el = core.parse(t).elements.find((e) => e.id === selectId);
+      return el ? core.setPositions(t, { [selectId]: place(elementSize(el)) }) : [];
+    }] : steps;
+    if (!runEdit(placed)) return false;
     pendingSelect.current = selectId;
     setSelectedEdge(null);
     return true;
@@ -686,8 +718,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
    *  attached to, if any; see freeSpot). */
   const newNote = useCallback((at: CanvasPoint | null, attachTo?: string) => {
     setMenu(null);
-    const spot = at && !attachTo ? { pkg: at.pkg, anchor: [Math.round(at.point.x), Math.round(at.point.y)] as [number, number] } : freeSpot(NEW_ELEMENT, attachTo);
-    if (spot) setNoteDialog({ mode: 'create', pkg: spot.pkg, anchor: spot.anchor, attachTo });
+    if (at && !attachTo) return setNoteDialog({ mode: 'create', pkg: at.pkg, anchor: [Math.round(at.point.x), Math.round(at.point.y)] });
+    const spot = freeSpot(attachTo);
+    if (spot) setNoteDialog({ mode: 'create', pkg: spot.pkg, anchor: spot.place(NEW_ELEMENT), attachTo, place: spot.place });
   }, [freeSpot]);
 
   /** Action context for the current selection, or for an explicit target (set each render). */
@@ -733,7 +766,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       const hit = document.elementFromPoint(p.clientX, p.clientY);
       to = hit?.closest('.react-flow__node')?.getAttribute('data-id') ?? undefined;
       // Dropped on empty canvas (or a package frame): offer a new element there, connected.
+      // Not from a note: a note links to existing elements only.
       if (from && (!to || to.startsWith('pkg:')) && hit?.closest('.react-flow__pane, .react-flow__node-package')) {
+        if (elementById(from)?.kind === 'note') return;
         const at = screenToFlowPosition({ x: p.clientX, y: p.clientY });
         setQuick({
           from, relation: lastKind, pkg: frameAt(frames, at)?.pkg.id ?? null,
@@ -758,11 +793,16 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     setSelectedPkg(null);
     selectNode(id);
     select(el.range);
+    // Keys go to the canvas next, not to the source editor the palette was opened from.
+    const node = canvasEl.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+    if (node) node.focus({ preventScroll: true });
+    else blurEditor();
     const n = nodesRef.current.find((x) => x.id === id);
     if (n) centreOn(rectOf(n));
   }, [selectNode, select, centreOn]);
 
   const goToPackage = useCallback((id: string) => {
+    blurEditor(); // packages take no focus: the shortcuts then act on the selected package
     selectPackage(id);
     const frame = frames.find((f) => f.pkg.id === id);
     if (frame) centreOn(frame.rect);
@@ -782,8 +822,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
-    undo: () => editor.current?.undo(),
-    redo: () => editor.current?.redo(),
+    undo: () => { flushNudge(); editor.current?.undo(); },
+    redo: () => { flushNudge(); editor.current?.redo(); },
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
@@ -853,7 +893,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   return (
     <div className="app">
       <header className="toolbar">
-        <button className="back" onClick={() => host.showLibrary()} title="Back to the library">
+        <button className="back" onClick={() => { flushNudge(); host.showLibrary(); }} title="Back to the library">
           <BackIcon />
           Library
         </button>
@@ -863,8 +903,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           Source
         </button>
         <span className="toolbar-sep" />
-        <button className="icon" onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
-        <button className="icon" onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
+        <button className="icon" onClick={commands.undo} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
+        <button className="icon" onClick={commands.redo} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
         <span className="toolbar-sep" />
         <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon />Search <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
@@ -897,7 +937,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           )}
         </aside>
         <Splitter pane={pane} setPane={setPane} toggle={togglePane} />
-        <main className="canvas" ref={canvasEl} onKeyDown={onNudgeKey} onKeyUp={onNudgeKey}>
+        <main
+          className="canvas" ref={canvasEl} onKeyDown={onNudgeKey} onKeyUp={onNudgeKey}
+          onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) flushNudge(); }}
+        >
           <MarkerDefs />
           <InteractionContext value={interaction}>
             <ReactFlow
@@ -1021,10 +1064,16 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           />
         )}
         {noteDialog && model && (
-          <NoteDialog request={noteDialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setNoteDialog(null)} />
+          <NoteDialog
+            request={noteDialog} model={model} getText={getText} onClose={() => setNoteDialog(null)}
+            onSave={(steps, id) => saveDialog(steps, id, placeOf(noteDialog))}
+          />
         )}
         {dialog && model && (
-          <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
+          <ClassDialog
+            request={dialog} model={model} getText={getText} onClose={() => setDialog(null)}
+            onSave={(steps, id) => saveDialog(steps, id, placeOf(dialog))}
+          />
         )}
         {packageDialog && model && (
           <PackageDialog request={packageDialog} model={model} getText={getText} onSave={savePackageDialog} onClose={() => setPackageDialog(null)} />

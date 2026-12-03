@@ -95,7 +95,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
   const wrapping = isEnabled(wrap, context);
 
   return (
-    <div className="canvas-dock" role="toolbar" aria-label="Create">
+    <div className="canvas-dock" role="toolbar" aria-label="Create" data-canvas-control>
       {COMMON_KINDS.map(kindButton)}
       {recent && kindButton(recent)}
       <div

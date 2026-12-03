@@ -11,13 +11,21 @@ test('dragging a class stores its position as one layout line', async ({ page })
   expect(text.endsWith(`\n@enduml\n`)).toBe(true);
 });
 
-test('arrow keys move the selected class, one undo step per burst of presses', async ({ page }) => {
+test('arrow keys move the selected class, one undo step per burst of presses; undo right after a press undoes that press', async ({ page }) => {
   await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 300 0\n@enduml\n");
   const h = await header(page, 'A');
   await page.mouse.click(h.x, h.y);
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
   await expectSource(page, "' @pos A 15 0\n");
   await page.keyboard.press('Shift+ArrowDown');
+  await expectSource(page, "' @pos A 15 20\n");
+  // Undone before the burst is written: the press is written first, then undone, and redo restores it.
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, "' @pos A 15 20\n");
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expectSource(page, "' @pos A 10 20\n");
+  await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, "' @pos A 15 20\n");
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, "' @pos A 15 0\n");
@@ -93,15 +101,15 @@ test('dragging from a handle onto another class adds a relation and selects it',
   await expect(page.locator('.edge-toolbar')).toBeVisible();
 });
 
-test('dropping a connection on empty canvas names a new element; Enter adds it and the relation as one undo step, Escape adds nothing', async ({ page }) => {
+test('dropping a connection on empty canvas names a new element; Enter or Create adds it and the relation as one undo step, Escape adds nothing; the popover stays on screen', async ({ page }) => {
   await open(page);
   const before = await source(page);
   const fromId = `${P}.gateway.TerminalBerthService`;
   const quick = page.getByRole('dialog', { name: 'New element connected from TerminalBerthService' });
-  const connectToEmpty = async () => {
+  const connectToEmpty = async (at?: { x: number; y: number }) => {
     await node(page, fromId).hover();
     const start = await center(node(page, fromId).locator('.react-flow__handle-bottom'));
-    const end = await emptyCanvas(page);
+    const end = at ?? await emptyCanvas(page);
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(end.x, end.y, { steps: 12 });
@@ -132,6 +140,30 @@ test('dropping a connection on empty canvas names a new element; Enter adds it a
 
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => source(page)).toBe(before);
+
+  // Dropped by the bottom-right corner: on screen with the error line shown and after a resize.
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const corner = await page.evaluate(() => {
+    const b = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+    for (let d = 24; d < 400; d += 8) {
+      if (document.elementFromPoint(b.right - d, b.bottom - d)?.classList.contains('react-flow__pane')) return { x: b.right - d, y: b.bottom - d };
+    }
+    throw new Error('no empty corner');
+  });
+  const onScreen = async () => {
+    const q = (await quick.boundingBox())!, v = page.viewportSize()!;
+    return q.x >= 0 && q.y >= 0 && q.x + q.width <= v.width && q.y + q.height <= v.height;
+  };
+  await connectToEmpty(corner);
+  await page.keyboard.type('Berth one'); // as typed: the core says why spaces are refused
+  await expect(quick.getByRole('alert')).toContainText('`Berth one` is not a valid name');
+  expect(await onScreen()).toBe(true);
+  await page.setViewportSize({ width: 900, height: 560 });
+  await expect.poll(onScreen).toBe(true);
+  await quick.getByLabel('Name').fill(' Berth ');
+  await quick.getByRole('button', { name: 'Create' }).click();
+  await expect(quick).toHaveCount(0);
+  await expectSource(page, 'class Berth\n', 'TerminalBerthService --> Berth\n');
 });
 
 test('double-clicking empty canvas starts a new class', async ({ page }) => {

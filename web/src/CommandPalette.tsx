@@ -1,9 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { actionsFor, hintOf, isEnabled, labelOf, matchesKey, type ActionContext } from './actions';
+import { actionsFor, connectTargets, hintOf, isEnabled, labelOf, matchesKey, type ActionContext } from './actions';
 import { shortName } from './EditorDialog';
 import { fuzzyMatch } from './fuzzy';
 import { KindIcon, SearchIcon, type IconKind } from './icons';
-import type { Model } from './model';
+import type { Element } from './model';
 import { TextInput } from './TextInput';
 
 interface Item {
@@ -23,10 +23,10 @@ interface Entry extends Item {
   indices: number[];
 }
 
-/** The diagram's elements (but `except`) as entries of `group`; a note is named by the first
- *  line of its text. The package is the detail, so same-named classes are told apart. */
-function elementItems(model: Model | null, group: string, run: (id: string) => void, except?: string): Item[] {
-  return (model?.elements ?? []).filter((el) => el.id !== except).map((el) => ({
+/** Elements as entries of `group`; a note is named by the first line of its text. The package
+ *  is the detail, so same-named classes are told apart. */
+function elementItems(elements: Element[], group: string, run: (id: string) => void): Item[] {
+  return elements.map((el) => ({
     key: `el:${el.id}`,
     group,
     label: el.kind === 'note' ? (el.text ?? '').trim().split('\n')[0] || 'Note' : el.name,
@@ -53,7 +53,7 @@ export function CommandPalette({ context, connectFrom, onClose }: { context: Act
   const all = useMemo((): Item[] => {
     const { model, app } = context;
     if (connectFrom !== undefined) {
-      return elementItems(model, `Connect ${shortName(connectFrom)} to`, (to) => app.connect(connectFrom, to), connectFrom);
+      return elementItems(connectTargets(model, connectFrom), `Connect ${shortName(connectFrom)} to`, (to) => app.connect(connectFrom, to));
     }
     const actions = actionsFor(context)
       .filter((a) => a.id !== 'palette.open' && isEnabled(a, context))
@@ -63,7 +63,7 @@ export function CommandPalette({ context, connectFrom, onClose }: { context: Act
     const packages = (model?.packages ?? []).map((p): Item => ({
       key: `pkg:${p.id}`, group: 'Go to', label: p.name, detail: p.parent ?? undefined, icon: 'package', run: () => app.goToPackage(p.id),
     }));
-    return [...actions, ...elementItems(model, 'Go to', app.goToElement), ...packages];
+    return [...actions, ...elementItems(model?.elements ?? [], 'Go to', app.goToElement), ...packages];
   }, [context, connectFrom]);
 
   const searching = query.trim() !== '';
