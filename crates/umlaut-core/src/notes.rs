@@ -376,10 +376,10 @@ pub fn add_note(
 ) -> Result<NoteEdit, EditError> {
     let model = analyze(src);
     validate(&model, spec, None)?;
-    if let Some(a) = &spec.alias {
-        if model.elements.iter().any(|e| short_name(&e.id) == a) {
-            return err(format!("`{a}` is already used"));
-        }
+    if let Some(a) = &spec.alias
+        && model.elements.iter().any(|e| short_name(&e.id) == a)
+    {
+        return err(format!("`{a}` is already used"));
     }
     let (text, start) = match &spec.attach {
         Some(att) => insert_attached(src, spec, att)?,
@@ -441,10 +441,11 @@ pub fn update_note(src: &str, id: &str, spec: &NoteSpec) -> Result<NoteEdit, Edi
         (None, None, Some(a)) => Some(a.clone()),
         (None, None, None) => Some(fresh_alias(&model)),
     };
-    if let Some(a) = &alias {
-        if Some(a) != old_alias.as_ref() && model.elements.iter().any(|e| short_name(&e.id) == a) {
-            return err(format!("`{a}` is already used"));
-        }
+    if let Some(a) = &alias
+        && Some(a) != old_alias.as_ref()
+        && model.elements.iter().any(|e| short_name(&e.id) == a)
+    {
+        return err(format!("`{a}` is already used"));
     }
     // 1. Links that go away, and a check that nothing else still refers to a vanishing alias.
     let dropped: Vec<Range> = link_relations(&model, id)
@@ -528,11 +529,11 @@ pub fn update_note(src: &str, id: &str, spec: &NoteSpec) -> Result<NoteEdit, Edi
     // 3. A new alias for a named note renames it everywhere.
     let mut text = text;
     let mut new_id = mid_id.clone();
-    if let (Some(a), Some(old)) = (&alias, &old_alias) {
-        if a != old {
-            text = apply(&text, &rename_element(&text, &mid_id, a)?);
-            new_id = join(parent_of(&mid_id).unwrap_or(""), a);
-        }
+    if let (Some(a), Some(old)) = (&alias, &old_alias)
+        && a != old
+    {
+        text = apply(&text, &rename_element(&text, &mid_id, a)?);
+        new_id = join(parent_of(&mid_id).unwrap_or(""), a);
     }
     // 4. New links, then layout lines: the note's own, and shifted anonymous notes.
     let text = add_links(text, new_start, &spec.links)?;
