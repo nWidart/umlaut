@@ -12,6 +12,7 @@ import { NoteDialog, type NoteRequest } from './NoteDialog';
 import { PackageDialog, commonPackage, within, type PackageDialogRequest } from './PackageDialog';
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
+import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
 import { MarkerDefs, edgeTypes, type RelationEdge } from './edges';
@@ -22,6 +23,7 @@ import type { Element, ElementKind, Model, Package, Range, RelationKind } from '
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes } from './routing';
 import { Splitter, useSourcePane } from './Splitter';
+import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, sequence, type Step } from './textEdits';
 
 type Positions = Map<string, [number, number]>;
@@ -61,7 +63,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [dialog, setDialog] = useState<DialogRequest | null>(null);
-  const [relationDialog, setRelationDialog] = useState<number | null>(null);
+  const [relationDialog, setRelationDialog] = useState<string | null>(null);
   const [noteDialog, setNoteDialog] = useState<NoteRequest | null>(null);
   const [packageDialog, setPackageDialog] = useState<PackageDialogRequest | null>(null);
   const [selectedPkg, setSelectedPkg] = useState<string | null>(null);
@@ -92,26 +94,35 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
     toastTimer.current = window.setTimeout(() => setToast(null), 4000);
   }, []);
 
+  /** Stable relation keys, following every change to the text (see relationIds.ts). */
+  const relationIds = useRef(new RelationIds()).current;
+  const parse = useCallback((text: string) => {
+    const m = core.parse(text);
+    relationIds.assign(m.relations, text);
+    return m;
+  }, [relationIds]);
+
   const reparse = useCallback((text: string) => {
     if (!ready) return;
     try {
-      setModel(core.parse(text));
+      setModel(parse(text));
       setParseError(null);
     } catch (e) {
       setParseError(e instanceof Error ? e.message : String(e)); // keep the last good model on screen
     }
-  }, [ready]);
+  }, [ready, parse]);
 
   useEffect(() => {
     core.loadCore().then(() => setReady(true), (e) => showToast(`Failed to load core: ${e}`));
   }, [showToast]);
   useEffect(() => { if (ready && editor.current) reparse(editor.current.getText()); }, [ready, reparse]);
 
-  const onTextChange = useCallback((text: string) => {
+  const onTextChange = useCallback((text: string, changes: ChangeDesc) => {
+    relationIds.map(changes);
     host.textChanged(text);
     clearTimeout(pending.current);
     pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
-  }, [host, reparse]);
+  }, [host, reparse, relationIds]);
 
   /** Runs core commands on the live text as one undoable edit and re-parses immediately.
    *  Returns the new model, or null when a command refused (the reason is shown as a toast). */
@@ -122,7 +133,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
       editor.current.applyEdits(batches);
       clearTimeout(pending.current);
       pending.current = undefined;
-      const m = core.parse(text);
+      const m = parse(text);
       setModel(m);
       setParseError(null);
       return m;
@@ -130,7 +141,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
       showToast(e instanceof Error ? e.message : String(e));
       return null;
     }
-  }, [ready, showToast]);
+  }, [ready, showToast, parse]);
 
   // ELK places elements that have no "' @pos" line yet.
   useEffect(() => {
@@ -226,11 +237,11 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
   const routes = useMemo(() => {
     const rects = new Map<string, Rect>(elementNodes.map((n) => [n.id, rectOf(n)]));
     const pkgs = { tabs: frames.map(tabRect), frames: frames.map((f) => f.rect) };
-    return computeRoutes(rects, visibleRelations.map((r) => ({ key: `r${r.index}`, from: r.from, to: r.to })), pkgs);
+    return computeRoutes(rects, visibleRelations.map((r) => ({ key: r.key, from: r.from, to: r.to })), pkgs);
   }, [elementNodes, visibleRelations, frames]);
 
   const edges = useMemo((): RelationEdge[] => visibleRelations.map((rel) => {
-    const id = `r${rel.index}`;
+    const id = rel.key;
     const highlight = hovered !== null && (rel.from === hovered || rel.to === hovered);
     return {
       id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
@@ -258,7 +269,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
       .sort((a, b) => a.range.end - a.range.start - (b.range.end - b.range.start))[0];
     const rel = el ? undefined : m.relations.find((r) => inside(r.range));
     selectNode(el?.id ?? null);
-    setSelectedEdge(rel ? `r${rel.index}` : null);
+    setSelectedEdge(rel ? rel.key : null);
   }, [selectNode]);
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
@@ -505,20 +516,29 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
     w.__umlaut = {
       getText,
       setText: (text: string) => editor.current?.applyEdits([[{ start: 0, end: getText().length, insert: text }]]),
+      // One edit, like typing in the source pane (UTF-16 offsets).
+      edit: (start: number, end: number, insert: string) => editor.current?.applyEdits([[{ start, end, insert }]]),
       ready: () => ready && modelRef.current !== null,
       model: () => modelRef.current,
     };
   }, [getText, ready]);
 
   // Relation statements open the relation editor; extends/implements clauses are edited on the class.
-  const openRelationEditor = useCallback((index: number) => {
-    const rel = modelRef.current?.relations[index];
+  const relationByKey = useCallback((key: string) => modelRef.current?.relations.find((r) => r.key === key), []);
+  /** How the core addresses relation `key` in the current text. */
+  const relationRef = useCallback((key: string): RelationRef | null => {
+    const rel = relationByKey(key);
+    return rel ? relationIds.ref(rel) : null;
+  }, [relationByKey, relationIds]);
+
+  const openRelationEditor = useCallback((key: string) => {
+    const rel = relationByKey(key);
     if (!rel) return;
     setMenu(null);
-    if (rel.editable) setRelationDialog(index);
+    if (rel.editable) setRelationDialog(key);
     else if (rel.arrow === 'extends' || rel.arrow === 'implements') openEditor(rel.from);
     else openEditor(rel.from); // a note's `of` attachment: edit the note
-  }, [openEditor]);
+  }, [openEditor, relationByKey]);
 
   const saveDialog = useCallback((steps: Step[], selectId: string) => {
     if (!runEdit(steps)) return false;
@@ -569,20 +589,22 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
       const el = elementById(id);
       if (el) setMenu({ x, y, title: 'Kind', items: buildMenu(MENUS.classKind, contextFor.current({ elements: [el], relation: null })) });
     },
-    setRelationKind: (index, kind) => {
-      if (runEdit((t) => core.setRelationKind(t, index, kind))) setLastKind(kind);
+    setRelationKind: (key, kind) => {
+      const ref = relationRef(key);
+      if (ref && runEdit((t) => core.setRelationKind(t, ref, kind))) setLastKind(kind);
     },
-    swapRelation: (index) => {
-      const r = modelRef.current?.relations[index];
-      if (!r) return;
-      runEdit((t) => core.updateRelation(t, index, {
+    swapRelation: (key) => {
+      const r = relationByKey(key), ref = relationRef(key);
+      if (!r || !ref) return;
+      runEdit((t) => core.updateRelation(t, ref, {
         from: r.to, to: r.from, kind: r.kind, label: r.label, fromCard: r.toCard, toCard: r.fromCard, direction: r.direction,
       }));
     },
-    deleteRelation: (index) => {
-      if (runEdit((t) => core.deleteRelation(t, index))) setSelectedEdge(null);
+    deleteRelation: (key) => {
+      const ref = relationRef(key);
+      if (ref && runEdit((t) => core.deleteRelation(t, ref))) setSelectedEdge(null);
     },
-  }), [openEditor, openRelationEditor, runEdit]);
+  }), [openEditor, openRelationEditor, runEdit, relationByKey, relationRef]);
 
   const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
     const from = state.fromNode?.id;
@@ -595,13 +617,13 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
     const m = runEdit((text) => core.addRelation(text, from, to, lastKind));
     // Select the new relation so its type is one click (or key) away.
     const rel = m?.relations.filter((r) => r.from === from && r.to === to).at(-1);
-    if (rel) selectEdge(`r${rel.index}`);
+    if (rel) selectEdge(rel.key);
   }, [runEdit, lastKind, selectEdge]);
 
   const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
   const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
 
-  const selectedRel = selectedEdge ? model?.relations[Number(selectedEdge.slice(1))] : undefined;
+  const selectedRel = selectedEdge ? model?.relations.find((r) => r.key === selectedEdge) : undefined;
   const commands: AppCommands = {
     ...interaction,
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit,
@@ -776,7 +798,7 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
                 selectEdge(edge.id);
                 setMenu({ x: e.clientX, y: e.clientY, title: 'Relation', items: buildMenu(MENUS.relation, contextFor.current({ elements: [], relation: rel, package: null })) });
               }}
-              onEdgeDoubleClick={(_, edge) => openRelationEditor((edge as RelationEdge).data!.rel.index)}
+              onEdgeDoubleClick={(_, edge) => openRelationEditor((edge as RelationEdge).data!.rel.key)}
               onConnectEnd={onConnectEnd}
               onDoubleClick={onDoubleClick}
               connectionMode={ConnectionMode.Loose}
@@ -809,9 +831,10 @@ function Workspace({ host, initial }: { host: Host; initial: string }) {
       >
         {relationDialog !== null && model && (
           <RelationDialog
-            index={relationDialog}
+            relationKey={relationDialog}
             model={model}
             getText={getText}
+            getRef={() => relationRef(relationDialog)}
             onSave={(steps) => runEdit(steps) !== null}
             onClose={() => setRelationDialog(null)}
           />

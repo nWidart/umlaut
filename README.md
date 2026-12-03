@@ -16,7 +16,10 @@ fixtures/          sample diagrams, also used by the conformance tests
 scripts/           build-wasm.sh
 ```
 
-The JSON contract between core and canvas is `web/src/model.ts`.
+The JSON contract between core and canvas is `web/src/model.ts`. Relations are addressed by where their
+text starts plus their two ends (`RelationRef`), never by their position in the model; the web
+app keeps a stable key per relation by mapping that anchor through every change to the text
+(`web/src/relationIds.ts`).
 
 ## Run
 

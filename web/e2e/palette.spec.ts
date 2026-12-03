@@ -1,4 +1,4 @@
-import { edgePoint, expect, expectNotInSource, expectSource, node, open, P, relationIndex, test } from './helpers';
+import { edgePoint, expect, expectNotInSource, expectSource, node, open, P, relationKey, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 const palette = (page: Page) => page.locator('dialog.palette[open]');
@@ -72,7 +72,7 @@ test('with a class selected, its actions appear and run on it', async ({ page })
 
 test('with a relation selected, its actions appear and change it', async ({ page }) => {
   await open(page);
-  const p = await edgePoint(page, await relationIndex(page, 'BookRepository', 'BookService'));
+  const p = await edgePoint(page, await relationKey(page, 'BookRepository', 'BookService'));
   await page.mouse.click(p.x, p.y);
   await expect(page.locator('.edge-toolbar')).toBeVisible();
   await openPalette(page);

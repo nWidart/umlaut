@@ -25,6 +25,7 @@ export const P = 'org.example.library.lending';
 interface Hook {
   getText(): string;
   setText(text: string): void;
+  edit(start: number, end: number, insert: string): void;
   ready(): boolean;
   model(): Model | null;
 }
@@ -43,14 +44,17 @@ export async function open(page: Page, source?: string) {
     await expect.poll(() => page.evaluate(() => window.__umlaut.model()?.elements.length ?? 0)).toBeGreaterThan(0);
   }
   await expect(page.locator('.react-flow__node-element').first()).toBeVisible();
-  // The first layout and fit-to-view settle over a few frames; wait until the view stops moving.
-  let last = '';
+  // The view was fitted to whichever diagram drew first (the sample may still be laying out
+  // when `source` replaces it); fit the diagram under test, so points measured now stay valid.
+  if (source !== undefined) await page.getByRole('button', { name: 'Fit', exact: true }).click();
+  // Layout and fit-to-view settle over a few frames; wait until the view stops moving.
+  let last = '', same = 0;
   await expect
     .poll(async () => {
-      const now = await page.locator('.react-flow__viewport').getAttribute('style');
-      const stable = now === last;
-      last = now ?? '';
-      return stable;
+      const now = (await page.locator('.react-flow__viewport').getAttribute('style')) ?? '';
+      same = now === last ? same + 1 : 0;
+      last = now;
+      return same >= 2;
     }, { intervals: [100] })
     .toBe(true);
 }
@@ -71,23 +75,23 @@ export const frame = (page: Page, pkg: string) => page.locator(`.react-flow__nod
 export const dialog = (page: Page) => page.locator('dialog[open]');
 export const menu = (page: Page) => page.locator('.ctx-menu').first();
 
-/** Index of the relation written between two elements (ids matched by suffix). */
-export function relationIndex(page: Page, from: string, to: string) {
+/** Stable key of the relation written between two elements (ids matched by suffix). */
+export function relationKey(page: Page, from: string, to: string) {
   return page.evaluate(([f, t]) => {
     const r = window.__umlaut.model()!.relations.find((x) => x.from.endsWith(f) && x.to.endsWith(t));
     if (!r) throw new Error(`no relation ${f} -> ${t}`);
-    return r.index;
+    return r.key;
   }, [from, to] as const);
 }
 
 /** Screen point halfway along a relation's drawn path. */
-export function edgePoint(page: Page, index: number) {
+export function edgePoint(page: Page, key: string) {
   return page.evaluate((i) => {
-    const path = document.querySelector<SVGPathElement>(`.react-flow__edge[data-id="r${i}"] path.react-flow__edge-path`)!;
+    const path = document.querySelector<SVGPathElement>(`.react-flow__edge[data-id="${i}"] path.react-flow__edge-path`)!;
     const p = path.getPointAtLength(path.getTotalLength() / 2);
     const m = path.getScreenCTM()!;
     return { x: p.x * m.a + m.e, y: p.y * m.d + m.f };
-  }, index);
+  }, key);
 }
 
 export async function center(locator: Locator) {
@@ -134,10 +138,22 @@ export function emptyPointIn(page: Page, pkg: string) {
   }, pkg);
 }
 
-/** Empty canvas near the top-left corner, outside every package frame. */
-export async function emptyCanvas(page: Page) {
-  const b = (await page.locator('.react-flow__pane').boundingBox())!;
-  return { x: b.x + 24, y: b.y + 24 };
+/** Empty canvas outside every package frame, nearest the top-left corner (where the view
+ *  puts things depends on when the first fit happened, so look rather than assume). */
+export function emptyCanvas(page: Page) {
+  return page.evaluate(() => {
+    const b = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+    const free = (x: number, y: number) => {
+      const hit = document.elementFromPoint(x, y);
+      return !!hit?.classList.contains('react-flow__pane');
+    };
+    for (let d = 24; d < Math.min(b.width, b.height) - 24; d += 12) {
+      for (const [x, y] of [[b.left + d, b.top + 24], [b.left + 24, b.top + d], [b.left + d, b.top + d]]) {
+        if ([[0, 0], [10, 0], [0, 10], [-10, 0], [0, -10]].every(([dx, dy]) => free(x + dx, y + dy))) return { x, y };
+      }
+    }
+    throw new Error('no empty canvas');
+  });
 }
 
 export async function openClassEditor(page: Page, id: string) {

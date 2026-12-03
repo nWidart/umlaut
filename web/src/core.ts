@@ -1,6 +1,7 @@
 // Thin typed wrapper over the wasm core. The generated package lives in ./wasm (built by scripts/build-wasm.sh).
 import init, * as wasm from './wasm/umlaut_wasm.js';
 import type { ElementKind, Model, RelationKind, TextEdit } from './model';
+import type { RelationRef } from './relationIds';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -13,8 +14,8 @@ export const parse = (text: string): Model => JSON.parse(wasm.parse(text));
 export const setPositions = (text: string, positions: Record<string, [number, number]>): TextEdit[] =>
   JSON.parse(wasm.set_positions(text, JSON.stringify(positions)));
 
-export const setRelationKind = (text: string, index: number, kind: RelationKind): TextEdit[] =>
-  JSON.parse(wasm.set_relation_kind(text, index, kind));
+export const setRelationKind = (text: string, rel: RelationRef, kind: RelationKind): TextEdit[] =>
+  JSON.parse(wasm.set_relation_kind(text, JSON.stringify(rel), kind));
 
 export const addRelation = (text: string, from: string, to: string, kind: RelationKind): TextEdit[] =>
   JSON.parse(wasm.add_relation(text, from, to, kind));
@@ -31,7 +32,7 @@ export const addElement = (text: string, pkg: string | null, kind: ElementKind, 
 
 export const deleteElement = (text: string, id: string) => edits(wasm.delete_element(text, id));
 
-export const deleteRelation = (text: string, index: number) => edits(wasm.delete_relation(text, index));
+export const deleteRelation = (text: string, rel: RelationRef) => edits(wasm.delete_relation(text, JSON.stringify(rel)));
 
 /** Empty text deletes the member. */
 export const setMember = (text: string, id: string, index: number, member: string) => edits(wasm.set_member(text, id, index, member));
@@ -75,8 +76,8 @@ export interface RelationPatch {
   direction: 'up' | 'down' | 'left' | 'right' | null;
 }
 
-export const updateRelation = (text: string, index: number, patch: RelationPatch) =>
-  edits(wasm.update_relation(text, index, JSON.stringify(patch)));
+export const updateRelation = (text: string, rel: RelationRef, patch: RelationPatch) =>
+  edits(wasm.update_relation(text, JSON.stringify(rel), JSON.stringify(patch)));
 
 /** The arrow written for `kind`, keeping the existing arrow's head side, length and hints. */
 export const rewriteArrow = (arrow: string, kind: RelationKind): string => wasm.rewrite_arrow(arrow, kind);

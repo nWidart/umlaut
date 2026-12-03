@@ -11,6 +11,17 @@ export function applyEdits(text: string, edits: TextEdit[]): string {
   return out + text.slice(at);
 }
 
+/** Where `pos` ends up after `edits` (sorted, on the same text); a position inside a replaced
+ *  range moves to the start of the replacement. */
+export function mapOffset(edits: TextEdit[], pos: number): number {
+  let shift = 0;
+  for (const e of edits) {
+    if (e.end <= pos && e.start < pos) shift += e.insert.length - (e.end - e.start);
+    else if (e.start < pos) return e.start + shift;
+  }
+  return pos + shift;
+}
+
 export type Step = (text: string) => TextEdit[];
 
 /** Runs core commands one after another, each on the result of the previous one. */

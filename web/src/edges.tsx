@@ -30,7 +30,7 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
             key={k}
             className={k === rel.kind ? 'active' : ''}
             title={`${kindLabel(k)} (${i + 1})`}
-            onClick={() => setRelationKind(rel.index, k)}
+            onClick={() => setRelationKind(rel.key, k)}
           >
             {core.rewriteArrow(rel.arrow, k)}
           </button>
@@ -41,11 +41,11 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
         </span>
       )}
       {rel.editable && (
-        <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.index)}>⇄</button>
+        <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}>⇄</button>
       )}
-      <button title={rel.arrow === 'of' ? 'Edit note… (↵)' : 'Edit… (↵)'} onClick={() => openRelationEditor(rel.index)}>⋯</button>
+      <button title={rel.arrow === 'of' ? 'Edit note… (↵)' : 'Edit… (↵)'} onClick={() => openRelationEditor(rel.key)}>⋯</button>
       {rel.arrow !== 'of' && (
-        <button className="danger" title="Delete (⌫)" onClick={() => deleteRelation(rel.index)}>✕</button>
+        <button className="danger" title="Delete (⌫)" onClick={() => deleteRelation(rel.key)}>✕</button>
       )}
     </div>
   );

@@ -128,7 +128,7 @@ const relationKindActions = EDITABLE_KINDS.map((kind, i): Action => ({
   keys: [String(i + 1)],
   checked: (c) => c.relation?.kind === kind,
   enabled: (c) => !!c.relation?.editable && c.relation.kind !== kind,
-  run: (c) => c.app.setRelationKind(c.relation!.index, kind),
+  run: (c) => c.app.setRelationKind(c.relation!.key, kind),
 }));
 
 const moveToActions = (c: ActionContext): Action[] => {
@@ -177,13 +177,13 @@ export const ACTIONS: ActionSource[] = [
     id: 'relation.edit', group: 'Relation', keys: ['Enter', 'F2'],
     label: (c) => (c.relation?.arrow === 'of' ? 'Edit note…' : 'Edit…'),
     enabled: (c) => !!c.relation,
-    run: (c) => c.app.openRelationEditor(c.relation!.index),
+    run: (c) => c.app.openRelationEditor(c.relation!.key),
   },
   ...relationKindActions,
   {
     id: 'relation.swap', group: 'Relation', label: 'Swap ends',
     enabled: (c) => !!c.relation?.editable,
-    run: (c) => c.app.swapRelation(c.relation!.index),
+    run: (c) => c.app.swapRelation(c.relation!.key),
   },
   {
     id: 'relation.showInSource', group: 'Relation', label: 'Show in source',
@@ -193,7 +193,7 @@ export const ACTIONS: ActionSource[] = [
   {
     id: 'relation.delete', group: 'Relation', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
     enabled: (c) => !!c.relation && c.relation.arrow !== 'of',
-    run: (c) => c.app.deleteRelation(c.relation!.index),
+    run: (c) => c.app.deleteRelation(c.relation!.key),
   },
 
   // Note actions come before class ones: with a note selected, its Enter / ⌫ win.

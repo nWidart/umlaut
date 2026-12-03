@@ -1,15 +1,16 @@
 import { createContext, useContext } from 'react';
 import type { RelationKind } from './model';
 
-/** Canvas actions available to node and edge components. */
+/** Canvas actions available to node and edge components. Relations are named by their stable
+ *  key (`Relation.key`), not their position in the model. */
 export interface Interaction {
   openEditor(id: string): void;
-  openRelationEditor(index: number): void;
+  openRelationEditor(key: string): void;
   openKindMenu(id: string, x: number, y: number): void;
-  setRelationKind(index: number, kind: RelationKind): void;
-  deleteRelation(index: number): void;
+  setRelationKind(key: string, kind: RelationKind): void;
+  deleteRelation(key: string): void;
   /** Exchanges the two ends, reversing what the relation means. */
-  swapRelation(index: number): void;
+  swapRelation(key: string): void;
 }
 
 export const InteractionContext = createContext<Interaction | null>(null);

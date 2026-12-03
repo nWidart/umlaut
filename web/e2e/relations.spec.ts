@@ -1,11 +1,11 @@
-import { dialog, edgePoint, expect, expectNotInSource, expectSource, open, P, relationIndex, source, test } from './helpers';
+import { dialog, edgePoint, expect, expectNotInSource, expectSource, open, P, relationKey, source, test } from './helpers';
 
 async function selectEdge(page: import('@playwright/test').Page, from: string, to: string) {
-  const index = await relationIndex(page, from, to);
-  const p = await edgePoint(page, index);
+  const key = await relationKey(page, from, to);
+  const p = await edgePoint(page, key);
   await page.mouse.click(p.x, p.y);
   await expect(page.locator('.edge-toolbar')).toBeVisible();
-  return index;
+  return key;
 }
 
 test('the toolbar shows arrows as they will be written and changes the type', async ({ page }) => {
@@ -44,8 +44,8 @@ test('Backspace deletes the selected relation', async ({ page }) => {
 
 test('the relation editor sets type, cardinalities, label and direction', async ({ page }) => {
   await open(page);
-  const index = await relationIndex(page, 'BookRepository', 'BookService');
-  const p = await edgePoint(page, index);
+  const key = await relationKey(page, 'BookRepository', 'BookService');
+  const p = await edgePoint(page, key);
   await page.mouse.dblclick(p.x, p.y);
   const d = dialog(page);
   await expect(d.locator('.meaning')).toHaveText('BookService navigates to BookRepository');
@@ -65,8 +65,8 @@ test('the relation editor sets type, cardinalities, label and direction', async 
 
 test('a relation declared on the class opens the class editor', async ({ page }) => {
   await open(page);
-  const index = await relationIndex(page, 'entity.Book', 'LibraryItem');
-  const p = await edgePoint(page, index);
+  const key = await relationKey(page, 'entity.Book', 'LibraryItem');
+  const p = await edgePoint(page, key);
   await page.mouse.dblclick(p.x, p.y);
   await expect(page.locator('dialog[open] h1')).toHaveText('Edit Book');
   await expect(dialog(page).locator('.chip')).toHaveText(['LibraryItem✕']);
@@ -74,8 +74,8 @@ test('a relation declared on the class opens the class editor', async ({ page })
 
 test('the relation menu lists every type by name', async ({ page }) => {
   await open(page);
-  const index = await relationIndex(page, 'BookRepository', 'BookService');
-  const p = await edgePoint(page, index);
+  const key = await relationKey(page, 'BookRepository', 'BookService');
+  const p = await edgePoint(page, key);
   await page.mouse.click(p.x, p.y, { button: 'right' });
   const items = page.locator('.ctx-menu .ctx-item');
   await expect(items.filter({ hasText: 'composition' })).toBeVisible();
@@ -83,4 +83,23 @@ test('the relation menu lists every type by name', async ({ page }) => {
   await expectSource(page, `            BookRepository o-- BookService\n`);
   expect(await source(page)).toContain(`package "${'repository'}"`);
   void P;
+});
+
+test('a selected relation stays the same relation when the source changes around it', async ({ page }) => {
+  await open(page);
+  const key = await relationKey(page, 'BookRepository', 'BookService');
+  await selectEdge(page, 'BookRepository', 'BookService');
+  // A relation typed in the source pane above it shifts every relation after it in the model.
+  await page.evaluate(() => {
+    const text = window.__umlaut.getText();
+    const at = text.indexOf('            BookRepository <-- BookService');
+    window.__umlaut.edit(at, at, '            MagazineRepository ..> BookService\n');
+  });
+  // Once the canvas has caught up with the text (the new relation is in the model):
+  await expect.poll(() => relationKey(page, 'MagazineRepository', 'BookService').catch(() => null)).not.toBeNull();
+  expect(await relationKey(page, 'BookRepository', 'BookService')).toBe(key);
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveClass(/selected/);
+  // Keys act on the relation that was selected, not on whatever now sits at its old index.
+  await page.keyboard.press('3');
+  await expectSource(page, 'MagazineRepository ..> BookService\n            BookRepository *-- BookService');
 });

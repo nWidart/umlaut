@@ -52,7 +52,9 @@ export const EDITABLE_KINDS: RelationKind[] = [
 ];
 
 export interface Relation {
-  index: number; // position in Model.relations; pass to edit APIs
+  index: number; // position in Model.relations (shifts when relations are added or removed)
+  /** Stable identity assigned by the web app (relationIds.ts); survives edits elsewhere. */
+  key: string;
   from: string; // element id written on the left in the source
   to: string; // element id written on the right
   kind: RelationKind;

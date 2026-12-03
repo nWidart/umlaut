@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
-import { ChangeSet } from '@codemirror/state';
+import { ChangeSet, type ChangeDesc } from '@codemirror/state';
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import type { Range, TextEdit } from './model';
 
@@ -17,7 +17,8 @@ export interface EditorHandle {
 interface Props {
   ref: Ref<EditorHandle>;
   initial: string;
-  onChange(text: string): void;
+  /** After every change to the text, with what changed (to map positions through it). */
+  onChange(text: string, changes: ChangeDesc): void;
   /** Cursor moved by the user (not by `select`). Offset in UTF-16 code units. */
   onCursor?(offset: number): void;
   /** Whether undo / redo are possible, after every change. */
@@ -45,7 +46,7 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         basicSetup,
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
-            onChangeRef.current(u.state.doc.toString());
+            onChangeRef.current(u.state.doc.toString(), u.changes);
             onHistoryRef.current?.(undoDepth(u.state) > 0, redoDepth(u.state) > 0);
           }
           if (u.selectionSet && !u.transactions.some((tr) => tr.isUserEvent(CANVAS_SELECT))) {

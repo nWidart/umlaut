@@ -3,16 +3,20 @@ import * as core from './core';
 import { kindLabel } from './edges';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import { EDITABLE_KINDS, type Model, type Relation, type RelationKind } from './model';
-import { sequence, type Step } from './textEdits';
+import type { RelationRef } from './relationIds';
+import { mapOffset, sequence, type Step } from './textEdits';
 
 type Direction = core.RelationPatch['direction'];
 type Optional = 'label' | 'cards' | 'direction';
 const DIRECTIONS: [Direction, string][] = [[null, 'Auto'], ['up', '↑ Up'], ['down', '↓ Down'], ['left', '← Left'], ['right', '→ Right']];
 
 interface Props {
-  index: number;
+  /** Stable key of the relation (`Relation.key`). */
+  relationKey: string;
   model: Model;
   getText(): string;
+  /** How the core addresses the relation in the current text; null once it is gone. */
+  getRef(): RelationRef | null;
   onSave(steps: Step[]): boolean;
   onClose(): void;
 }
@@ -44,11 +48,11 @@ const samePatch = (a: core.RelationPatch, b: core.RelationPatch) =>
   (a.fromCard ?? '') === (b.fromCard ?? '') && (a.toCard ?? '') === (b.toCard ?? '') && a.direction === b.direction;
 
 /** Modal editor for one relation statement. */
-export function RelationDialog({ index, model: liveModel, getText, onSave, onClose }: Props) {
+export function RelationDialog({ relationKey, model: liveModel, getText, getRef, onSave, onClose }: Props) {
   // The diagram as it was when the dialog opened (saving changes the live model first).
   const [model] = useState(liveModel);
   const id = useId();
-  const rel = model.relations[index];
+  const rel = model.relations.find((r) => r.key === relationKey)!;
   const initial = useMemo(() => toPatch(rel), [rel]);
   const [draft, setDraft] = useState(initial);
   const first = useRef<HTMLSelectElement>(null);
@@ -65,16 +69,25 @@ export function RelationDialog({ index, model: liveModel, getText, onSave, onClo
   );
   const options = elements.map((e) => <option key={e.id} value={e.id}>{shortName(e.id)} — {tail(e.package ?? '(root)')}</option>);
 
-  const steps = useMemo((): Step[] => [(t) => core.updateRelation(t, index, draft)], [index, draft]);
+  // The parent passes a fresh function each render; the edit only depends on the draft.
+  const refOf = useRef(getRef);
+  refOf.current = getRef;
+  const steps = useMemo((): Step[] => [(t) => {
+    const ref = refOf.current();
+    if (!ref) throw new Error('This relation is no longer in the diagram');
+    return core.updateRelation(t, ref, draft);
+  }], [draft]);
   const dryRun = useMemo(() => {
     try {
-      const { text } = sequence(getText(), steps);
-      const after = core.parse(text).relations[index];
+      const { batches, text } = sequence(getText(), steps);
+      // The rewritten statement: the first relation from where the old one started.
+      const at = mapOffset(batches[0], refOf.current()!.at);
+      const after = core.parse(text).relations.filter((r) => r.range.start >= at).sort((a, b) => a.range.start - b.range.start)[0];
       return { error: null, preview: after ? text.slice(after.range.start, after.range.end) : '', meaning: after ? describe(after) : '' };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), preview: '', meaning: '' };
     }
-  }, [steps, getText, index]);
+  }, [steps, getText]);
 
   const dirty = !samePatch(draft, initial);
   const text = (v: string) => (v.trim() ? v : null);
