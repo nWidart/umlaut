@@ -331,6 +331,9 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .uml-package.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
 .uml-package.drop-target .uml-package-tab { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .uml-package.drop-target .uml-package-tab svg { color: var(--on-accent); }
+.uml-package.drop-refused { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); background: var(--danger-soft); }
+.uml-package.drop-refused .uml-package-tab { background: var(--danger); color: var(--on-danger); border-color: var(--danger); }
+.uml-package.drop-refused .uml-package-tab svg { color: var(--on-danger); }
 
 /* Edge toolbar */
 .edge-toolbar {

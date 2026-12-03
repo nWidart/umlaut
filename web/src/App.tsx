@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow,
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
@@ -18,7 +18,7 @@ import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
 import { MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
-import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
+import { EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, elementSize, emptyPackages, freeSlot, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect, type Size } from './geometry';
 import { BackIcon, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
@@ -36,6 +36,9 @@ import { diffEdit, sequence, type Step } from './textEdits';
 import { ViewportPill } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
+
+/** Fit the diagram, never past 100%: a small diagram stays at its natural size. */
+const FIT = { padding: 0.08, maxZoom: 1 };
 
 const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
 const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
@@ -79,7 +82,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [palette, setPalette] = useState(false);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** Package frame under a dragged class or package tab; `refused` says why the move is not possible. */
+  const [drop, setDrop] = useState<{ pkg: string; refused: string | null } | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
   const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
   const { theme } = useTheme();
@@ -88,8 +92,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   modelRef.current = model;
   const nodesRef = useRef(elementNodes);
   nodesRef.current = elementNodes;
-  const dropTargetRef = useRef(dropTarget);
-  dropTargetRef.current = dropTarget;
+  const dropRef = useRef(drop);
+  dropRef.current = drop;
+  const fallbackRef = useRef(fallback);
+  fallbackRef.current = fallback;
   /** Element to select as soon as its node exists (after it was created or renamed). */
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
@@ -195,7 +201,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   useEffect(() => {
     if (fitted.current || !elementNodes.length) return;
     fitted.current = true;
-    requestAnimationFrame(() => fitView({ padding: 0.08 }));
+    requestAnimationFrame(() => fitView(FIT));
   }, [elementNodes, fitView]);
 
   // Package tabs call this through a stable wrapper (set below once commitPositions exists).
@@ -240,9 +246,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   const packageNodes = useMemo((): PackageNode[] => frames.map(({ pkg, label, rect, depth }) => ({
     id: `pkg:${pkg.id}`, type: 'package', position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height,
-    data: { pkg, label, onGrab, onOpen: onOpenPackage, dropTarget: pkg.id === dropTarget, selectedPkg, empty: placeholders.has(placeholderKey(pkg.id)), depth },
+    data: { pkg, label, onGrab, onOpen: onOpenPackage, drop: pkg.id === drop?.pkg ? (drop.refused ? 'refused' : 'target') : null, selectedPkg, empty: placeholders.has(placeholderKey(pkg.id)), depth },
     draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
-  })), [frames, onGrab, onOpenPackage, dropTarget, selectedPkg, placeholders]);
+  })), [frames, onGrab, onOpenPackage, drop, selectedPkg, placeholders]);
 
   const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
 
@@ -300,6 +306,26 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     runEdit((text) => core.setPositions(text, positions));
   }, [runEdit]);
 
+  // Arrow keys on a focused, selected node move the selection (xyflow does it). A burst of presses
+  // is written once the keys rest, as one undo step.
+  const nudge = useRef<number | undefined>(undefined);
+  const commitNudge = useCallback(() => {
+    const m = modelRef.current;
+    if (!m) return;
+    const stored = new Map(m.elements.map((e) => [e.id, e.position ?? fallbackRef.current.get(e.id)]));
+    const moved = nodesRef.current.flatMap((n): [string, [number, number]][] => {
+      const at: [number, number] = [Math.round(n.position.x), Math.round(n.position.y)];
+      const was = stored.get(n.id);
+      return was && was[0] === at[0] && was[1] === at[1] ? [] : [[n.id, at]];
+    });
+    if (moved.length) commitPositions(Object.fromEntries(moved));
+  }, [commitPositions]);
+  const onNudgeKey = (e: ReactKeyboardEvent) => {
+    if (!e.key.startsWith('Arrow') || !(e.target as HTMLElement).closest('.react-flow__node')) return;
+    clearTimeout(nudge.current);
+    if (e.type === 'keyup') nudge.current = window.setTimeout(commitNudge, 300);
+  };
+
   const selectPackage = useCallback((id: string | null) => {
     setSelectedPkg(id);
     if (!id) return;
@@ -347,12 +373,12 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       // Not into itself, nor into a package that already contains it (frames grow to keep it).
       const t = frameAt(targets, p)?.pkg.id;
       target = t !== undefined && !within(t, pkg) && !within(pkg, t) ? t : null;
-      if (target !== dropTargetRef.current) setDropTarget(target);
+      if (target !== (dropRef.current?.pkg ?? null)) setDrop(target ? { pkg: target, refused: null } : null);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      setDropTarget(null);
+      setDrop(null);
       setPkgDrag(null);
       if (!dragging) {
         selectPackage(pkg);
@@ -377,6 +403,13 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   // While one element is dragged, the package frame under the pointer (ignoring the element
   // itself) becomes the drop target; dropping there moves the declaration into that package.
+  // Each new target is tried on the text first, so a move the core refuses shows as refused, and
+  // dropping there puts the element back where the drag started.
+  const dragStart = useRef(new Map<string, XYPosition>());
+  const onNodeDragStart: OnNodeDrag<ElementNode | PackageNode> = useCallback((_event, _node, dragged) => {
+    dragStart.current = new Map(dragged.map((n) => [n.id, n.position]));
+  }, []);
+
   const onNodeDrag: OnNodeDrag<ElementNode | PackageNode> = useCallback((event, _node, dragged) => {
     const m = modelRef.current;
     if (!m || dragged.length !== 1 || dragged[0].type !== 'element') return;
@@ -391,14 +424,31 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     const pkg = frame?.pkg.id;
     const contains = pkg !== undefined && (el.package === pkg || (el.package ?? '').startsWith(`${pkg}.`));
     const target = pkg !== undefined && !contains ? pkg : null;
-    if (target !== dropTargetRef.current) setDropTarget(target);
+    if (target === (dropRef.current?.pkg ?? null)) return;
+    let refused: string | null = null;
+    if (target) {
+      try {
+        core.moveElement(editor.current?.getText() ?? '', id, target);
+      } catch (e) {
+        refused = (e instanceof Error ? e.message : String(e)).replace(/^not possible:\s*/, '');
+      }
+    }
+    dropRef.current = target ? { pkg: target, refused } : null; // before the next drag event renders
+    setDrop(dropRef.current);
   }, [screenToFlowPosition]);
 
   const onNodeDragStop: OnNodeDrag<ElementNode | PackageNode> = useCallback((_event, _node, dragged) => {
     const moved = dragged.filter((n) => n.type === 'element');
-    const target = dropTargetRef.current;
-    setDropTarget(null);
+    const target = dropRef.current?.pkg;
+    const refused = dropRef.current?.refused;
+    setDrop(null);
     const pos = (n: ElementNode | PackageNode): [number, number] => [Math.round(n.position.x), Math.round(n.position.y)];
+    if (target && refused && moved.length === 1) {
+      const start = dragStart.current;
+      setElementNodes((nds) => nds.map((n) => (start.has(n.id) ? { ...n, position: start.get(n.id)! } : n)));
+      showToast(`Can't move ${shortName(moved[0].id)} into ${target}: ${refused}`);
+      return;
+    }
     if (target && moved.length === 1) {
       const [n] = moved;
       const newId = join(target, shortName(n.id));
@@ -412,7 +462,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       }
     }
     if (moved.length) commitPositions(Object.fromEntries(moved.map((n) => [n.id, pos(n)])));
-  }, [commitPositions, runEdit]);
+  }, [commitPositions, runEdit, showToast]);
 
   const autoLayout = useCallback(async () => {
     if (!model) return;
@@ -427,24 +477,51 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     }
   }, [model, commitPositions, showToast]);
 
-  const fit = useCallback(() => fitView({ padding: 0.08, duration: 200 }), [fitView]);
+  const fit = useCallback(() => fitView({ ...FIT, duration: 200 }), [fitView]);
   const select = useCallback((r: Range) => editor.current?.select(r), []);
   const showInSource = useCallback((r: Range) => { showPane(); select(r); }, [showPane, select]);
 
-  const createElement = useCallback((kind: ElementKind, pkg: string | null, at: XYPosition) => {
+  /** Opens the class dialog for a new element whose box gets its top-left at `anchor`. */
+  const createElement = useCallback((kind: ElementKind, pkg: string | null, anchor: [number, number]) => {
     setMenu(null);
-    setDialog({ mode: 'create', kind, pkg, anchor: [Math.round(at.x - 60), Math.round(at.y - 15)] });
+    setDialog({ mode: 'create', kind, pkg, anchor });
   }, []);
+  /** A new element's top-left when it is created at the point `at`. */
+  const pointAnchor = (at: XYPosition): [number, number] => [Math.round(at.x - 60), Math.round(at.y - 15)];
 
   const canvasEl = useRef<HTMLElement>(null);
-  /** Creates at a right-clicked point, or in the middle of the view. */
+  /** Where a new `size` box goes without an explicit point: beside element `beside` (by default
+   *  the one selected element), in its package, else nearest the middle of the view. Either way
+   *  clear of every element, empty package and frame of a package the box would not be in. */
+  const freeSpot = useCallback((size: Size, beside?: string): { pkg: string | null; anchor: [number, number] } | null => {
+    const selected = nodesRef.current.filter((n) => n.selected);
+    const next = nodesRef.current.find((n) => n.id === (beside ?? (selected.length === 1 ? selected[0].id : undefined)));
+    let want: XYPosition, pkg: string | null;
+    if (next) {
+      want = { x: next.position.x + next.width! + 40, y: next.position.y };
+      pkg = modelRef.current?.elements.find((e) => e.id === next.id)?.package ?? null;
+    } else {
+      const r = canvasEl.current?.getBoundingClientRect();
+      if (!r) return null;
+      const mid = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      want = { x: mid.x - size.width / 2, y: mid.y - size.height / 2 };
+      pkg = frameAt(frames, mid)?.pkg.id ?? null;
+    }
+    const taken = [
+      ...nodesRef.current.map(rectOf),
+      ...placeholdersRef.current.values(),
+      ...frames.filter((f) => !(pkg && within(pkg, f.pkg.id))).map((f) => f.rect),
+    ];
+    const p = freeSlot(want, size, taken);
+    return { pkg, anchor: [Math.round(p.x), Math.round(p.y)] };
+  }, [screenToFlowPosition, frames]);
+
+  /** Creates at a right-clicked point, or in a free spot (see freeSpot). */
   const newElement = useCallback((kind: ElementKind, at: CanvasPoint | null) => {
-    if (at) return createElement(kind, at.pkg, at.point);
-    const r = canvasEl.current?.getBoundingClientRect();
-    if (!r) return;
-    const point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-    createElement(kind, frameAt(frames, point)?.pkg.id ?? null, point);
-  }, [screenToFlowPosition, createElement, frames]);
+    if (at) return createElement(kind, at.pkg, pointAnchor(at.point));
+    const spot = freeSpot(NEW_ELEMENT);
+    if (spot) createElement(kind, spot.pkg, spot.anchor);
+  }, [createElement, freeSpot]);
 
   const openEditor = useCallback((id: string) => {
     const n = nodesRef.current.find((x) => x.id === id);
@@ -462,10 +539,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     setPackageDialog({ mode: 'edit', id });
   };
 
-  /** Opens the package dialog for a new package; `at` places it while empty. */
-  const createPackage = useCallback((parent: string | null, at: XYPosition | null, classes: string[]) => {
+  /** Opens the package dialog for a new package; `anchor` places its placeholder while empty. */
+  const createPackage = useCallback((parent: string | null, anchor: [number, number] | null, classes: string[]) => {
     setMenu(null);
-    const anchor: [number, number] | null = at && [Math.round(at.x - EMPTY_PKG.width / 2), Math.round(at.y - EMPTY_PKG.height / 2)];
     setPackageDialog({ mode: 'create', parent, classes, anchor });
   }, []);
 
@@ -521,14 +597,13 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     if (runEdit(steps)) setSelectedPkg(newId);
   }, [frames, runEdit]);
 
-  /** New empty package at a right-clicked point, or in the middle of the view. */
+  /** New empty package at a right-clicked point, or in a free spot (see freeSpot). */
   const newPackage = useCallback((at: CanvasPoint | null) => {
-    if (at) return createPackage(at.pkg, at.point, []);
-    const r = canvasEl.current?.getBoundingClientRect();
-    if (!r) return;
-    const point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-    createPackage(frameAt(frames, point)?.pkg.id ?? null, point, []);
-  }, [screenToFlowPosition, createPackage, frames]);
+    if (at) return createPackage(at.pkg, [Math.round(at.point.x - EMPTY_PKG.width / 2), Math.round(at.point.y - EMPTY_PKG.height / 2)], []);
+    // The spot is for the whole frame; the placeholder sits inside it, under the tab.
+    const spot = freeSpot({ width: EMPTY_PKG.width + 2 * PKG_PAD, height: EMPTY_PKG.height + 2 * PKG_PAD + PKG_TAB });
+    if (spot) createPackage(spot.pkg, [spot.anchor[0] + PKG_PAD, spot.anchor[1] + PKG_PAD + PKG_TAB], []);
+  }, [createPackage, freeSpot]);
 
   useEffect(() => host.connect({
     getText,
@@ -586,23 +661,13 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     if (runEdit(steps)) pendingSelect.current = newId;
   }, [frames, runEdit]);
 
-  /** Opens the note editor to create a note at `at` (or mid-view), attached to `attachTo` if given. */
+  /** Opens the note editor to create a note at `at`, else in a free spot (beside the element it is
+   *  attached to, if any; see freeSpot). */
   const newNote = useCallback((at: CanvasPoint | null, attachTo?: string) => {
     setMenu(null);
-    let point = at?.point, pkg = at?.pkg ?? null;
-    if (attachTo) {
-      // Next to the element it is attached to.
-      const n = nodesRef.current.find((x) => x.id === attachTo);
-      if (n) point = { x: n.position.x + (n.width ?? 0) + 40, y: n.position.y };
-    }
-    if (!point) {
-      const r = canvasEl.current?.getBoundingClientRect();
-      if (!r) return;
-      point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-      pkg = frameAt(frames, point)?.pkg.id ?? null;
-    }
-    setNoteDialog({ mode: 'create', pkg, anchor: [Math.round(point.x), Math.round(point.y)], attachTo });
-  }, [screenToFlowPosition, frames]);
+    const spot = at && !attachTo ? { pkg: at.pkg, anchor: [Math.round(at.point.x), Math.round(at.point.y)] as [number, number] } : freeSpot(NEW_ELEMENT, attachTo);
+    if (spot) setNoteDialog({ mode: 'create', pkg: spot.pkg, anchor: spot.anchor, attachTo });
+  }, [freeSpot]);
 
   /** Action context for the current selection, or for an explicit target (set each render). */
   const contextFor = useRef<(target?: Partial<ActionContext>) => ActionContext>(null!);
@@ -695,7 +760,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     // Only empty canvas: nodes, edges and their labels sit inside the pane too.
     if (!target.closest('.react-flow__pane') || target.closest('.react-flow__node, .react-flow__edge, .react-flow__edgelabel-renderer')) return;
     const at = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    createElement('class', frameAt(frames, at)?.pkg.id ?? null, at);
+    createElement('class', frameAt(frames, at)?.pkg.id ?? null, pointAnchor(at));
   };
 
   const diagnostics = model?.diagnostics ?? [];
@@ -704,8 +769,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const blank = !!model && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
   const more = `right-click or ${hintOf('palette.open')} for more`;
   // Shown only while something is going on: a drag, a connection or a selection beyond one element.
-  const hint = dropTarget
-      ? `Drop to move into ${dropTarget}`
+  const hint = drop
+      ? drop.refused ? `Can't move into ${drop.pkg}: ${drop.refused}` : `Drop to move into ${drop.pkg}`
       : connecting
         ? `Release on a class to connect (${kindLabel(lastKind)})`
       : selectedRel
@@ -768,7 +833,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           )}
         </aside>
         <Splitter pane={pane} setPane={setPane} toggle={togglePane} />
-        <main className="canvas" ref={canvasEl}>
+        <main className="canvas" ref={canvasEl} onKeyDown={onNudgeKey} onKeyUp={onNudgeKey}>
           <MarkerDefs />
           <InteractionContext value={interaction}>
             <ReactFlow
@@ -777,6 +842,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
               onNodesChange={onNodesChange}
+              onNodeDragStart={onNodeDragStart}
               onNodeDrag={onNodeDrag}
               onNodeDragStop={onNodeDragStop}
               onNodeClick={(e, n) => {

@@ -36,7 +36,8 @@ test('double-clicking a note edits its text; several lines become a block', asyn
 });
 
 test('a note attached to a class from its menu, then made floating and linked', async ({ page }) => {
-  await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
+  // B sits where a note beside A would go.
+  await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 150 0\n@enduml\n");
   const h = await header(page, 'A');
   await page.mouse.click(h.x, h.y, { button: 'right' });
   await page.locator('.ctx-item', { hasText: 'Add note…' }).click();
@@ -45,6 +46,11 @@ test('a note attached to a class from its menu, then made floating and linked', 
   await dialog(page).getByRole('radiogroup', { name: 'Side' }).getByText('top').click();
   await save(page, 'Create');
   await expectSource(page, 'class A\nnote top of A : About A\nclass B\n');
+  const note = (await page.locator('.react-flow__node:has(.uml-note)').boundingBox())!;
+  for (const id of ['A', 'B']) {
+    const b = (await node(page, id).boundingBox())!;
+    expect(note.x < b.x + b.width && b.x < note.x + note.width && note.y < b.y + b.height && b.y < note.y + note.height, `note overlaps ${id}`).toBe(false);
+  }
 
   // Its attachment is drawn as a link; Enter on it edits the note.
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);

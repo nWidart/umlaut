@@ -11,6 +11,20 @@ test('dragging a class stores its position as one layout line', async ({ page })
   expect(text.endsWith(`\n@enduml\n`)).toBe(true);
 });
 
+test('arrow keys move the selected class, one undo step per burst of presses', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 300 0\n@enduml\n");
+  const h = await header(page, 'A');
+  await page.mouse.click(h.x, h.y);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+  await expectSource(page, "' @pos A 15 0\n");
+  await page.keyboard.press('Shift+ArrowDown');
+  await expectSource(page, "' @pos A 15 20\n");
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, "' @pos A 15 0\n");
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, "' @pos A 0 0\n");
+});
+
 test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {
   await open(page);
   const id = `${P}.entity.Crate`;
@@ -33,16 +47,37 @@ test('dragging a package tab moves everything in it in one edit', async ({ page 
   await expect.poll(() => source(page)).not.toContain('@pos'); // one undo step
 });
 
-test('dropping a class on a package frame moves its declaration there', async ({ page }) => {
+test('dropping a class on a package frame moves its declaration there; a refused drop puts it back', async ({ page }) => {
   await open(page);
   const id = `${P}.entity.Vessel`;
+  const hint = page.locator('.hint-pill');
+  // `repository` uses Vessel before `service` starts, so PlantUML refuses Vessel in `service`.
+  const before = await source(page);
+  const box = async () => {
+    const b = (await node(page, id).boundingBox())!;
+    return [Math.round(b.x), Math.round(b.y)];
+  };
+  const start = await box();
+  const refused = await emptyPointIn(page, `${P}.service`);
+  const grab = await header(page, id);
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(refused.x, refused.y, { steps: 15 });
+  await expect(frame(page, `${P}.service`).locator('.uml-package')).toHaveClass(/drop-refused/);
+  await expect(hint).toContainText(`Can't move into ${P}.service: PlantUML rejects declaring`);
+  await expect(hint).not.toContainText('not possible');
+  await page.mouse.up();
+  await expect(page.locator('.toast')).toContainText('declare it before its first use');
+  await expect.poll(box).toEqual(start);
+  expect(await source(page)).toBe(before);
+
   const target = (await frame(page, `${P}.repository`).boundingBox())!;
   const h = await header(page, id);
   await page.mouse.move(h.x, h.y);
   await page.mouse.down();
   await page.mouse.move(target.x + 40, target.y + target.height - 12, { steps: 15 });
   await expect(frame(page, `${P}.repository`).locator('.uml-package')).toHaveClass(/drop-target/);
-  await expect(page.locator('.hint-pill')).toContainText(`Drop to move into ${P}.repository`);
+  await expect(hint).toContainText(`Drop to move into ${P}.repository`);
   await page.mouse.up();
   await expectSource(page, 'package "repository" {\n            entity Vessel\n');
   await expect(node(page, `${P}.repository.Vessel`)).toBeVisible();

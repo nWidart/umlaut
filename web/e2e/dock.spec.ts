@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, relationKey, test } from './helpers';
+import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, node, open, P, relationKey, source, test } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
@@ -43,6 +43,39 @@ test('the dock’s kind buttons create each kind', async ({ page }) => {
     await expect(dialog(page).locator('h1')).toHaveText(`New ${keyword}`);
     await create(page, `Made${i}`);
     await expectSource(page, `${keyword} Made${i}\n`);
+  }
+});
+
+test('elements created without a point go beside the selected class, else in free space mid-view', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 600 0\n@enduml\n");
+  await select(page, 'A');
+  await page.keyboard.press('i');
+  await create(page, 'I1');
+  const a = (await node(page, 'A').boundingBox())!, i1 = (await node(page, 'I1').boundingBox())!;
+  expect(i1.x).toBeGreaterThan(a.x + a.width);
+  expect(i1.y).toBeCloseTo(a.y, 0);
+  // With nothing selected, from a key, the dock and the palette: each in its own spot.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('c');
+  await create(page, 'C1');
+  await page.keyboard.press('Escape');
+  await dockButton(page, 'Class').click();
+  await create(page, 'C2');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('new enum');
+  await page.keyboard.press('Enter');
+  await create(page, 'E1');
+  const ids = ['A', 'B', 'I1', 'C1', 'C2', 'E1'];
+  const text = await source(page);
+  const positions = ids.map((id) => text.match(new RegExp(`' @pos ${id} (-?\\d+) (-?\\d+)\n`))?.slice(1).join(' '));
+  expect(new Set(positions).size, positions.join(', ')).toBe(ids.length);
+  const boxes = await Promise.all(ids.map(async (id) => (await node(page, id).boundingBox())!));
+  for (const [n, p] of boxes.entries()) {
+    for (const [m, q] of boxes.entries()) {
+      const overlap = n < m && p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+      expect(overlap, `${ids[n]} overlaps ${ids[m]}`).toBe(false);
+    }
   }
 });
 
@@ -180,10 +213,15 @@ test('the canvas menu reaches every kind through More types', async ({ page }) =
   await expect(dialog(page).locator('h1')).toHaveText('New exception');
 });
 
-test('the viewport pill zooms, resets and fits', async ({ page }) => {
-  await open(page);
-  await zoomLevel(page).click();
+test('the viewport pill zooms, resets and fits, never past 100%', async ({ page }) => {
+  await open(page, AB);
+  await expect(zoomLevel(page)).toHaveText('100%'); // the first fit stops at 100%
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(async () => parseInt((await zoomLevel(page).textContent())!)).toBeGreaterThan(100);
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click();
   await expect(zoomLevel(page)).toHaveText('100%');
+  await page.evaluate((text) => window.__umlaut.setText(text), HARBOR);
+  await expect.poll(() => page.locator('.react-flow__node-element').count()).toBeGreaterThan(2);
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await expect.poll(async () => parseInt((await zoomLevel(page).textContent())!)).toBeGreaterThan(100);
   await page.getByRole('button', { name: 'Zoom out' }).click();
@@ -218,7 +256,7 @@ test('the hint pill shows during a connection and on a selected edge, above the 
 
 test('the edge toolbar stays clickable where it overlaps a class', async ({ page }) => {
   // C sits just above the middle of A --> B, where the selected edge's toolbar appears.
-  await open(page, "@startuml\nclass A\nclass B\nclass C\nA --> B\n' @pos A 0 100\n' @pos B 500 100\n' @pos C 210 72\n@enduml\n");
+  await open(page, "@startuml\nclass A\nclass B\nclass C\nA --> B\n' @pos A 0 100\n' @pos B 500 100\n' @pos C 170 72\n@enduml\n");
   const p = await edgePoint(page, await relationKey(page, 'A', 'B'));
   await page.mouse.click(p.x, p.y);
   const button = page.getByRole('button', { name: 'Composition (--*) · 3' });

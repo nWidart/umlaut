@@ -157,3 +157,33 @@ export function emptyPackages(packages: Package[], elements: Element[]): Package
   for (const p of packages) if (p.parent) used.add(p.parent);
   return packages.filter((p) => !used.has(p.id));
 }
+
+/** Room kept for a new class or note whose name and text are not known yet. */
+export const NEW_ELEMENT: Size = { width: 160, height: 60 };
+
+export type Point = { x: number; y: number };
+
+const GRID = 24; // spacing of the candidate spots, as the canvas background grid
+const RINGS = 100;
+
+/** Top-left of the spot nearest `want` (a preferred top-left) where a `size` box keeps `gap`
+ *  clear of every rect in `taken`. Spots lie on a grid around `want`, searched ring by ring;
+ *  `want` itself is returned when nothing nearby is free. */
+export function freeSlot(want: Point, size: Size, taken: Rect[], gap = 32): Point {
+  const free = (p: Point) => !taken.some((r) =>
+    p.x < r.x + r.width + gap && r.x < p.x + size.width + gap && p.y < r.y + r.height + gap && r.y < p.y + size.height + gap);
+  for (let ring = 0; ring <= RINGS; ring++) {
+    const spots: Point[] = [];
+    for (let i = -ring; i <= ring; i++) {
+      for (const j of Math.abs(i) === ring ? range(-ring, ring) : [-ring, ring]) {
+        spots.push({ x: want.x + i * GRID, y: want.y + j * GRID });
+      }
+    }
+    const dist = (p: Point) => Math.hypot(p.x - want.x, p.y - want.y);
+    const found = spots.filter(free).sort((a, b) => dist(a) - dist(b))[0];
+    if (found) return found;
+  }
+  return want;
+}
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);

@@ -9,7 +9,8 @@ export type ElementNode = Node<{ el: Element }, 'element'>;
 export type PackageNode = Node<{
   pkg: Package;
   label: string;
-  dropTarget: boolean;
+  /** A dragged class or package tab is over this frame; `refused`: the core refuses the move. */
+  drop: 'target' | 'refused' | null;
   /** Selected package: this frame's package or one of the outer packages named in its label. */
   selectedPkg: string | null;
   /** Nothing inside: the frame surrounds a placeholder. */
@@ -127,12 +128,12 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
   );
 }
 
-export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, dropTarget, selectedPkg, empty, depth }, width, height }: NodeProps<PackageNode>) {
+export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, drop, selectedPkg, empty, depth }, width, height }: NodeProps<PackageNode>) {
   const segments = labelSegments(pkg, label);
   const selected = segments.some((s) => s.id === selectedPkg);
   return (
     <div
-      className={`uml-package tint-${depth % 3}${dropTarget ? ' drop-target' : ''}${selected ? ' selected' : ''}`}
+      className={`uml-package tint-${depth % 3}${drop ? ` drop-${drop}` : ''}${selected ? ' selected' : ''}`}
       data-depth={depth}
       style={{ width, height }}
     >
