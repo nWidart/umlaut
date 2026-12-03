@@ -69,6 +69,40 @@ test('the source pane resizes, collapses and remembers it', async ({ page }) => 
   await expect.poll(async () => (await pane.boundingBox())!.width).toBe(wide);
 });
 
+test('a narrow window shows the source and the canvas as tabs that keep the selection in sync', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 800 });
+  await open(page);
+  const pane = page.locator('.source-pane');
+  const canvas = page.locator('.canvas');
+  const tab = (name: string) => page.getByRole('tab', { name });
+  await expect(tab('Canvas')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.splitter')).toHaveCount(0);
+  await expect(pane).toBeHidden();
+  await expect(canvas).toBeVisible();
+
+  // Selecting on the canvas moves the cursor, shown on the Source tab.
+  await node(page, `${P}.entity.Vessel`).click();
+  await tab('Source').click();
+  await expect(pane).toBeVisible();
+  await expect(canvas).toBeHidden();
+  await expect(page.locator('.cm-activeLine')).toHaveText(/^\s*entity Vessel$/);
+
+  // Moving the cursor selects on the canvas; ⌘\ switches back and takes the focus there.
+  await page.locator('.cm-line', { hasText: 'entity Crate implements' }).click();
+  await page.keyboard.press('ControlOrMeta+\\');
+  await expect(tab('Canvas')).toHaveAttribute('aria-selected', 'true');
+  await expect(pane).toBeHidden();
+  await expect(node(page, `${P}.entity.Crate`)).toHaveClass(/selected/);
+  await expect(node(page, `${P}.entity.Crate`)).toBeFocused();
+
+  // Wide enough for both (800 px still is): side by side again.
+  await page.setViewportSize({ width: 800, height: 640 });
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.locator('.splitter')).toBeVisible();
+  await expect(pane).toBeVisible();
+  await expect(canvas).toBeVisible();
+});
+
 test('auto layout writes a position for every element', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Auto layout' }).click();

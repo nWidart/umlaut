@@ -100,6 +100,7 @@ export function ElementNodeView({ data: { el }, width, height, selected, isConne
         <div className="uml-title">
           <button
             className="uml-kind nodrag"
+            tabIndex={-1} // the canvas is one tab stop; the kind is also in the menu and ⌘K
             aria-label={`${KIND_LABELS[el.kind]}: change kind`}
             title={`${KIND_LABELS[el.kind]}: change kind`}
             onClick={(e) => { stop(e); openKindMenu(el.id, e.clientX, e.clientY); }}

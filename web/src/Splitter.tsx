@@ -16,6 +16,10 @@ const CANVAS_MIN = 480;
 
 /** Widest the pane may be in a window `win` px wide. */
 const maxWidth = (win: number) => Math.max(MIN, Math.min(win - CANVAS_MIN, Math.round(win / 2)));
+/** Narrower than this, the source and the canvas no longer fit side by side: they become tabs. */
+const NARROW = MIN + CANVAS_MIN;
+
+export type View = 'source' | 'canvas';
 
 function load(): PaneState {
   try {
@@ -29,7 +33,8 @@ function load(): PaneState {
 
 /** Width and visibility of the source pane, remembered per browser. The width in effect is
  *  clamped to the window, so a width remembered from a wider window never crushes the canvas;
- *  the remembered width comes back when the window widens again. */
+ *  the remembered width comes back when the window widens again. On a narrow window the source
+ *  and the canvas are tabs instead, the canvas first; toggling the source switches tabs. */
 export function useSourcePane() {
   const [stored, setPane] = useState<PaneState>(load);
   const [win, setWin] = useState(innerWidth);
@@ -46,9 +51,53 @@ export function useSourcePane() {
       // storage unavailable: not remembered
     }
   }, [stored]);
-  const toggle = useCallback(() => setPane((p) => ({ ...p, collapsed: !p.collapsed })), []);
-  const show = useCallback(() => setPane((p) => ({ ...p, collapsed: false })), []);
-  return { pane, setPane, toggle, show };
+  const narrow = win < NARROW;
+  const [tab, setTab] = useState<View>('canvas');
+  const sourceShown = narrow ? tab === 'source' : !pane.collapsed;
+  const setSourceShown = useCallback((shown: boolean) => {
+    if (narrow) setTab(shown ? 'source' : 'canvas');
+    else setPane((p) => ({ ...p, collapsed: !shown }));
+  }, [narrow]);
+  const toggle = useCallback(() => setSourceShown(!sourceShown), [setSourceShown, sourceShown]);
+  const show = useCallback(() => setSourceShown(true), [setSourceShown]);
+  const view: View = sourceShown ? 'source' : 'canvas';
+  return { pane, setPane, toggle, show, narrow, sourceShown, view, setTab };
+}
+
+/** Source | Canvas, in place of the source toggle on a narrow window. The panels they control
+ *  carry the ids `source-panel` and `canvas-panel`. */
+export function ViewTabs({ shown, onSelect }: { shown: View; onSelect(view: View): void }) {
+  const tab = (view: View, label: string) => (
+    <button
+      role="tab"
+      id={`${view}-tab`}
+      aria-selected={shown === view}
+      aria-controls={`${view}-panel`}
+      tabIndex={shown === view ? 0 : -1}
+      title={`${label} (${hintOf('view.toggleSource')} switches)`}
+      onClick={() => onSelect(view)}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div
+      className="view-tabs"
+      role="tablist"
+      aria-label="View"
+      // Left and right move between the two tabs, as in any tab list.
+      onKeyDown={(e) => {
+        if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.metaKey || e.ctrlKey) return;
+        e.preventDefault();
+        const next = shown === 'source' ? 'canvas' : 'source';
+        onSelect(next);
+        document.getElementById(`${next}-tab`)?.focus();
+      }}
+    >
+      {tab('source', 'Source')}
+      {tab('canvas', 'Canvas')}
+    </div>
+  );
 }
 
 /** Drag to resize, drag to the edge or double-click to collapse; click the rail to reopen. */
