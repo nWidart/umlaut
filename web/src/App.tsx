@@ -4,12 +4,13 @@ import {
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
 import fixture from '../../fixtures/library.puml?raw';
+import { ClassDialog, ELEMENT_KINDS, type DialogRequest } from './ClassDialog';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
 import { KIND_ARROWS, MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
-import { LINE_H, PKG_PAD, elementSize, packageFrames, type PackageFrame, type Rect } from './geometry';
-import { InteractionContext, type EditTarget, type Interaction } from './interaction';
+import { PKG_PAD, elementSize, packageFrames, type PackageFrame, type Rect } from './geometry';
+import { InteractionContext, type Interaction } from './interaction';
 import { elkLayout } from './layout';
 import { EDITABLE_KINDS, type ElementKind, type Model, type Range, type RelationKind } from './model';
 import { nodeTypes, type ElementNode, type PackageNode } from './nodes';
@@ -19,12 +20,6 @@ import { sequence, type Step } from './textEdits';
 
 type Positions = Map<string, [number, number]>;
 
-const ELEMENT_KINDS: [ElementKind, string][] = [
-  ['class', 'Class'], ['interface', 'Interface'], ['abstract_class', 'Abstract class'], ['enum', 'Enum'],
-  ['entity', 'Entity'], ['annotation', 'Annotation'], ['record', 'Record'], ['exception', 'Exception'],
-];
-const kindName = (k: ElementKind) => ELEMENT_KINDS.find(([kind]) => kind === k)?.[1] ?? k;
-const defaultName = (k: ElementKind) => `New${kindName(k).replace(/\s/g, '')}`;
 const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
 const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
 const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, height: n.height! });
@@ -59,7 +54,7 @@ function Workspace() {
   const [elementNodes, setElementNodes] = useState<ElementNode[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
-  const [editing, setEditing] = useState<EditTarget | null>(null);
+  const [dialog, setDialog] = useState<DialogRequest | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
@@ -69,8 +64,6 @@ function Workspace() {
   modelRef.current = model;
   const nodesRef = useRef(elementNodes);
   nodesRef.current = elementNodes;
-  const editingRef = useRef(editing);
-  editingRef.current = editing;
   const dropTargetRef = useRef(dropTarget);
   dropTargetRef.current = dropTarget;
   /** Element to select as soon as its node exists (after it was created or renamed). */
@@ -181,12 +174,7 @@ function Workspace() {
     data: { pkg, onGrab, dropTarget: pkg.id === dropTarget }, draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
   })), [frames, onGrab, dropTarget]);
 
-  // A node being given a new member grows by one line while the field is open.
-  const shownNodes = useMemo(() => elementNodes.map((n) =>
-    editing?.kind === 'new-member' && editing.id === n.id ? { ...n, height: n.height! + LINE_H } : n,
-  ), [elementNodes, editing]);
-
-  const nodes = useMemo(() => [...packageNodes, ...shownNodes], [packageNodes, shownNodes]);
+  const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
 
   const visibleRelations = useMemo(() => {
     const shown = new Set(elementNodes.map((n) => n.id));
@@ -195,9 +183,9 @@ function Workspace() {
 
   // Routed globally (ports are shared per box side); recomputed live while dragging.
   const routes = useMemo(() => {
-    const rects = new Map<string, Rect>(shownNodes.map((n) => [n.id, rectOf(n)]));
+    const rects = new Map<string, Rect>(elementNodes.map((n) => [n.id, rectOf(n)]));
     return computeRoutes(rects, visibleRelations.map((r) => ({ key: `r${r.index}`, from: r.from, to: r.to })));
-  }, [shownNodes, visibleRelations]);
+  }, [elementNodes, visibleRelations]);
 
   const edges = useMemo((): RelationEdge[] => visibleRelations.map((rel) => {
     const id = `r${rel.index}`;
@@ -319,21 +307,29 @@ function Workspace() {
   const showInSource = useCallback((r: Range) => { showPane(); select(r); }, [showPane, select]);
 
   const createElement = useCallback((kind: ElementKind, pkg: string | null, at: XYPosition) => {
-    const m = modelRef.current;
-    if (!m) return;
-    const base = defaultName(kind);
-    let name = base;
-    for (let i = 2; m.elements.some((e) => e.id === join(pkg, name)); i++) name = `${base}${i}`;
-    const created = runEdit((t) => core.addElement(t, pkg, kind, name, [Math.round(at.x - 60), Math.round(at.y - 15)]));
-    if (!created) return;
-    const id = join(pkg, name);
-    pendingSelect.current = id;
+    setMenu(null);
+    setDialog({ mode: 'create', kind, pkg, anchor: [Math.round(at.x - 60), Math.round(at.y - 15)] });
+  }, []);
+
+  const openEditor = useCallback((id: string) => {
+    const n = nodesRef.current.find((x) => x.id === id);
+    const el = modelRef.current?.elements.find((e) => e.id === id);
+    if (!el || el.kind === 'note') return;
+    setMenu(null);
+    setDialog({ mode: 'edit', id, anchor: [Math.round(n?.position.x ?? 0), Math.round(n?.position.y ?? 0)] });
+  }, []);
+
+  const getText = useCallback(() => editor.current?.getText() ?? '', []);
+
+  const saveDialog = useCallback((steps: Step[], selectId: string) => {
+    if (!runEdit(steps)) return false;
+    pendingSelect.current = selectId;
     setSelectedEdge(null);
-    setEditing({ kind: 'name', id, created: true });
+    return true;
   }, [runEdit]);
 
   const deleteElements = useCallback((ids: string[]) => {
-    if (runEdit(ids.map((id) => (t: string) => core.deleteElement(t, id)))) setEditing(null);
+    runEdit(ids.map((id) => (t: string) => core.deleteElement(t, id)));
   }, [runEdit]);
 
   const moveTo = useCallback((id: string, target: string | null) => {
@@ -356,38 +352,7 @@ function Workspace() {
   }, [runEdit]);
 
   const interaction = useMemo((): Interaction => ({
-    editing,
-    startEdit: (target) => { setMenu(null); setEditing(target); },
-    cancelEdit: () => {
-      const t = editingRef.current;
-      setEditing(null);
-      if (t?.kind === 'name' && t.created) editor.current?.undo(); // Esc on a fresh element removes it
-    },
-    commitEdit: (raw, next) => {
-      const t = editingRef.current;
-      const m = modelRef.current;
-      setEditing(null);
-      const el = t && m?.elements.find((e) => e.id === t.id);
-      if (!t || !el) return;
-      const value = raw.trim();
-      if (t.kind === 'name') {
-        let id = el.id;
-        if (value && value !== el.name) {
-          if (!runEdit((x) => core.renameElement(x, el.id, value))) return;
-          id = join(el.package, value);
-          pendingSelect.current = id;
-        }
-        if (next && t.created) setEditing({ kind: 'new-member', id, after: null }); // keep typing: members next
-      } else if (t.kind === 'member') {
-        const changed = value !== el.members[t.index]?.text;
-        if (changed && !runEdit((x) => core.setMember(x, el.id, t.index, value))) return;
-        if (next && value) setEditing({ kind: 'new-member', id: el.id, after: t.index });
-      } else if (value) {
-        const after = runEdit((x) => core.addMember(x, el.id, value, t.after ?? undefined));
-        const added = after?.elements.find((e) => e.id === el.id);
-        if (added && next) setEditing({ kind: 'new-member', id: el.id, after: t.after === null ? added.members.length - 1 : t.after + 1 });
-      }
-    },
+    openEditor,
     openKindMenu: (id, x, y) => setMenu({ x, y, title: 'Kind', items: kindItems(id) }),
     setRelationKind: (index, kind) => {
       if (runEdit((t) => core.setRelationKind(t, index, kind))) setLastKind(kind);
@@ -395,7 +360,7 @@ function Workspace() {
     deleteRelation: (index) => {
       if (runEdit((t) => core.deleteRelation(t, index))) setSelectedEdge(null);
     },
-  }), [editing, runEdit, kindItems]);
+  }), [openEditor, runEdit, kindItems]);
 
   const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
     const from = state.fromNode?.id;
@@ -434,8 +399,7 @@ function Workspace() {
     const el = m.elements.find((e) => e.id === id)!;
     const packages = [...m.packages].sort((a, b) => a.id.localeCompare(b.id));
     return [
-      { label: 'Rename', hint: 'F2', action: () => setEditing({ kind: 'name', id }) },
-      { label: 'Add member', hint: '↵', disabled: el.kind === 'note', action: () => setEditing({ kind: 'new-member', id, after: null }) },
+      { label: 'Edit…', hint: '↵', disabled: el.kind === 'note', action: () => openEditor(id) },
       { label: 'Kind', disabled: el.kind === 'note', items: kindItems(id) },
       {
         label: 'Move to',
@@ -480,7 +444,7 @@ function Workspace() {
       togglePane();
       return;
     }
-    if (isTyping(e.target) || menu || editing) return;
+    if (isTyping(e.target) || menu || dialog) return;
     const edgeIndex = selectedEdge ? Number(selectedEdge.slice(1)) : null;
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault();
@@ -493,12 +457,9 @@ function Workspace() {
       e.preventDefault();
       if (edgeIndex !== null) interaction.deleteRelation(edgeIndex);
       else if (selectedIds.length) deleteElements(selectedIds);
-    } else if (e.key === 'F2' && selectedIds.length === 1) {
+    } else if ((e.key === 'Enter' || e.key === 'F2') && selectedIds.length === 1) {
       e.preventDefault();
-      setEditing({ kind: 'name', id: selectedIds[0] });
-    } else if (e.key === 'Enter' && selectedIds.length === 1) {
-      e.preventDefault();
-      setEditing({ kind: 'new-member', id: selectedIds[0], after: null });
+      openEditor(selectedIds[0]);
     } else if (edgeIndex !== null && /^[1-8]$/.test(e.key) && !mod) {
       interaction.setRelationKind(edgeIndex, EDITABLE_KINDS[Number(e.key) - 1]);
     } else if (e.key === 'Escape') {
@@ -520,16 +481,12 @@ function Workspace() {
 
   const diagnostics = model?.diagnostics ?? [];
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
-  const hint = editing
-    ? editing.kind === 'name'
-      ? 'Enter to confirm · Esc to cancel'
-      : 'Enter adds the next member · empty Enter or Esc to stop'
-    : dropTarget
+  const hint = dropTarget
       ? `Drop to move into ${dropTarget}`
       : selectedEdge
         ? '1–8 change type · ⌫ delete · right-click for more'
         : selectedIds.length
-          ? 'F2 rename · Enter add member · ⌫ delete · drag onto a package to move · right-click for more'
+          ? 'Enter or double-click to edit · ⌫ delete · drag onto a package to move · right-click for more'
           : 'Double-click to add a class · drag from a dot to connect · right-click for more';
 
   return (
@@ -624,6 +581,9 @@ function Workspace() {
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      {dialog && model && (
+        <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
+      )}
     </div>
   );
 }

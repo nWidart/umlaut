@@ -438,7 +438,7 @@ fn top_of(src: &str, model: &Model, package: Option<&str>) -> Option<(usize, Str
     Some((at, indent))
 }
 
-/// Declares a new element in `package` (`None` = root), optionally with a layout position.
+/// Declares a new element in `package` (or declares one so far only used by relations) (`None` = root), optionally with a layout position.
 pub fn add_element(
     src: &str,
     package: Option<&str>,
@@ -452,18 +452,34 @@ pub fn add_element(
     }
     let model = analyze(src);
     let id = join(package.unwrap_or(""), name);
-    if model.element(&id).is_some() {
+    let existing = model.element(&id);
+    if existing.is_some_and(|e| e.declared) {
         return err(format!("`{id}` already exists"));
     }
-    let Some((at, indent)) = insert_point(src, &model, package) else {
-        return err("that package has no block of its own");
+    // An element only known through relations gets declared before its first use.
+    let implicit = existing.is_some();
+    let place = |pkg| {
+        if implicit {
+            top_of(src, &model, pkg)
+        } else {
+            insert_point(src, &model, pkg)
+        }
+    };
+    // A package that only exists as part of a dotted name (`package "a.b"` creates `a`) has no
+    // block: declare the element at the root with its qualified name instead.
+    let (at, indent, code) = match place(package) {
+        Some((at, indent)) => (at, indent, name.to_string()),
+        None => match place(None) {
+            Some((at, indent)) => (at, indent, id.clone()),
+            None => return err("no place to declare the element"),
+        },
     };
     let lead = if at > 0 && !src[..at].ends_with('\n') {
         "\n"
     } else {
         ""
     };
-    let line = format!("{lead}{indent}{} {name}\n", kind.keyword());
+    let line = format!("{lead}{indent}{} {code}\n", kind.keyword());
     let mut text = apply(
         src,
         &[TextEdit {
@@ -478,7 +494,7 @@ pub fn add_element(
     }
     let new = analyze(&text);
     if !new.element(&id).is_some_and(|e| e.declared)
-        || new.elements.len() != model.elements.len() + 1
+        || new.elements.len() != model.elements.len() + usize::from(!implicit)
     {
         return err(format!("could not declare `{id}` unambiguously"));
     }

@@ -332,3 +332,34 @@ fn lookup_matches_plantuml_rules() {
     ));
     assert_eq!(m.lookup(None, "Document"), Lookup::Missing);
 }
+
+#[test]
+fn add_element_declares_implicit_elements() {
+    let out = run(
+        SNIPPETS,
+        umlaut_core::add_element(SNIPPETS, None, ElementKind::Interface, "Comparable", None),
+    );
+    assert!(
+        out.starts_with("@startuml\ninterface Comparable\n"),
+        "{out}"
+    );
+    let m = analyze(&out);
+    let c = m.element("Comparable").unwrap();
+    assert!(c.declared && c.kind == ElementKind::Interface);
+    assert_eq!(m.elements.len(), analyze(SNIPPETS).elements.len());
+}
+
+#[test]
+fn add_element_in_blockless_package_uses_qualified_name() {
+    // `package "org.example.library"` creates `be` and `org.example` without blocks of their own.
+    let out = run(
+        FIXTURE,
+        umlaut_core::add_element(FIXTURE, Some("org.example"), ElementKind::Class, "Shared", None),
+    );
+    assert!(out.ends_with("}\nclass org.example.Shared\n@enduml\n"), "{out}");
+    let m = analyze(&out);
+    assert_eq!(
+        m.element("org.example.Shared").unwrap().package.as_deref(),
+        Some("org.example")
+    );
+}

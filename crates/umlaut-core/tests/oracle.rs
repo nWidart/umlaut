@@ -204,6 +204,40 @@ fn refactors_match_plantuml() {
             "delete",
             umlaut_core::delete_element(&src, &format!("{p}.entity.LibraryItem")),
         ),
+        (
+            "stereotypes",
+            umlaut_core::set_stereotypes(
+                &src,
+                &format!("{p}.service.BookService"),
+                &["Service".into(), "Legacy".into()],
+            ),
+        ),
+        (
+            "generics",
+            umlaut_core::set_generics(
+                &src,
+                &format!("{p}.service.BookService"),
+                "T extends Document",
+            ),
+        ),
+        (
+            "members",
+            umlaut_core::set_members(
+                &src,
+                &format!("{p}.entity.Author"),
+                &["-name: String".into(), "+id(): Long".into()],
+            ),
+        ),
+        (
+            "blockless add",
+            umlaut_core::add_element(
+                &src,
+                Some("org.example"),
+                umlaut_core::ElementKind::Class,
+                "Shared",
+                None,
+            ),
+        ),
     ];
     for (label, edits) in cases {
         let edited = apply(&src, &edits.unwrap());

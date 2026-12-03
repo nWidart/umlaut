@@ -52,17 +52,22 @@ Every gesture becomes a minimal, undoable text edit; the source pane shows the r
 
 | Do | How |
 | --- | --- |
-| Add a class | Double-click empty canvas (inside a package frame to add it there), type the name, Enter |
-| Add members | Enter on a selected class, or keep pressing Enter after naming it; empty Enter stops |
-| Rename / edit a member | Double-click the name or the member, or F2 |
-| Change a class kind | Click its kind badge (C, I, A, E…) |
+| Add a class | Double-click empty canvas (inside a package frame to add it there) |
+| Edit a class | Double-click it, or select it and press Enter |
+| Change a class kind quickly | Click its kind badge (C, I, A, E…) |
 | Connect | Drag from a dot on a class to another class; the new relation is selected |
 | Change a relation type | Click it and pick from the toolbar, or press 1–8 |
 | Move into a package | Drag the class onto the package frame (it highlights), or right-click → Move to |
 | Move a package | Drag its tab |
 | Delete | Select and press ⌫ |
 | Undo / redo | ⌘Z / ⇧⌘Z (the editor history) |
-| Show / hide source | ⌘\, drag the splitter, or double-click it |
+| Show / hide source | ⌘\\, drag the splitter, or double-click it |
+
+The class editor holds kind, name, package, type parameters, stereotypes and members. Every
+change is checked by running the edit through the core (a name clash, for example, is reported
+before saving), and the resulting PlantUML is previewed. Types mentioned in type parameters and
+members are looked up the way PlantUML resolves names; a missing one can be created on save with
+the kind and package you pick. Saving is a single undo step.
 
 Right-click a class, relation or empty space for every action with its shortcut.
 

@@ -1,8 +1,8 @@
 import type { MouseEvent, PointerEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { Element, ElementKind, Package } from './model';
-import { LINE_H, compartmentHeight, compartments, stereoText } from './geometry';
-import { InlineInput, useInteraction } from './interaction';
+import { compartmentHeight, compartments, stereoText } from './geometry';
+import { useInteraction } from './interaction';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
 export type PackageNode = Node<{ pkg: Package; dropTarget: boolean; onGrab(pkg: string, e: PointerEvent): void }, 'package'>;
@@ -48,24 +48,19 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
       </div>
     );
   }
-  const { editing, startEdit, openKindMenu } = useInteraction();
-  const mine = editing?.id === el.id ? editing : null;
+  const { openEditor, openKindMenu } = useInteraction();
   const [letter, color] = BADGES[el.kind] ?? ['?', '#d0d0d0'];
   const italic = el.kind === 'interface' || el.kind === 'abstract_class';
   const stereo = stereoText(el);
-  const groups = compartments(el);
-  const newAfter = mine?.kind === 'new-member' ? mine.after : undefined;
-  // The new-member row goes after member `after`, or at the end of the last compartment.
-  const newRowIn = newAfter === undefined ? -1 : newAfter === null ? groups.length - 1 : groups.findIndex((g) => g.some((m) => el.members.indexOf(m) === newAfter));
-  const newRow = <InlineInput key="new" initial="" placeholder="+field: Type  or  +method(): Type" className="uml-member-input" />;
   return (
     <div
       className={`uml-class${selected ? ' selected' : ''}${el.declared ? '' : ' implicit'}`}
       style={{ width, height }}
-      onDoubleClick={(e) => { stop(e); startEdit({ kind: 'new-member', id: el.id, after: null }); }}
+      title="Double-click to edit"
+      onDoubleClick={(e) => { stop(e); openEditor(el.id); }}
     >
       <Handles />
-      <div className="uml-header" onDoubleClick={(e) => { stop(e); startEdit({ kind: 'name', id: el.id }); }}>
+      <div className="uml-header">
         {stereo && <div className="uml-stereo">{stereo}</div>}
         <div className="uml-title">
           <button
@@ -77,34 +72,23 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
           >
             {letter}
           </button>
-          {mine?.kind === 'name' ? (
-            <InlineInput initial={el.name} className="uml-name-input" />
-          ) : (
-            <span className={italic ? 'uml-name italic' : 'uml-name'} title="Double-click to rename">{el.name}</span>
-          )}
+          <span className={italic ? 'uml-name italic' : 'uml-name'}>{el.name}</span>
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>
-      {groups.map((members, ci) => (
-        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members, ci) + (ci === newRowIn ? LINE_H : 0) }}>
-          {members.flatMap((m) => {
+      {compartments(el).map((members, ci) => (
+        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members, ci) }}>
+          {members.map((m) => {
             const index = el.members.indexOf(m);
             const sep = m.text.match(SEPARATOR);
-            const row =
-              mine?.kind === 'member' && mine.index === index ? (
-                <InlineInput key={index} initial={m.text} className="uml-member-input" />
-              ) : sep ? (
-                <div key={index} className={`uml-sep sep-${sep[1][0] === '.' ? 'dot' : sep[1][0] === '=' ? 'double' : 'line'}`}>
-                  {sep[2] && <span>{sep[2].trim()}</span>}
-                </div>
-              ) : (
-                <div key={index} className="uml-member" onDoubleClick={(e) => { stop(e); startEdit({ kind: 'member', id: el.id, index }); }}>
-                  {m.text}
-                </div>
-              );
-            return newAfter === index ? [row, newRow] : [row];
+            return sep ? (
+              <div key={index} className={`uml-sep sep-${sep[1][0] === '.' ? 'dot' : sep[1][0] === '=' ? 'double' : 'line'}`}>
+                {sep[2] && <span>{sep[2].trim()}</span>}
+              </div>
+            ) : (
+              <div key={index} className="uml-member">{m.text}</div>
+            );
           })}
-          {ci === newRowIn && newAfter === null && newRow}
         </div>
       ))}
     </div>
