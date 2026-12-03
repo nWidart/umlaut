@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test as base, expect, type Locator, type Page } from '@playwright/test';
 import type { Model } from '../src/model';
 
@@ -19,8 +20,8 @@ export const test = base.extend<{ pageErrors: string[] }>({
 });
 export { expect };
 
-/** Package of the sample diagram (fixtures/library.puml) most tests work in. */
-export const P = 'org.example.library.lending';
+/** Package of the harbor diagram (fixtures/harbor.puml) most tests work in. */
+export const P = 'org.example.harbor.shipping';
 
 interface Hook {
   getText(): string;
@@ -35,13 +36,37 @@ declare global {
   }
 }
 
-/** The sample diagram, which a fresh browser finds in its library (src/browserLibrary.ts). */
-export const SAMPLE_URL = '/#/edit/Library%20example.puml';
+/** The diagram most tests work on (fixtures/harbor.puml); `open` adds it to the library. */
+export const HARBOR = readFileSync(new URL('../../fixtures/harbor.puml', import.meta.url), 'utf8');
+export const SAMPLE_URL = '/#/edit/Harbor.puml';
 
-/** Opens the app on the sample diagram, or on `source` when given. */
-export async function open(page: Page, source?: string) {
+/** Adds the harbor diagram to a fresh browser's library and opens it in the editor. */
+export async function openSample(page: Page) {
+  await page.goto('/');
+  // The library page shows once the library is open and seeded, so the database exists.
+  await expect(page.getByRole('heading', { name: 'All diagrams' })).toBeVisible();
+  await page.evaluate(
+    (text) =>
+      new Promise<void>((resolve, reject) => {
+        const r = indexedDB.open('umlaut-library');
+        r.onerror = () => reject(r.error);
+        r.onsuccess = () => {
+          const tx = r.result.transaction('entries', 'readwrite');
+          const now = Date.now();
+          tx.objectStore('entries').put({ path: 'Harbor.puml', kind: 'diagram', modified: now, created: now, text });
+          tx.oncomplete = () => (r.result.close(), resolve());
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+    HARBOR,
+  );
   await page.goto(SAMPLE_URL);
   await page.waitForFunction(() => window.__umlaut?.ready());
+}
+
+/** Opens the app on the harbor diagram, or on `source` when given. */
+export async function open(page: Page, source?: string) {
+  await openSample(page);
   if (source !== undefined) {
     // The app re-parses the text after a short pause, so until then the sample's model (and its
     // drawing) is still current: remember it to tell them apart.

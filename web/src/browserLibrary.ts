@@ -1,10 +1,20 @@
 // The library in the browser: folders and diagrams in IndexedDB, private to this browser. The
-// first visit seeds it with the sample diagram.
-import sample from '../../fixtures/library.puml?raw';
+// first visit seeds it with the example diagrams.
+import verticalFarm from '../../fixtures/demos/vertical-farm.puml?raw';
+import visitor from '../../fixtures/demos/visitor.puml?raw';
+import state from '../../fixtures/demos/state.puml?raw';
+import decorator from '../../fixtures/demos/decorator.puml?raw';
 import { freeName, isInside, pathError, parentOf, type Library, type LibraryEntry, type Listing } from './library';
 
-/** The diagram the first visit finds in the library. */
-export const SAMPLE_PATH = 'Library example.puml';
+const EXAMPLES_FOLDER = 'Examples';
+
+/** The diagrams the first visit finds in the library, most recent first. */
+const EXAMPLES: [string, string][] = [
+  ['Vertical farm', verticalFarm],
+  ['Visitor pattern', visitor],
+  ['State pattern', state],
+  ['Decorator pattern', decorator],
+];
 
 const ENTRIES = 'entries';
 const META = 'meta';
@@ -47,7 +57,12 @@ export class BrowserLibrary implements Library {
     const meta = tx.objectStore(META);
     if (!(await request(meta.get('seeded')))) {
       const now = Date.now();
-      tx.objectStore(ENTRIES).put({ path: SAMPLE_PATH, kind: 'diagram', modified: now, created: now, text: sample } satisfies LibraryEntry);
+      const entries = tx.objectStore(ENTRIES);
+      entries.put({ path: EXAMPLES_FOLDER, kind: 'folder', modified: now, created: now, text: null } satisfies LibraryEntry);
+      EXAMPLES.forEach(([name, text], i) => {
+        const at = now - i; // keeps the listed order when sorted by last modified
+        entries.put({ path: `${EXAMPLES_FOLDER}/${name}.puml`, kind: 'diagram', modified: at, created: at, text } satisfies LibraryEntry);
+      });
       meta.put(true, 'seeded');
     }
     await done(tx);

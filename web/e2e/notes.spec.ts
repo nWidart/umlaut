@@ -1,7 +1,7 @@
 import { dialog, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, paletteOption, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
-const N2 = `${P}.entity.n2`; // note "Marker Interface" as n2, linked to LibraryItem
+const N2 = `${P}.entity.n2`; // note "Marker Interface" as n2, linked to Shipment
 
 async function save(page: Page, label = 'Save') {
   await dialog(page).getByRole('button', { name: label, exact: true }).click();
@@ -32,7 +32,7 @@ test('double-clicking a note edits its text; several lines become a block', asyn
   await expect(dialog(page).getByRole('textbox', { name: 'Alias' })).toHaveValue('n2'); // shown because it has a value
   await text.fill('Marker interface\nfor every document');
   await save(page);
-  await expectSource(page, '            note as n2\n              Marker interface\n              for every document\n            end note\n            n2 .. LibraryItem\n');
+  await expectSource(page, '            note as n2\n              Marker interface\n              for every document\n            end note\n            n2 .. Shipment\n');
 });
 
 test('a note attached to a class from its menu, then made floating and linked', async ({ page }) => {
@@ -65,14 +65,14 @@ test('renaming a note alias rewrites its links', async ({ page }) => {
   await node(page, N2).locator('.uml-note').dblclick();
   await dialog(page).getByRole('textbox', { name: 'Alias' }).fill('Marker');
   await save(page);
-  await expectSource(page, 'note "Marker Interface" as Marker\n            Marker .. LibraryItem\n');
+  await expectSource(page, 'note "Marker Interface" as Marker\n            Marker .. Shipment\n');
   await expectNotInSource(page, 'n2');
 });
 
 test('the note dialog reports what PlantUML would refuse', async ({ page }) => {
   await open(page);
   await node(page, N2).locator('.uml-note').dblclick();
-  await dialog(page).getByRole('textbox', { name: 'Alias' }).fill('Book'); // a class already has that name
+  await dialog(page).getByRole('textbox', { name: 'Alias' }).fill('Crate'); // a class already has that name
   await expect(dialog(page).locator('.dialog-error')).toContainText('already used');
   await expect(dialog(page).getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
   await dialog(page).getByLabel('Text').fill('a\nend note');
@@ -90,7 +90,7 @@ test('a selected note is deleted with its links by ⌫; Enter opens the note edi
   await node(page, N2).locator('.uml-note').click();
   await page.keyboard.press('Backspace');
   await expectNotInSource(page, 'Marker Interface');
-  await expectNotInSource(page, 'n2 .. LibraryItem');
+  await expectNotInSource(page, 'n2 .. Shipment');
   await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => source(page)).toBe(before); // one undo step
 });

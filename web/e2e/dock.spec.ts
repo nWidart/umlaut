@@ -203,7 +203,7 @@ test('the hint pill shows during a connection and on a selected edge, above the 
   await open(page);
   await expect(hint(page)).toHaveCount(0);
 
-  const fromNode = node(page, `${P}.entry.LegacyShelfService`);
+  const fromNode = node(page, `${P}.gateway.TerminalBerthService`);
   await fromNode.hover();
   const start = await center(fromNode.locator('.react-flow__handle-bottom'));
   await page.mouse.move(start.x, start.y);
@@ -213,7 +213,7 @@ test('the hint pill shows during a connection and on a selected edge, above the 
   await page.mouse.up();
   await expect(hint(page)).toHaveCount(0);
 
-  const p = await edgePoint(page, await relationKey(page, 'BookRepository', 'BookService'));
+  const p = await edgePoint(page, await relationKey(page, 'CrateRepository', 'CrateService'));
   await page.mouse.click(p.x, p.y);
   await expect(hint(page)).toContainText('1–8 change type');
   const pill = (await hint(page).boundingBox())!, d = (await dock(page).boundingBox())!;

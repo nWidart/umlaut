@@ -20,7 +20,7 @@ export type PackageNode = Node<{
   onOpen(pkg: string): void;
 }, 'package'>;
 
-/** Package ids of the label's segments: `org.example.library` names three packages. */
+/** Package ids of the label's segments: `org.example.harbor` names three packages. */
 export function labelSegments(pkg: Package, label: string): { text: string; id: string }[] {
   const ids = pkg.id.split('.');
   const segs = label.split('.');

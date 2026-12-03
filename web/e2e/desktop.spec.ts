@@ -2,7 +2,7 @@
 // Tauri IPC: the Rust side's commands and the native dialogs are answered by the test. The Rust
 // side itself is tested in desktop/src-tauri.
 import type { Page } from '@playwright/test';
-import { expect, expectSource, open, source, test } from './helpers';
+import { expect, expectSource, source, test } from './helpers';
 
 const A = '@startuml\nclass Alpha\n@enduml\n';
 const B = '@startuml\nclass Beta\nclass Gamma\n@enduml\n';
@@ -84,7 +84,8 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
     });
   }, [files, initial] as const);
   if (initial) {
-    await open(page);
+    await page.goto('/');
+    await page.waitForFunction(() => window.__umlaut?.ready());
   } else {
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'All diagrams' })).toBeVisible();

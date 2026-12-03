@@ -101,7 +101,7 @@ export const tabRect = (f: PackageFrame): Rect => ({
 
 export interface PackageFrame {
   pkg: Package;
-  /** `org.example.library` when outer packages only contain this one. */
+  /** `org.example.harbor` when outer packages only contain this one. */
   label: string;
   rect: Rect;
   depth: number;

@@ -1,0 +1,83 @@
+@startuml
+
+package "org.example.harbor" {
+
+    package "shipping"  {
+
+        package "entity" { 
+            interface Shipment {}
+            note "Marker Interface" as n2
+            n2 .. Shipment
+            entity Crate implements Shipment
+            entity Pallet implements Shipment
+            entity Tank implements Shipment
+            entity Vessel
+        }
+        package "repository" {
+            class CrateRepository<Crate>
+            class PalletRepository<Pallet>
+            class TankRepository<Tank>
+            class VesselRepository<Vessel>
+
+            PalletRepository *- Pallet
+            CrateRepository *- Crate
+            TankRepository *- Tank
+            VesselRepository *- Vessel
+
+        }
+
+        package "service" {
+            interface ManifestService {
+                +getByCriteria(): Manifest
+            }
+            class CrateService implements ManifestService
+            class PalletService implements ManifestService
+            class TankService implements ManifestService
+            class VesselService
+
+            CrateRepository <-- CrateService
+            PalletRepository <-- PalletService
+            TankRepository <--TankService
+            VesselRepository <-- VesselService
+
+
+        }
+
+        note "Entry point for terminal partners" as n1
+        package "gateway" {
+            
+            class TerminalManifestService {
+                +getManifestsForBerth(berthNumber): Future<List<Manifest>>
+                +getAllManifestsForShipper(shipperId): Future<List<Manifest>>
+            }
+            n1 .. TerminalManifestService
+
+            TerminalManifestService --> CrateService
+            TerminalManifestService --> PalletService
+            TerminalManifestService --> TankService
+
+            class TerminalBerthService {
+                +getBerthWithCrates(berthNumber): Future<Berth>
+            }
+            TerminalBerthService --> TankService
+
+            class TerminalCarrierService {
+                +findByIdWithVoyages(carrierId): Future<Carrier>
+                +findByCriteriaWithoutVoyages(criteria, pageIndex, pageSize): Future<List<Carrier>>
+            }
+            TerminalCarrierService --> VesselService
+        }
+    }
+
+    package "integration.customs"  {
+        class ManifestService
+        class BerthService
+        class CarrierService
+
+        ManifestService --> TerminalManifestService
+        
+        BerthService --> TerminalBerthService
+        CarrierService --> TerminalCarrierService
+    }
+}
+@enduml

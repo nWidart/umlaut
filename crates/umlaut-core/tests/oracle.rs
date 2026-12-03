@@ -148,13 +148,15 @@ fn check(label: &str, src: &str) -> bool {
 #[test]
 fn fixtures_match_plantuml() {
     let mut ran = false;
-    for entry in std::fs::read_dir(Path::new(ROOT).join("fixtures")).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "puml") {
-            ran |= check(
-                &path.display().to_string(),
-                &std::fs::read_to_string(&path).unwrap(),
-            );
+    for dir in ["fixtures", "fixtures/demos"] {
+        for entry in std::fs::read_dir(Path::new(ROOT).join(dir)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|e| e == "puml") {
+                ran |= check(
+                    &path.display().to_string(),
+                    &std::fs::read_to_string(&path).unwrap(),
+                );
+            }
         }
     }
     if !ran {
@@ -164,19 +166,19 @@ fn fixtures_match_plantuml() {
 
 #[test]
 fn edits_match_plantuml() {
-    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/harbor.puml")).unwrap();
     let cases = [
         (
-            "org.example.library.lending.entry.LegacyShelfService",
-            "org.example.library.lending.service.BookService",
+            "org.example.harbor.shipping.gateway.TerminalBerthService",
+            "org.example.harbor.shipping.service.CrateService",
         ),
         (
-            "org.example.library.integration.catalogmanagement.DocumentService",
-            "org.example.library.lending.service.DocumentService",
+            "org.example.harbor.integration.customs.ManifestService",
+            "org.example.harbor.shipping.service.ManifestService",
         ),
         (
-            "org.example.library.lending.entity.Book",
-            "org.example.library.integration.catalogmanagement.ShelfService",
+            "org.example.harbor.shipping.entity.Crate",
+            "org.example.harbor.integration.customs.BerthService",
         ),
     ];
     for (from, to) in cases {
@@ -191,9 +193,9 @@ fn edits_match_plantuml() {
 
 #[test]
 fn refactors_match_plantuml() {
-    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
-    let p = "org.example.library.lending";
-    let integration = "org.example.library.integration.catalogmanagement";
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/harbor.puml")).unwrap();
+    let p = "org.example.harbor.shipping";
+    let integration = "org.example.harbor.integration.customs";
     let cases: Vec<(
         &str,
         Result<Vec<umlaut_core::TextEdit>, umlaut_core::EditError>,
@@ -202,7 +204,7 @@ fn refactors_match_plantuml() {
             "move forward",
             umlaut_core::move_element(
                 &src,
-                &format!("{p}.entry.LegacyShelfService"),
+                &format!("{p}.gateway.TerminalBerthService"),
                 Some(integration),
             ),
         ),
@@ -210,47 +212,47 @@ fn refactors_match_plantuml() {
             "move sibling",
             umlaut_core::move_element(
                 &src,
-                &format!("{p}.entity.Author"),
+                &format!("{p}.entity.Vessel"),
                 Some(&format!("{p}.repository")),
             ),
         ),
         (
             "move root",
-            umlaut_core::move_element(&src, &format!("{p}.service.AuthorService"), None),
+            umlaut_core::move_element(&src, &format!("{p}.service.VesselService"), None),
         ),
         (
             "rename",
             umlaut_core::rename_element(
                 &src,
-                &format!("{integration}.DocumentService"),
-                "LoanDocuments",
+                &format!("{integration}.ManifestService"),
+                "VoyageManifests",
             ),
         ),
         (
             "delete",
-            umlaut_core::delete_element(&src, &format!("{p}.entity.LibraryItem")),
+            umlaut_core::delete_element(&src, &format!("{p}.entity.Shipment")),
         ),
         (
             "stereotypes",
             umlaut_core::set_stereotypes(
                 &src,
-                &format!("{p}.service.BookService"),
-                &["Service".into(), "Legacy".into()],
+                &format!("{p}.service.CrateService"),
+                &["Service".into(), "Terminal".into()],
             ),
         ),
         (
             "generics",
             umlaut_core::set_generics(
                 &src,
-                &format!("{p}.service.BookService"),
-                "T extends Document",
+                &format!("{p}.service.CrateService"),
+                "T extends Manifest",
             ),
         ),
         (
             "members",
             umlaut_core::set_members(
                 &src,
-                &format!("{p}.entity.Author"),
+                &format!("{p}.entity.Vessel"),
                 &["-name: String".into(), "+id(): Long".into()],
             ),
         ),
@@ -258,9 +260,9 @@ fn refactors_match_plantuml() {
             "supertypes",
             umlaut_core::set_supertypes(
                 &src,
-                &format!("{p}.service.BookService"),
-                &[format!("{integration}.DocumentService")],
-                &[format!("{p}.service.DocumentService")],
+                &format!("{p}.service.CrateService"),
+                &[format!("{integration}.ManifestService")],
+                &[format!("{p}.service.ManifestService")],
             ),
         ),
         ("relation", {
@@ -268,7 +270,7 @@ fn refactors_match_plantuml() {
             let rel = m.relations.iter().find(|r| r.arrow == "<--").unwrap();
             let patch = umlaut_core::RelationPatch {
                 from: rel.from.clone(),
-                to: format!("{integration}.DocumentService"),
+                to: format!("{integration}.ManifestService"),
                 kind: umlaut_core::RelationKind::Composition,
                 label: Some("uses".into()),
                 from_card: Some("1".into()),
@@ -300,8 +302,8 @@ fn refactors_match_plantuml() {
 #[test]
 fn notes_match_plantuml() {
     use umlaut_core::{Attach, NoteSpec};
-    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
-    let p = "org.example.library.lending";
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/harbor.puml")).unwrap();
+    let p = "org.example.harbor.shipping";
     let floating = |text: &str, alias: Option<&str>, links: Vec<String>| NoteSpec {
         text: text.into(),
         alias: alias.map(Into::into),
@@ -327,8 +329,8 @@ fn notes_match_plantuml() {
                     "Spring Data",
                     Some("Repos"),
                     vec![
-                        format!("{p}.repository.BookRepository"),
-                        format!("{p}.service.BookService"),
+                        format!("{p}.repository.CrateRepository"),
+                        format!("{p}.service.CrateService"),
                     ],
                 ),
                 Some([10.0, 10.0]),
@@ -350,7 +352,7 @@ fn notes_match_plantuml() {
                 None,
                 &attached(
                     "entry point",
-                    format!("{p}.entry.LegacyDocumentService"),
+                    format!("{p}.gateway.TerminalManifestService"),
                     "top",
                 ),
                 None,
@@ -361,7 +363,7 @@ fn notes_match_plantuml() {
             umlaut_core::add_note(
                 &src,
                 None,
-                &attached("a\nb", format!("{p}.service.BookService"), "right"),
+                &attached("a\nb", format!("{p}.service.CrateService"), "right"),
                 None,
             ),
         ),
@@ -372,7 +374,7 @@ fn notes_match_plantuml() {
                 &format!("{p}.n1"),
                 &attached(
                     "Main entrypoint",
-                    format!("{p}.entry.LegacyDocumentService"),
+                    format!("{p}.gateway.TerminalManifestService"),
                     "left",
                 ),
             ),
@@ -385,7 +387,7 @@ fn notes_match_plantuml() {
                 &floating(
                     "Marker\ninterface",
                     Some("Marker"),
-                    vec![format!("{p}.entity.Book")],
+                    vec![format!("{p}.entity.Crate")],
                 ),
             ),
         ),
@@ -404,8 +406,8 @@ fn notes_match_plantuml() {
 
 #[test]
 fn package_edits_match_plantuml() {
-    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/library.puml")).unwrap();
-    let p = "org.example.library.lending";
+    let src = std::fs::read_to_string(Path::new(ROOT).join("fixtures/harbor.puml")).unwrap();
+    let p = "org.example.harbor.shipping";
     let dotted = "@startuml
 package \"a.b.c\" {
     class Foo
@@ -429,11 +431,11 @@ package a {
         );
         let s = apply(
             &s,
-            &umlaut_core::move_element(&s, &format!("{p}.entity.Author"), Some(&target)).unwrap(),
+            &umlaut_core::move_element(&s, &format!("{p}.entity.Vessel"), Some(&target)).unwrap(),
         );
         apply(
             &s,
-            &umlaut_core::move_element(&s, &format!("{p}.service.AuthorService"), Some(&target))
+            &umlaut_core::move_element(&s, &format!("{p}.service.VesselService"), Some(&target))
                 .unwrap(),
         )
     };
@@ -489,7 +491,7 @@ package a {
             "move package into blockless",
             umlaut_core::move_package(
                 &src,
-                "org.example.library.integration.catalogmanagement",
+                "org.example.harbor.integration.customs",
                 Some("org.example"),
             )
             .map(|e| apply(&src, &e))

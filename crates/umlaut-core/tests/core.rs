@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use umlaut_core::model::{ElementKind, Severity};
 use umlaut_core::{RelationKind, analyze, apply, parse};
 
-const FIXTURE: &str = include_str!("../../../fixtures/library.puml");
+const FIXTURE: &str = include_str!("../../../fixtures/harbor.puml");
 
 const SNIPPETS: &str = include_str!("../../../fixtures/snippets.puml");
 
@@ -55,25 +55,25 @@ fn fixture_model() {
     assert!(m.diagnostics.is_empty(), "{:?}", m.diagnostics);
 
     let repo = m
-        .element("org.example.library.lending.repository.BookRepository")
+        .element("org.example.harbor.shipping.repository.CrateRepository")
         .unwrap();
-    assert_eq!(repo.generics.as_deref(), Some("Book"));
-    let book = m
-        .element("org.example.library.lending.entity.Book")
+    assert_eq!(repo.generics.as_deref(), Some("Crate"));
+    let crate_el = m
+        .element("org.example.harbor.shipping.entity.Crate")
         .unwrap();
-    assert_eq!(book.kind, ElementKind::Entity);
-    let legacy = m
-        .element("org.example.library.lending.entry.LegacyDocumentService")
+    assert_eq!(crate_el.kind, ElementKind::Entity);
+    let terminal = m
+        .element("org.example.harbor.shipping.gateway.TerminalManifestService")
         .unwrap();
-    assert_eq!(legacy.members.len(), 2);
+    assert_eq!(terminal.members.len(), 2);
     assert!(
         m.elements.iter().all(|e| e.declared),
         "no implicit elements"
     );
 
-    // Two DocumentService classes, each reference resolved to the right one.
-    let service_doc = "org.example.library.lending.service.DocumentService";
-    let integration_doc = "org.example.library.integration.catalogmanagement.DocumentService";
+    // Two ManifestService classes, each reference resolved to the right one.
+    let service_doc = "org.example.harbor.shipping.service.ManifestService";
+    let integration_doc = "org.example.harbor.integration.customs.ManifestService";
     assert_eq!(m.element(service_doc).unwrap().kind, ElementKind::Interface);
     assert_eq!(m.element(integration_doc).unwrap().kind, ElementKind::Class);
     let implementors = m
@@ -85,7 +85,7 @@ fn fixture_model() {
     assert!(
         m.relations
             .iter()
-            .any(|r| r.from == integration_doc && r.to.ends_with("entry.LegacyDocumentService"))
+            .any(|r| r.from == integration_doc && r.to.ends_with("gateway.TerminalManifestService"))
     );
 }
 
@@ -128,31 +128,31 @@ fn snippet_relations_decode() {
 fn positions_insert_then_update_in_place() {
     let mut pos = BTreeMap::new();
     pos.insert(
-        "org.example.library.lending.entity.Book".to_string(),
+        "org.example.harbor.shipping.entity.Crate".to_string(),
         [120.0, 40.4],
     );
     let edits = umlaut_core::set_positions(FIXTURE, &pos);
     let once = apply(FIXTURE, &edits);
-    assert!(once.ends_with("' @pos org.example.library.lending.entity.Book 120 40\n@enduml\n"));
+    assert!(once.ends_with("' @pos org.example.harbor.shipping.entity.Crate 120 40\n@enduml\n"));
     assert_eq!(
         analyze(&once)
-            .element("org.example.library.lending.entity.Book")
+            .element("org.example.harbor.shipping.entity.Crate")
             .unwrap()
             .position,
         Some([120.0, 40.0])
     );
 
     pos.insert(
-        "org.example.library.lending.entity.Book".to_string(),
+        "org.example.harbor.shipping.entity.Crate".to_string(),
         [10.0, 20.0],
     );
     pos.insert(
-        "org.example.library.lending.entity.Magazine".to_string(),
+        "org.example.harbor.shipping.entity.Pallet".to_string(),
         [30.0, 40.0],
     );
     let twice = apply(&once, &umlaut_core::set_positions(&once, &pos));
     assert!(twice.ends_with(
-        "' @pos org.example.library.lending.entity.Book 10 20\n' @pos org.example.library.lending.entity.Magazine 30 40\n@enduml\n"
+        "' @pos org.example.harbor.shipping.entity.Crate 10 20\n' @pos org.example.harbor.shipping.entity.Pallet 30 40\n@enduml\n"
     ));
     assert!(
         twice.starts_with(&FIXTURE[..FIXTURE.len() - "@enduml\n".len()]),
@@ -166,7 +166,7 @@ fn relation_kind_rewrites_only_the_arrow() {
     let r = m
         .relations
         .iter()
-        .find(|r| r.arrow == "<--" && r.to.ends_with("BookService"))
+        .find(|r| r.arrow == "<--" && r.to.ends_with("CrateService"))
         .unwrap();
     let edits = umlaut_core::set_relation_kind(
         FIXTURE,
@@ -222,37 +222,37 @@ fn rewrite_arrow_keeps_direction_and_style() {
 
 #[test]
 fn add_relation_uses_short_names_when_unambiguous() {
-    let from = "org.example.library.lending.entry.LegacyShelfService";
-    let to = "org.example.library.lending.service.BookService";
+    let from = "org.example.harbor.shipping.gateway.TerminalBerthService";
+    let to = "org.example.harbor.shipping.service.CrateService";
     let edits =
         umlaut_core::add_relation(FIXTURE, from, to, RelationKind::DirectedAssociation).unwrap();
     assert_eq!(
         edits[0].insert,
-        "            LegacyShelfService --> BookService\n"
+        "            TerminalBerthService --> CrateService\n"
     );
     let after = apply(FIXTURE, &edits);
-    assert!(after.contains("LegacyPatronService --> AuthorService\n            LegacyShelfService --> BookService\n        }"));
+    assert!(after.contains("TerminalCarrierService --> VesselService\n            TerminalBerthService --> CrateService\n        }"));
 }
 
 #[test]
 fn add_relation_qualifies_ambiguous_names() {
-    // From the integration DocumentService to the *service* DocumentService: the short name
+    // From the integration ManifestService to the *service* ManifestService: the short name
     // resolves locally to itself, so the target must be qualified.
-    let from = "org.example.library.integration.catalogmanagement.DocumentService";
-    let to = "org.example.library.lending.service.DocumentService";
+    let from = "org.example.harbor.integration.customs.ManifestService";
+    let to = "org.example.harbor.shipping.service.ManifestService";
     let edits = umlaut_core::add_relation(FIXTURE, from, to, RelationKind::Dependency).unwrap();
     assert_eq!(
         edits[0].insert,
-        "        DocumentService ..> org.example.library.lending.service.DocumentService\n"
+        "        ManifestService ..> org.example.harbor.shipping.service.ManifestService\n"
     );
 }
 
 #[test]
 fn add_relation_falls_back_to_root_for_forward_references() {
-    // ShelfService is declared after the entity package: a reference from inside `entity`
+    // BerthService is declared after the entity package: a reference from inside `entity`
     // would create a new implicit class, so the line goes to the end of the diagram.
-    let from = "org.example.library.lending.entity.Book";
-    let to = "org.example.library.integration.catalogmanagement.ShelfService";
+    let from = "org.example.harbor.shipping.entity.Crate";
+    let to = "org.example.harbor.integration.customs.BerthService";
     let edits = umlaut_core::add_relation(FIXTURE, from, to, RelationKind::Association).unwrap();
     assert_eq!(edits[0].start as usize, FIXTURE.len() - "@enduml\n".len());
     let after = analyze(&apply(FIXTURE, &edits));

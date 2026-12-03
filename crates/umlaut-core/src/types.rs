@@ -128,8 +128,8 @@ fn typed(part: &str) -> Option<&str> {
     }
 }
 
-/// Types referenced by a member line (`+find(id: Long): Uni<List<Document>>`, `-name: String`,
-/// `Document get(Criteria c)`), excluding the type variables of the class's `generics`.
+/// Types referenced by a member line (`+find(id: Long): Future<List<Manifest>>`, `-name: String`,
+/// `Manifest get(Criteria c)`), excluding the type variables of the class's `generics`.
 /// Not meaningful for enum constants, which look like capitalized types.
 pub fn member_refs(member: &str, generics: &str) -> Vec<String> {
     let mut text = member.trim();
@@ -170,33 +170,33 @@ mod tests {
 
     #[test]
     fn generics() {
-        assert_eq!(generic_refs("Book"), ["Book"]);
+        assert_eq!(generic_refs("Crate"), ["Crate"]);
         assert_eq!(generic_refs("T"), Vec::<String>::new());
         assert_eq!(generic_refs("K extends Comparable<K>, V"), ["Comparable"]);
-        assert_eq!(generic_refs("Map<String, Loan>"), ["Loan"]);
+        assert_eq!(generic_refs("Map<String, Voyage>"), ["Voyage"]);
     }
 
     #[test]
     fn members() {
-        assert_eq!(member_refs("+getByCriteria(): Document", ""), ["Document"]);
+        assert_eq!(member_refs("+getByCriteria(): Manifest", ""), ["Manifest"]);
         assert_eq!(
             member_refs(
-                "+getItemsForBranchNumber(memberNumber): Uni<List<Document>>",
+                "+getManifestsForBerth(berthNumber): Future<List<Manifest>>",
                 ""
             ),
-            ["Uni", "Document"]
+            ["Future", "Manifest"]
         );
         assert_eq!(
             member_refs("+find(criteria: Criteria, page: int): Page<T>", "T"),
             ["Criteria", "Page"]
         );
         assert_eq!(
-            member_refs("{static} -cache: Map<Long, Loan>", ""),
-            ["Loan"]
+            member_refs("{static} -cache: Map<Long, Voyage>", ""),
+            ["Voyage"]
         );
         assert_eq!(
-            member_refs("Document get(Criteria c)", ""),
-            ["Document", "Criteria"]
+            member_refs("Manifest get(Criteria c)", ""),
+            ["Manifest", "Criteria"]
         );
         assert_eq!(member_refs("-name", ""), Vec::<String>::new());
         assert_eq!(member_refs("-- private --", ""), Vec::<String>::new());

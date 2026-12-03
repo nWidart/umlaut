@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { SAMPLE_URL, dialog, expect, expectSource, header, node, test } from './helpers';
+import { dialog, expect, expectSource, header, node, openSample, test } from './helpers';
 
 const EMPTY = '@startuml\n@enduml\n';
 
@@ -8,8 +8,7 @@ const button = (page: Page, name: string) => overlay(page).getByRole('button', {
 
 /** Opens the app and replaces the sample with `source`, waiting until the sample is gone. */
 async function openText(page: Page, source: string) {
-  await page.goto(SAMPLE_URL);
-  await page.waitForFunction(() => window.__umlaut?.ready());
+  await openSample(page);
   await page.evaluate((s) => window.__umlaut.setText(s), source);
   await expect.poll(() => page.evaluate(() => window.__umlaut.model()?.elements.length)).toBe(0);
 }
