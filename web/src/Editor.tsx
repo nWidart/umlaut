@@ -1,11 +1,17 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
+import { ChangeSet } from '@codemirror/state';
+import { redo, undo } from '@codemirror/commands';
 import type { Range, TextEdit } from './model';
 
 export interface EditorHandle {
   getText(): string;
-  applyEdits(edits: TextEdit[]): void;
+  /** Applies edit batches as one undoable transaction; each batch is relative to the text after
+   *  the previous batches. */
+  applyEdits(batches: TextEdit[][]): void;
   select(range: Range): void;
+  undo(): void;
+  redo(): void;
 }
 
 interface Props {
@@ -53,10 +59,20 @@ export function Editor({ ref, initial, onChange, onCursor }: Props) {
 
   useImperativeHandle(ref, () => ({
     getText: () => view.current!.state.doc.toString(),
-    // All edits are relative to the current document, so they go in one transaction.
-    applyEdits: (edits) => {
-      if (edits.length) view.current!.dispatch({ changes: edits.map((e) => ({ from: e.start, to: e.end, insert: e.insert })) });
+    applyEdits: (batches) => {
+      const v = view.current!;
+      let changes: ChangeSet | null = null;
+      let length = v.state.doc.length;
+      for (const edits of batches) {
+        if (!edits.length) continue;
+        const next = ChangeSet.of(edits.map((e) => ({ from: e.start, to: e.end, insert: e.insert })), length);
+        changes = changes ? changes.compose(next) : next;
+        length = next.newLength;
+      }
+      if (changes) v.dispatch({ changes, userEvent: 'input.canvas' });
     },
+    undo: () => undo(view.current!),
+    redo: () => redo(view.current!),
     select: ({ start, end }) => {
       const len = view.current!.state.doc.length;
       const from = Math.min(start, len), to = Math.min(end, len);

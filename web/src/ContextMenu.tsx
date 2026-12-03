@@ -1,0 +1,144 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+
+export type MenuItem =
+  | { separator: true }
+  | {
+      label: string;
+      /** Shortcut shown on the right (display only). */
+      hint?: string;
+      action?(): void;
+      items?: MenuItem[];
+      disabled?: boolean;
+      checked?: boolean;
+      danger?: boolean;
+    };
+
+type Entry = Exclude<MenuItem, { separator: true }>;
+const isEntry = (i: MenuItem): i is Entry => !('separator' in i);
+
+export interface MenuState {
+  x: number;
+  y: number;
+  items: MenuItem[];
+  title?: string;
+}
+
+interface Props extends MenuState {
+  onClose(): void;
+  /** Submenus close on ArrowLeft back to their parent. */
+  onBack?(): void;
+}
+
+/** Keyboard-navigable context menu at viewport coordinates, with nested submenus. */
+export function ContextMenu({ x, y, items, title, onClose, onBack }: Props) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x, y });
+  const [active, setActive] = useState(-1);
+  const [sub, setSub] = useState<{ index: number; x: number; y: number } | null>(null);
+
+  // Keep the menu inside the viewport.
+  useLayoutEffect(() => {
+    const r = ref.current!.getBoundingClientRect();
+    setPos({ x: Math.max(4, Math.min(x, innerWidth - r.width - 4)), y: Math.max(4, Math.min(y, innerHeight - r.height - 4)) });
+  }, [x, y]);
+
+  useEffect(() => {
+    if (onBack) return; // the root menu owns the global listeners
+    const close = (e: Event) => {
+      if (!(e.target instanceof Node) || !(e.target as Element).closest?.('.ctx-menu')) onClose();
+    };
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('wheel', onClose, { passive: true });
+    window.addEventListener('blur', onClose);
+    return () => {
+      window.removeEventListener('pointerdown', close, true);
+      window.removeEventListener('wheel', onClose);
+      window.removeEventListener('blur', onClose);
+    };
+  }, [onClose, onBack]);
+
+  useEffect(() => {
+    if (!sub) ref.current?.focus();
+  }, [sub]);
+
+  const openSub = (index: number) => {
+    const el = ref.current?.querySelectorAll<HTMLElement>('[data-index]')[index];
+    const r = el?.getBoundingClientRect();
+    if (r) setSub({ index, x: r.right - 2, y: r.top - 5 });
+  };
+
+  const activate = (index: number) => {
+    const item = items[index];
+    if (!item || !isEntry(item) || item.disabled) return;
+    if (item.items) openSub(index);
+    else {
+      onClose();
+      item.action?.();
+    }
+  };
+
+  const move = (dir: 1 | -1) => {
+    for (let i = 1; i <= items.length; i++) {
+      const next = (active + dir * i + items.length * 2) % items.length;
+      const item = items[next];
+      if (isEntry(item) && !item.disabled) return setActive(next);
+    }
+  };
+
+  const subItem = sub && items[sub.index];
+  return (
+    <>
+      <div
+        ref={ref}
+        className="ctx-menu"
+        role="menu"
+        tabIndex={-1}
+        style={{ left: pos.x, top: pos.y }}
+        onContextMenu={(e) => e.preventDefault()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+          else if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight') { e.preventDefault(); activate(active); }
+          else if (e.key === 'ArrowLeft' && onBack) onBack();
+          else if (e.key === 'Escape') (onBack ?? onClose)();
+        }}
+      >
+        {title && <div className="ctx-title">{title}</div>}
+        {items.map((item, i) =>
+          isEntry(item) ? (
+            <button
+              key={i}
+              data-index={i}
+              role="menuitem"
+              className={`ctx-item${i === active ? ' active' : ''}${item.danger ? ' danger' : ''}`}
+              disabled={item.disabled}
+              onPointerEnter={() => {
+                setActive(i);
+                if (item.items && !item.disabled) openSub(i);
+                else setSub(null);
+              }}
+              onClick={() => activate(i)}
+            >
+              <span className="ctx-check">{item.checked ? '✓' : ''}</span>
+              <span className="ctx-label">{item.label}</span>
+              {item.hint && <kbd className="ctx-hint">{item.hint}</kbd>}
+              {item.items && <span className="ctx-arrow">›</span>}
+            </button>
+          ) : (
+            <div key={i} className="ctx-sep" role="separator" />
+          ),
+        )}
+      </div>
+      {sub && subItem && isEntry(subItem) && subItem.items && (
+        <ContextMenu
+          x={sub.x}
+          y={sub.y}
+          items={subItem.items}
+          onClose={onClose}
+          onBack={() => setSub(null)}
+        />
+      )}
+    </>
+  );
+}

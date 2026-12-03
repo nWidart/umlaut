@@ -1,10 +1,11 @@
-import type { PointerEvent } from 'react';
+import type { MouseEvent, PointerEvent } from 'react';
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react';
 import type { Element, ElementKind, Package } from './model';
-import { compartmentHeight, compartments, stereoText } from './geometry';
+import { LINE_H, compartmentHeight, compartments, stereoText } from './geometry';
+import { InlineInput, useInteraction } from './interaction';
 
 export type ElementNode = Node<{ el: Element }, 'element'>;
-export type PackageNode = Node<{ pkg: Package; onGrab(pkg: string, e: PointerEvent): void }, 'package'>;
+export type PackageNode = Node<{ pkg: Package; dropTarget: boolean; onGrab(pkg: string, e: PointerEvent): void }, 'package'>;
 
 const BADGES: Partial<Record<ElementKind, [string, string]>> = {
   class: ['C', '#add1b2'],
@@ -25,14 +26,18 @@ const BADGES: Partial<Record<ElementKind, [string, string]>> = {
 
 const SEPARATOR = /^(--|\.\.|==|__)(.*?)(--|\.\.|==|__)?$/;
 
+// Edges are routed independently of handles; handles are only grips to start a connection.
 function Handles() {
   return (
     <>
-      <Handle type="target" position={Position.Top} className="uml-handle uml-handle-target" />
-      <Handle type="source" position={Position.Bottom} className="uml-handle uml-handle-source" />
+      {[Position.Top, Position.Right, Position.Bottom, Position.Left].map((p) => (
+        <Handle key={p} id={p} type="source" position={p} className="uml-handle" />
+      ))}
     </>
   );
 }
+
+const stop = (e: MouseEvent) => e.stopPropagation();
 
 export function ElementNodeView({ data: { el }, width, height, selected }: NodeProps<ElementNode>) {
   if (el.kind === 'note') {
@@ -43,41 +48,72 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
       </div>
     );
   }
+  const { editing, startEdit, openKindMenu } = useInteraction();
+  const mine = editing?.id === el.id ? editing : null;
   const [letter, color] = BADGES[el.kind] ?? ['?', '#d0d0d0'];
   const italic = el.kind === 'interface' || el.kind === 'abstract_class';
   const stereo = stereoText(el);
+  const groups = compartments(el);
+  const newAfter = mine?.kind === 'new-member' ? mine.after : undefined;
+  // The new-member row goes after member `after`, or at the end of the last compartment.
+  const newRowIn = newAfter === undefined ? -1 : newAfter === null ? groups.length - 1 : groups.findIndex((g) => g.some((m) => el.members.indexOf(m) === newAfter));
+  const newRow = <InlineInput key="new" initial="" placeholder="+field: Type  or  +method(): Type" className="uml-member-input" />;
   return (
-    <div className={`uml-class${selected ? ' selected' : ''}${el.declared ? '' : ' implicit'}`} style={{ width, height }}>
+    <div
+      className={`uml-class${selected ? ' selected' : ''}${el.declared ? '' : ' implicit'}`}
+      style={{ width, height }}
+      onDoubleClick={(e) => { stop(e); startEdit({ kind: 'new-member', id: el.id, after: null }); }}
+    >
       <Handles />
-      <div className="uml-header">
+      <div className="uml-header" onDoubleClick={(e) => { stop(e); startEdit({ kind: 'name', id: el.id }); }}>
         {stereo && <div className="uml-stereo">{stereo}</div>}
         <div className="uml-title">
-          <span className="uml-badge" style={{ background: color }}>{letter}</span>
-          <span className={italic ? 'uml-name italic' : 'uml-name'}>{el.name}</span>
+          <button
+            className="uml-badge nodrag"
+            style={{ background: color }}
+            title="Change kind"
+            onClick={(e) => { stop(e); openKindMenu(el.id, e.clientX, e.clientY); }}
+            onDoubleClick={stop}
+          >
+            {letter}
+          </button>
+          {mine?.kind === 'name' ? (
+            <InlineInput initial={el.name} className="uml-name-input" />
+          ) : (
+            <span className={italic ? 'uml-name italic' : 'uml-name'} title="Double-click to rename">{el.name}</span>
+          )}
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>
-      {compartments(el).map((members, ci) => (
-        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members, ci) }}>
-          {members.map((m, i) => {
+      {groups.map((members, ci) => (
+        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members, ci) + (ci === newRowIn ? LINE_H : 0) }}>
+          {members.flatMap((m) => {
+            const index = el.members.indexOf(m);
             const sep = m.text.match(SEPARATOR);
-            return sep ? (
-              <div key={i} className={`uml-sep sep-${sep[1][0] === '.' ? 'dot' : sep[1][0] === '=' ? 'double' : 'line'}`}>
-                {sep[2] && <span>{sep[2].trim()}</span>}
-              </div>
-            ) : (
-              <div key={i} className="uml-member">{m.text}</div>
-            );
+            const row =
+              mine?.kind === 'member' && mine.index === index ? (
+                <InlineInput key={index} initial={m.text} className="uml-member-input" />
+              ) : sep ? (
+                <div key={index} className={`uml-sep sep-${sep[1][0] === '.' ? 'dot' : sep[1][0] === '=' ? 'double' : 'line'}`}>
+                  {sep[2] && <span>{sep[2].trim()}</span>}
+                </div>
+              ) : (
+                <div key={index} className="uml-member" onDoubleClick={(e) => { stop(e); startEdit({ kind: 'member', id: el.id, index }); }}>
+                  {m.text}
+                </div>
+              );
+            return newAfter === index ? [row, newRow] : [row];
           })}
+          {ci === newRowIn && newAfter === null && newRow}
         </div>
       ))}
     </div>
   );
 }
 
-export function PackageNodeView({ data: { pkg, onGrab }, width, height }: NodeProps<PackageNode>) {
+export function PackageNodeView({ data: { pkg, onGrab, dropTarget }, width, height }: NodeProps<PackageNode>) {
   return (
-    <div className="uml-package" style={{ width, height }}>
+    <div className={`uml-package${dropTarget ? ' drop-target' : ''}`} style={{ width, height }}>
       {/* The tab is the drag grip: frames themselves let clicks through to the pane and edges. */}
       <div className="uml-package-tab nopan nodrag" title={`Drag to move ${pkg.id}`} onPointerDown={(e) => onGrab(pkg.id, e)}>
         {pkg.name}

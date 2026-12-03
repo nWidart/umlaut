@@ -1,8 +1,48 @@
-import { BaseEdge, EdgeLabelRenderer, type Edge, type EdgeProps } from '@xyflow/react';
-import type { Head, Relation } from './model';
+import { BaseEdge, EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from '@xyflow/react';
+import { useInteraction } from './interaction';
+import { EDITABLE_KINDS, type Head, type Relation, type RelationKind } from './model';
 import { midpoint, roundedPath, type Pt } from './routing';
 
 export type RelationEdge = Edge<{ rel: Relation; route: Pt[]; highlight: boolean }, 'relation'>;
+
+/** PlantUML arrow for each kind, as written left to right. */
+export const KIND_ARROWS: Record<RelationKind, string> = {
+  extension: '--|>', implementation: '..|>', composition: '*--', aggregation: 'o--', dependency: '..>',
+  association: '--', directed_association: '-->', link: '..', other: '?',
+};
+
+export const kindLabel = (k: RelationKind) => k.replace('_', ' ');
+
+/** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
+function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
+  const { setRelationKind, deleteRelation } = useInteraction();
+  const zoom = useStore((s) => s.transform[2]);
+  return (
+    <div
+      className="edge-toolbar nodrag nopan"
+      style={{ transform: `translate(-50%, -100%) translate(${at.x}px, ${at.y - 10 / zoom}px) scale(${1 / zoom})` }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {rel.editable ? (
+        EDITABLE_KINDS.map((k, i) => (
+          <button
+            key={k}
+            className={k === rel.kind ? 'active' : ''}
+            title={`${kindLabel(k)} (${i + 1})`}
+            onClick={() => setRelationKind(rel.index, k)}
+          >
+            {KIND_ARROWS[k]}
+          </button>
+        ))
+      ) : (
+        <span className="edge-toolbar-note">{rel.arrow === 'of' ? 'note link' : `declared by \`${rel.arrow}\``}</span>
+      )}
+      {rel.arrow !== 'of' && (
+        <button className="danger" title="Delete (⌫)" onClick={() => deleteRelation(rel.index)}>✕</button>
+      )}
+    </div>
+  );
+}
 
 const marker = (h: Head) => (h === 'none' ? undefined : `url(#uml-${h})`);
 
@@ -37,8 +77,9 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
           strokeWidth: selected ? 2 : highlight ? 1.75 : 1.25,
         }}
       />
-      {(rel.label || rel.fromCard || rel.toCard) && (
+      {(rel.label || rel.fromCard || rel.toCard || selected) && (
         <EdgeLabelRenderer>
+          {selected && <EdgeToolbar rel={rel} at={midpoint(route)} />}
           {rel.label && label(rel.label, midpoint(route), 'main')}
           {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'card')}
           {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'card')}

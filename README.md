@@ -39,11 +39,32 @@ mkdir -p .tools && curl -L -o .tools/plantuml.jar \
   https://github.com/plantuml/plantuml/releases/download/v1.2026.10/plantuml-1.2026.10.jar
 ```
 
-Inspect the tree and model of any file:
+Inspect the tree and model of any file, or try a refactor from the command line:
 
 ```sh
 CST=1 cargo run -p umlaut-core --example dump -- fixtures/library.puml
+cargo run -p umlaut-core --example refactor -- fixtures/library.puml rename org.example.library.lending.service.BookService AdviceService
 ```
+
+## Editing on the canvas
+
+Every gesture becomes a minimal, undoable text edit; the source pane shows the result live.
+
+| Do | How |
+| --- | --- |
+| Add a class | Double-click empty canvas (inside a package frame to add it there), type the name, Enter |
+| Add members | Enter on a selected class, or keep pressing Enter after naming it; empty Enter stops |
+| Rename / edit a member | Double-click the name or the member, or F2 |
+| Change a class kind | Click its kind badge (C, I, A, E…) |
+| Connect | Drag from a dot on a class to another class; the new relation is selected |
+| Change a relation type | Click it and pick from the toolbar, or press 1–8 |
+| Move into a package | Drag the class onto the package frame (it highlights), or right-click → Move to |
+| Move a package | Drag its tab |
+| Delete | Select and press ⌫ |
+| Undo / redo | ⌘Z / ⇧⌘Z (the editor history) |
+| Show / hide source | ⌘\, drag the splitter, or double-click it |
+
+Right-click a class, relation or empty space for every action with its shortcut.
 
 ## Layout positions
 
