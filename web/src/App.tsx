@@ -8,6 +8,7 @@ import { CanvasDock } from './CanvasDock';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
+import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NoteDialog, type NoteRequest } from './NoteDialog';
 import { PackageDialog, commonPackage, within, type PackageDialogRequest } from './PackageDialog';
@@ -684,6 +685,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   const diagnostics = model?.diagnostics ?? [];
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
+  // A broken document shows its diagnostics instead: the canvas is not truly empty then.
+  const blank = !!model && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
   const more = `right-click or ${hintOf('palette.open')} for more`;
   // Shown only while something is going on: a drag, a connection or a selection beyond one element.
   const hint = dropTarget
@@ -826,6 +829,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               <Background gap={24} />
             </ReactFlow>
           </InteractionContext>
+          {blank && <EmptyCanvas context={context} />}
           <div className="canvas-chrome">
             <ViewportPill context={context} />
             <div className="canvas-center">
