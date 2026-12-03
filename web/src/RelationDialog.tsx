@@ -44,7 +44,9 @@ const samePatch = (a: core.RelationPatch, b: core.RelationPatch) =>
   (a.fromCard ?? '') === (b.fromCard ?? '') && (a.toCard ?? '') === (b.toCard ?? '') && a.direction === b.direction;
 
 /** Modal editor for one relation statement. */
-export function RelationDialog({ index, model, getText, onSave, onClose }: Props) {
+export function RelationDialog({ index, model: liveModel, getText, onSave, onClose }: Props) {
+  // The diagram as it was when the dialog opened (saving changes the live model first).
+  const [model] = useState(liveModel);
   const id = useId();
   const rel = model.relations[index];
   const initial = useMemo(() => toPatch(rel), [rel]);

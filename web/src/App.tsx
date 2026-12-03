@@ -6,6 +6,7 @@ import {
 import fixture from '../../fixtures/library.puml?raw';
 import { ClassDialog, ELEMENT_KINDS, type DialogRequest } from './ClassDialog';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
+import { ErrorBoundary } from './ErrorBoundary';
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import { Editor, type EditorHandle } from './Editor';
@@ -624,18 +625,27 @@ function Workspace() {
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
-      {relationDialog !== null && model && (
-        <RelationDialog
-          index={relationDialog}
-          model={model}
-          getText={getText}
-          onSave={(steps) => runEdit(steps) !== null}
-          onClose={() => setRelationDialog(null)}
-        />
-      )}
-      {dialog && model && (
-        <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
-      )}
+      <ErrorBoundary
+        key={`${dialog ? 'c' : ''}${relationDialog ?? ''}`}
+        onError={(e) => {
+          setDialog(null);
+          setRelationDialog(null);
+          showToast(`The editor failed and was closed: ${e.message}. Your diagram is unchanged.`);
+        }}
+      >
+        {relationDialog !== null && model && (
+          <RelationDialog
+            index={relationDialog}
+            model={model}
+            getText={getText}
+            onSave={(steps) => runEdit(steps) !== null}
+            onClose={() => setRelationDialog(null)}
+          />
+        )}
+        {dialog && model && (
+          <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
+        )}
+      </ErrorBoundary>
     </div>
   );
 }

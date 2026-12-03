@@ -78,7 +78,10 @@ const sameDraft = (a: Draft, b: Draft) =>
   sameList(a.members.map((m) => m.text), b.members.map((m) => m.text));
 
 /** Modal editor for one class: every field is validated by running the edit against the core. */
-export function ClassDialog({ request, model, getText, onSave, onClose }: Props) {
+export function ClassDialog({ request, model: liveModel, getText, onSave, onClose }: Props) {
+  // The diagram as it was when the dialog opened. Saving changes the live model before the
+  // dialog has closed; after a rename or move the class's old id no longer exists in it.
+  const [model] = useState(liveModel);
   const fieldId = useId();
   const initial = useMemo(() => initialDraft(request, model, getText()), [request]); // eslint-disable-line react-hooks/exhaustive-deps
   const [draft, setDraft] = useState(initial);
