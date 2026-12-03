@@ -2,6 +2,7 @@
 
 pub mod edit;
 pub mod model;
+pub mod notes;
 pub mod parser;
 pub mod refactor;
 pub mod syntax;
@@ -9,6 +10,7 @@ pub mod types;
 
 pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
 pub use model::{ElementKind, Lookup, Model, RelationKind, analyze};
+pub use notes::{Attach, NoteEdit, NoteSpec, add_note, note_spec, update_note};
 pub use parser::parse;
 pub use refactor::{
     RelationPatch, add_element, add_member, delete_element, delete_relation, move_element,

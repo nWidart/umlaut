@@ -134,7 +134,7 @@ fn last_segment(src: &str, r: Range) -> Range {
 }
 
 /// The statement's full lines when it is alone on them, else just its range.
-fn whole_lines(src: &str, r: Range) -> Range {
+pub(crate) fn whole_lines(src: &str, r: Range) -> Range {
     let (start, end) = (r.start as usize, r.end as usize);
     let ls = line_start(src, start);
     let le = line_end(src, end);
@@ -148,7 +148,7 @@ fn whole_lines(src: &str, r: Range) -> Range {
     }
 }
 
-fn ref_candidates(id: &str) -> Vec<String> {
+pub(crate) fn ref_candidates(id: &str) -> Vec<String> {
     let mut v = vec![
         quote_if_needed(short_name(id)),
         quote_if_needed(id),
@@ -271,13 +271,16 @@ fn verify(
     Ok(new)
 }
 
-fn element<'m>(model: &'m Model, id: &str) -> Result<&'m crate::model::Element, EditError> {
+pub(crate) fn element<'m>(
+    model: &'m Model,
+    id: &str,
+) -> Result<&'m crate::model::Element, EditError> {
     model
         .element(id)
         .ok_or_else(|| EditError(format!("unknown element `{id}`")))
 }
 
-fn check_name(name: &str) -> Result<(), EditError> {
+pub(crate) fn check_name(name: &str) -> Result<(), EditError> {
     if name.is_empty() || !name.chars().all(is_word_char) {
         return err(format!(
             "`{name}` is not a valid name (letters, digits, `_`, `$`)"
@@ -550,7 +553,7 @@ fn clause_ref_removal(src: &str, r: Range) -> Option<Range> {
     Some(range.into())
 }
 
-fn removal_edits(mut ranges: Vec<Range>) -> Vec<TextEdit> {
+pub(crate) fn removal_edits(mut ranges: Vec<Range>) -> Vec<TextEdit> {
     ranges.sort_by_key(|r| (r.start, r.end));
     let mut merged: Vec<Range> = Vec::new();
     for r in ranges {
@@ -607,9 +610,12 @@ pub fn delete_element(src: &str, id: &str) -> Result<Vec<TextEdit>, EditError> {
             .map(|l| whole_lines(src, l.range)),
     );
     let text = apply(src, &removal_edits(ranges));
+    // Anonymous notes after a removed one are numbered one lower now; so are their layout lines.
+    let text = crate::notes::renumber(&model, text, &[], None, &|x| removed.contains(x));
     let new = analyze(&text);
     let old_ids: BTreeSet<String> = model.elements.iter().map(|e| normalize(&e.id)).collect();
-    if new.element(id).is_some()
+    // (An anonymous note's id passes to the next one; only its count matters, checked below.)
+    if (new.element(id).is_some() && !crate::notes::is_anonymous(id))
         || new
             .elements
             .iter()
