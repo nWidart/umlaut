@@ -1,4 +1,4 @@
-import { edgePoint, expect, expectNotInSource, expectSource, node, open, P, paletteOption, relationKey, test } from './helpers';
+import { center, edgePoint, expect, expectNotInSource, expectSource, frame, node, open, P, paletteOption, relationKey, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 const palette = (page: Page) => page.locator('dialog.palette[open]');
@@ -85,10 +85,14 @@ test('Enter runs the highlighted action; arrows move the highlight', async ({ pa
   await expect(page.locator('dialog[open] h1')).toHaveText('New interface');
 });
 
-test('with a class selected, its actions appear and run on it', async ({ page }) => {
+test('with a class selected, its actions appear, everyday ones first, and run on it', async ({ page }) => {
   await open(page);
   await node(page, `${P}.entity.Vessel`).click();
   await openPalette(page);
+  // The everyday actions come first; one row per kind and per package after them.
+  const classLabels = await palette(page).getByRole('group', { name: 'Class' }).locator('.palette-label').allTextContents();
+  expect(classLabels.slice(0, 6)).toEqual(['Edit…', 'Connect to…', 'Add note…', 'Wrap in new package…', 'Show in source', 'Delete']);
+  expect(classLabels.slice(6).filter((l) => !/^(Change kind|Move) to /.test(l))).toEqual([]);
   await expect(paletteOption(page, 'Class', 'Edit…')).toContainText('↵');
   await expect(paletteOption(page, 'Class', 'Delete')).toContainText('⌫');
   // The current kind is not offered.
@@ -120,6 +124,43 @@ test('with a relation selected, its actions appear and change it', async ({ page
   await expect(paletteOption(page, 'Relation', 'Delete')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expectNotInSource(page, 'CrateRepository *-- CrateService');
+});
+
+test('searching finds elements and packages, by package when names repeat; picking one selects it, centres it at a readable zoom and shows it in the source', async ({ page }) => {
+  await open(page);
+  const zoom = () => page.evaluate(() => new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform).a);
+  const centred = async (target: import('@playwright/test').Locator) => {
+    const [c, view] = [await center(target), await center(page.locator('.react-flow'))];
+    return Math.hypot(c.x - view.x, c.y - view.y) < 2;
+  };
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect.poll(zoom).toBeLessThan(0.85);
+  await openPalette(page);
+  await page.keyboard.type('ManifestService');
+  // Same-named classes are told apart by their package.
+  const goTo = options(page).filter({ has: page.locator('.palette-group').getByText('Go to', { exact: true }) });
+  await expect(goTo.filter({ hasText: /^ManifestService/ }).locator('.palette-detail')).toHaveText([
+    `${P}.service`, 'org.example.harbor.integration.customs',
+  ]);
+  await goTo.filter({ hasText: 'integration.customs' }).click();
+  await expect(palette(page)).toHaveCount(0);
+  const customs = node(page, 'org.example.harbor.integration.customs.ManifestService');
+  await expect(customs).toHaveClass(/selected/);
+  await expect.poll(async () => (await centred(customs)) && (await zoom())).toBeCloseTo(0.85);
+  await expect(page.locator('.cm-activeLine')).toHaveText(/^\s*class ManifestService$/);
+
+  // A closer view keeps its zoom; packages are found too.
+  await page.getByRole('button', { name: /^Zoom .*, reset to 100%$/ }).click();
+  await expect.poll(zoom).toBe(1);
+  await openPalette(page);
+  await page.keyboard.type('gateway');
+  await expect(options(page).first().locator('.palette-label')).toHaveText('gateway');
+  await expect(options(page).first().locator('.palette-detail')).toHaveText(P);
+  await page.keyboard.press('Enter');
+  // The pan dips the zoom mid-animation: wait for it to settle.
+  await expect.poll(async () => (await centred(frame(page, `${P}.gateway`))) && (await zoom())).toBe(1);
+  await expect(customs).not.toHaveClass(/selected/);
+  await expect(page.locator('.cm-activeLine')).toHaveText(/^\s*package "gateway" \{$/);
 });
 
 test('the toolbar button opens the palette, and clicking an action runs it', async ({ page }) => {

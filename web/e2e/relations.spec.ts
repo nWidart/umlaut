@@ -1,4 +1,4 @@
-import { dialog, edgePoint, expect, expectNotInSource, expectSource, open, relationKey, test } from './helpers';
+import { dialog, edgePoint, expect, expectNotInSource, expectSource, node, open, P, relationKey, test } from './helpers';
 
 async function selectEdge(page: import('@playwright/test').Page, from: string, to: string) {
   const key = await relationKey(page, from, to);
@@ -108,4 +108,40 @@ test('a selected relation stays the same relation when the source changes around
   // Keys act on the relation that was selected, not on whatever now sits at its old index.
   await page.keyboard.press('3');
   await expectSource(page, 'PalletRepository ..> CrateService\n            CrateRepository *-- CrateService');
+});
+
+test('Connect to… (R or the palette) adds a relation of the last used type to the picked element, in one undo step, and selects it, named by short names', async ({ page }) => {
+  await open(page);
+  const picker = page.getByRole('dialog', { name: 'Connect to' });
+  await node(page, `${P}.entity.Vessel`).click();
+  await page.keyboard.press('r');
+  await expect(picker.getByRole('combobox')).toBeFocused();
+  await expect(picker.getByRole('combobox')).toHaveAttribute('placeholder', 'Connect Vessel to…');
+  // Every element but the one connected from, listed before any query.
+  const count = await page.evaluate(() => window.__umlaut.model()!.elements.length);
+  await expect(picker.getByRole('option')).toHaveCount(count - 1);
+  await expect(picker.locator('.palette-label').getByText('Vessel', { exact: true })).toHaveCount(0);
+  await page.keyboard.type('TankService');
+  await page.keyboard.press('Enter');
+  await expect(picker).toHaveCount(0);
+  await expectSource(page, 'Vessel --> TankService\n');
+  const key = await relationKey(page, 'entity.Vessel', 'TankService');
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveClass(/selected/);
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveAttribute('aria-label', 'Relation from Vessel to TankService');
+  await page.keyboard.press('3');
+  await expectSource(page, 'Vessel --* TankService\n');
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectNotInSource(page, 'Vessel --> TankService');
+
+  // From the palette, with the type used last.
+  await node(page, `${P}.entity.Pallet`).click();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('connect');
+  await page.keyboard.press('Enter');
+  await expect(picker.getByRole('combobox')).toBeFocused();
+  await page.keyboard.type('VesselService');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Pallet *-- VesselService\n');
+  await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveAccessibleName(/^Composition/);
 });
