@@ -334,6 +334,7 @@ pub struct Relation {
     pub from_card: Option<String>,
     pub to_card: Option<String>,
     pub arrow: String,
+    /// False for `extends` / `implements` clauses and note links, which their element's editor owns.
     pub editable: bool,
     pub hidden: bool,
     /// Layout hint written in the arrow: `up`, `down`, `left` or `right`.
@@ -1158,6 +1159,19 @@ impl Builder<'_> {
     }
 
     fn finish(mut self) -> Model {
+        // A statement linking a note (`N .. A`) belongs to the note: its editor owns it.
+        let notes: HashSet<String> = self
+            .model
+            .elements
+            .iter()
+            .filter(|e| e.kind == ElementKind::Note)
+            .map(|e| e.id.clone())
+            .collect();
+        for r in &mut self.model.relations {
+            if notes.contains(&r.from) || notes.contains(&r.to) {
+                r.editable = false;
+            }
+        }
         for r in &self.model.relations {
             let Some((child, parent)) = r.supertype() else {
                 continue;
