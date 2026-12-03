@@ -286,3 +286,51 @@ fn relations_are_addressed_by_their_place_in_the_text_and_their_ends() {
     };
     assert!(umlaut_core::delete_relation(&src2, &wrong).is_err());
 }
+
+#[test]
+fn clause_names_resolve_like_plantuml() {
+    let src = include_str!("../../../fixtures/clauses.puml");
+    let m = analyze(src);
+    let implements = |id: &str| m.element(id).unwrap().implements.clone();
+    let extends = |id: &str| m.element(id).unwrap().extends.clone();
+    assert_eq!(implements("same.Impl"), ["same.Api"]);
+    // A plain name is looked up in the current package only.
+    assert_eq!(implements("ancestor.inner.Impl"), ["ancestor.inner.Api"]);
+    assert_eq!(implements("fromroot.Impl"), ["fromroot.RootApi"]);
+    assert_eq!(implements("siblings.right.Impl"), ["siblings.right.Api"]);
+    assert_eq!(extends("nephew.Impl"), ["nephew.Base"]);
+    assert!(!m.element("nephew.Base").unwrap().declared);
+    // Relations look further, but now find the class the clause created first.
+    assert_eq!(extends("nephew.ByRelation"), ["nephew.Base"]);
+    // A dotted name: from the root first, then from the current package.
+    assert_eq!(implements("relative.Impl"), ["relative.inner.Api"]);
+    assert_eq!(implements("relative.Absolute"), ["relative.inner.Api"]);
+    assert_eq!(implements("qualified.Impl"), ["relative.inner.Api"]);
+    assert_eq!(implements("shadow.Impl"), ["left.Api"]);
+    assert_eq!(implements("shadow.deep.Impl"), ["left.Api"]);
+    // A new class where another one was probably meant is worth a warning.
+    let warnings: Vec<_> = m
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .map(|d| d.message.as_str())
+        .collect();
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("`Base`") && w.contains("write `.nephew.inner.Base`")),
+        "{warnings:?}"
+    );
+}
+
+#[test]
+fn set_supertypes_qualifies_a_parent_in_another_package() {
+    let src =
+        "@startuml\npackage a {\n  package b {\n    interface J\n  }\n  class X\n}\n@enduml\n";
+    let edits = umlaut_core::set_supertypes(src, "a.X", &[], &["a.b.J".to_string()]).unwrap();
+    let out = apply(src, &edits);
+    assert!(out.contains("class X implements a.b.J\n"), "{out}");
+    let m = analyze(&out);
+    assert_eq!(m.element("a.X").unwrap().implements, ["a.b.J"]);
+    assert_eq!(m.elements.len(), 2);
+}

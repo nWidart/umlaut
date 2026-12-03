@@ -1,0 +1,57 @@
+@startuml
+' Names in extends / implements clauses: PlantUML looks a plain name up only in the current
+' package, and a dotted name from the root, then from the current package.
+
+interface RootApi
+package same {
+    interface Api
+    class Impl implements Api
+}
+package ancestor {
+    interface Api
+    package inner {
+        class Impl implements Api
+    }
+}
+package fromroot {
+    class Impl implements RootApi
+}
+package siblings {
+    package left {
+        interface Api
+    }
+    package right {
+        class Impl implements Api
+    }
+}
+package nephew {
+    package inner {
+        abstract class Base
+    }
+    class Impl extends Base
+    class ByRelation
+    ByRelation --|> Base
+}
+package relative {
+    package inner {
+        interface Api
+    }
+    class Impl implements inner.Api
+    class Absolute implements .relative.inner.Api
+}
+package qualified {
+    class Impl implements relative.inner.Api
+}
+package left {
+    interface Api
+}
+package shadow {
+    package left {
+        interface Api
+    }
+    class Impl implements left.Api
+    package deep {
+        class Impl implements left.Api
+    }
+}
+@enduml

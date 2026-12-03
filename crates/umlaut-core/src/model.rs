@@ -813,6 +813,53 @@ impl Builder<'_> {
         target
     }
 
+    /// Resolves a name in an `extends` / `implements` clause. PlantUML looks these up more
+    /// narrowly than names in relations: a plain name only in the current package, a dotted name
+    /// from the root and then from the current package. Anything else becomes a new class in the
+    /// current package.
+    fn resolve_clause(&mut self, code: &str, range: Range) -> String {
+        let scope = self.current().to_string();
+        let found = match code.strip_prefix('.') {
+            Some(abs) => Some(abs.to_string()),
+            None if code.contains('.') => [code.to_string(), join(&scope, code)]
+                .into_iter()
+                .find(|id| self.index.contains_key(id)),
+            None => Some(join(&scope, code)),
+        }
+        .filter(|id| self.index.contains_key(id));
+        let target = match found {
+            Some(id) => id,
+            None => {
+                let elsewhere = self.lookup_quiet(code);
+                let id = self.declare(code, ElementKind::Class, short_name(code), range);
+                self.model.elements[self.index[&id]].declared = false;
+                if let Some(other) = elsewhere.filter(|o| *o != id) {
+                    let msg = format!(
+                        "PlantUML looks up `{code}` in an extends or implements clause only in `{}`, \
+                         so it creates a new class instead of using `{other}`; write `.{other}`",
+                        if scope.is_empty() { "the root" } else { &scope }
+                    );
+                    self.diag(Severity::Warning, msg, range);
+                }
+                id
+            }
+        };
+        self.model.refs.push(Ref {
+            range,
+            target: target.clone(),
+        });
+        target
+    }
+
+    /// The element `code` names from the current package by the relation rules, if one exists.
+    fn lookup_quiet(&self, code: &str) -> Option<String> {
+        let ids = self.model.elements.iter().map(|e| e.id.as_str());
+        match find(|id| self.index.contains_key(id), ids, self.current(), code) {
+            Lookup::Found { id } => Some(id),
+            _ => None,
+        }
+    }
+
     fn lookup(&mut self, code: &str, range: Range) -> String {
         let index = &self.index;
         let ids = self.model.elements.iter().map(|e| e.id.as_str());
@@ -931,7 +978,7 @@ impl Builder<'_> {
             };
             for r in clause.children().filter(|n| n.kind() == NAME_REF) {
                 let r_range: Range = r.text_range().into();
-                let target = self.resolve(&name_text(&r), r_range);
+                let target = self.resolve_clause(&name_text(&r), r_range);
                 self.push_relation(Relation {
                     index: 0,
                     from: id.clone(),
