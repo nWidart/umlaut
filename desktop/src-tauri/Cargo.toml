@@ -1,6 +1,6 @@
 [package]
 name = "umlaut-desktop"
-version = "0.3.1"
+version = "0.3.2"
 description = "umlaut desktop app: the web canvas in a native window, editing .puml files on disk"
 edition = "2024"
 license = "MIT"
