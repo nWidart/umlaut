@@ -2,6 +2,12 @@
 
 The release workflow uses the section for a release as its GitHub Release notes.
 
+## 0.3.2
+
+- Hovering a relation highlights it and names it in a tooltip.
+- Member visibility is picked from a dropdown in the inspector, and the member field no longer shows
+  the visibility marker.
+
 ## 0.3.1
 
 - Large diagrams are laid out package by package, and long member lists are capped until the class
