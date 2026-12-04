@@ -80,10 +80,10 @@ mkdir -p .tools && curl -L -o .tools/plantuml.jar \
   https://github.com/plantuml/plantuml/releases/download/v1.2026.10/plantuml-1.2026.10.jar
 ```
 
-Browser tests run headless (`--headed` to watch) in the installed Google Chrome (or
-`PW_CHANNEL=chromium` after `npx playwright install chromium`), with two workers, on port 5299
-(override with `PORT`). They test a production build served by `vite preview`, reusing a server
-already on the port; `PW_DEV=1` tests the dev server instead.
+Browser tests run headless (`--headed` to watch) in Playwright's bundled Chromium (run
+`npx playwright install chromium` once; `PW_CHANNEL=chrome` uses Google Chrome), with two workers,
+on port 5299 (override with `PORT`). They test a production build served by `vite preview`,
+reusing a server already on the port; `PW_DEV=1` tests the dev server instead.
 
 ## Contributing
 
