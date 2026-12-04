@@ -308,6 +308,7 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 }
 .uml-members { flex: none; padding: 4px 0; border-top: 1px solid var(--border-subtle); font-family: var(--mono); font-size: 11.5px; font-variant-ligatures: none; }
 .uml-member { height: 18px; line-height: 18px; padding: 0 10px; white-space: pre; }
+.uml-more { color: var(--text-secondary); font-style: italic; }
 .uml-type { color: var(--text-secondary); }
 .vis-public { color: var(--vis-public); }
 .vis-private { color: var(--vis-private); }

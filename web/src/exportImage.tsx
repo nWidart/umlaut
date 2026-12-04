@@ -6,7 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { DASH, Markers, nearEnd } from './edges';
 import {
   ACCENT_H, BORDER, COMP_PAD, FONTS, GAP, ICON, LINE_H, MEMBER_PAD, NOTE_BAR, NOTE_PAD, STEREO_H, TAB_ICON, TAB_PAD, TITLE_H,
-  compartmentHeight, compartments, headerHeight, isSeparator, italicName, stereoText, tabRect, textWidth,
+  compartmentHeight, headerHeight, lineCounts, moreText, shownCompartments, isSeparator, italicName, stereoText, tabRect, textWidth,
   type PackageFrame, type Rect,
 } from './geometry';
 import { GLYPHS } from './icons';
@@ -158,6 +158,8 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
     const genW = el.generics ? textWidth(el.generics, FONTS.generics) + 8 : 0;
     const left = r.x + r.width / 2 - (ICON + GAP + nameW + (genW ? GAP + genW : 0)) / 2;
     let top = r.y + BORDER + head;
+    const shown = shownCompartments(el);
+    const lines = lineCounts(shown);
     return (
       <g key={el.id} data-element={el.id} opacity={el.declared ? undefined : 0.72}>
         <clipPath id={`clip-${i}`}><rect x={r.x + BORDER} y={r.y + BORDER} width={r.width - 2 * BORDER} height={r.height - 2 * BORDER} rx={7} /></clipPath>
@@ -180,13 +182,17 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
             <text x={left + ICON + GAP + nameW + GAP + 4} y={baseline(titleY, 11)} {...mono(11)} fill={t('text-secondary')}>{el.generics}</text>
           </>
         )}
-        {compartments(el).map((members, c) => {
+        {shown.lists.map((members, c) => {
           const at = top;
-          top += compartmentHeight(members.length);
+          top += compartmentHeight(lines[c]);
+          const mid = (j: number) => at + 1 + COMP_PAD + j * LINE_H + LINE_H / 2;
           return (
             <g key={c}>
               <line x1={r.x + BORDER} x2={r.x + r.width - BORDER} y1={at + 0.5} y2={at + 0.5} {...stroke(t('border-subtle'))} />
-              {members.map((m, j) => member(m, r, at + 1 + COMP_PAD + j * LINE_H + LINE_H / 2, j))}
+              {members.map((m, j) => member(m, r, mid(j), j))}
+              {shown.more > 0 && c === shown.lists.length - 1 && (
+                <text x={r.x + BORDER + MEMBER_PAD} y={baseline(mid(members.length), 11.5)} {...mono(11.5)} fontStyle="italic" fill={t('text-secondary')}>{moreText(shown.more)}</text>
+              )}
             </g>
           );
         })}
