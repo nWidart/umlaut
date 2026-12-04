@@ -19,7 +19,7 @@ test('⌘K opens the palette with every action and its shortcut, under group hea
   await expect(paletteOption(page, 'Diagram', 'Auto layout')).toHaveCount(1);
   await expect(paletteOption(page, 'Diagram', 'New interface').locator('.palette-hint')).toHaveText('I');
   // Each group is listed once, under its header; rows do not repeat the group.
-  await expect(palette(page).locator('.palette-heading')).toHaveText(['Diagram', 'View', 'Selection']);
+  await expect(palette(page).locator('.palette-heading')).toHaveText(['Diagram', 'View', 'Selection', 'Export', 'File']);
   await expect(palette(page).locator('.palette-group')).toHaveCount(0);
   await expect(palette(page).locator('.palette-foot')).toHaveText('↑↓ navigate↵ runEsc close');
   // Nothing is selected, so nothing acts on a class or relation.

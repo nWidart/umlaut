@@ -45,11 +45,31 @@ test('new diagrams open in the editor and save themselves', async ({ page }) => 
   await create(page, 'New diagram', 'Orders');
   await page.waitForFunction(() => window.__umlaut?.ready());
   expect(await source(page)).toBe('@startuml\n\n@enduml\n');
-  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass Order\nclass LineItem\n@enduml\n'));
+  // The toolbar says when the change is stored: saving while the save waits, then saved.
+  const shown = await page.evaluate(async () => {
+    window.__umlaut.setText('@startuml\nclass Order\nclass LineItem\n@enduml\n');
+    await new Promise(requestAnimationFrame);
+    return document.querySelector('.doc-save')?.textContent;
+  });
+  expect(shown).toBe('Saving…');
+  await expect(page.locator('.doc-save')).toHaveText('Saved');
+  // ⌘S saves at once, also from the source pane, instead of the browser saving the page.
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass Order\nclass LineItem\nclass Invoice\n@enduml\n'));
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(page.getByRole('status')).toHaveText('Saved.');
+  const stored = await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve) => { const r = indexedDB.open('umlaut-library'); r.onsuccess = () => resolve(r.result); });
+    return new Promise<string>((resolve) => {
+      const r = db.transaction('entries').objectStore('entries').get('shop/Orders.puml');
+      r.onsuccess = () => { db.close(); resolve(r.result.text); };
+    });
+  });
+  expect(stored).toContain('class Invoice');
 
   await page.getByRole('button', { name: 'Library' }).click();
   await expect(page.locator('h1')).toHaveText('Library/shop'); // back where it was
-  await expect(page.locator('.card-badge')).toHaveText('2 classes');
+  await expect(page.locator('.card-badge')).toHaveText('3 classes');
 
   // Kept across reloads; the address names the open diagram.
   await page.getByRole('button', { name: 'Open Orders' }).click();
@@ -58,6 +78,32 @@ test('new diagrams open in the editor and save themselves', async ({ page }) => 
   expect(await source(page)).toContain('class LineItem');
   await page.goBack();
   await expect(cards(page).first()).toBeVisible();
+});
+
+test('the open diagram renames from the toolbar; the library and address follow, a taken name is refused', async ({ page }) => {
+  await openLibrary(page);
+  await page.getByRole('button', { name: 'Open Vertical farm' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  const name = page.getByRole('textbox', { name: 'Diagram name' });
+
+  await page.locator('.doc-name').click();
+  await name.fill('Visitor pattern');
+  await name.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('A folder or diagram with that name already exists.');
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await name.press('Escape');
+  await expect(page.locator('.doc-name')).toHaveText('Vertical farm.puml');
+
+  await page.locator('.doc-name').click();
+  await name.fill('Greenhouse');
+  await name.press('Enter');
+  await expect(page.locator('.doc-name')).toHaveText('Greenhouse.puml');
+  await expect(page).toHaveURL(/#\/edit\/Examples%2FGreenhouse\.puml$/);
+  await page.reload();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expect(page.locator('.doc-name')).toHaveText('Greenhouse.puml');
+  await page.getByRole('button', { name: 'Library' }).click();
+  await expect(cards(page)).toHaveText(['Greenhouse', 'Visitor pattern', 'State pattern', 'Decorator pattern']);
 });
 
 test('search looks in names and text; stars and sorting', async ({ page }) => {

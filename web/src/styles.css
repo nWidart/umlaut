@@ -1,5 +1,6 @@
 /* Sizes here mirror the constants in geometry.ts (FONTS, LINE_H, ACCENT_H, TITLE_H, STEREO_H, COMP_PAD, TAB_H, PKG_TAB). */
-:root {
+/* Colour tokens apply to any element with a data-theme, not only <html>: exports read either theme's from a hidden one. */
+:root, [data-theme='light'] {
   --bg-canvas: #f8fafc;
   --bg-chrome: #ffffff;
   --surface-node: #ffffff;
@@ -84,7 +85,7 @@
   background: var(--bg-canvas);
   color-scheme: light;
 }
-:root[data-theme='dark'] {
+[data-theme='dark'] {
   --bg-canvas: #0b1120;
   --bg-chrome: #111827;
   --surface-node: #1e293b;
@@ -224,7 +225,7 @@ body.resizing * { pointer-events: none; }
 .split.tabbed.show-source > .canvas * { visibility: hidden !important; }
 /* The toolbar sheds its labels to fit: the buttons keep their icons and titles. */
 .app.narrow .toolbar { gap: 6px; padding: 8px; }
-.app.narrow .toolbar .label, .app.narrow .toolbar .doc-name, .app.narrow .toolbar .muted, .app.narrow .toolbar .toolbar-sep { display: none; }
+.app.narrow .toolbar .label, .app.narrow .toolbar .doc-name, .app.narrow .toolbar .doc-save, .app.narrow .toolbar .muted, .app.narrow .toolbar .toolbar-sep { display: none; }
 .app.narrow .toolbar > button.back { padding: 4px 6px; }
 .view-tabs button { border: 0; border-radius: 5px; padding: 3px 10px; background: none; color: var(--text-secondary); }
 /* Keyboard focus on an element (the selection ring shows too: Tab selects what it lands on). */
@@ -599,6 +600,24 @@ dialog.palette::backdrop { background: color-mix(in srgb, var(--backdrop) 60%, t
 /* Editor toolbar: back to the library, and the open diagram's name */
 .toolbar > button.back { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px 4px 6px; }
 .toolbar .doc-name { font-weight: 600; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name reads as a title, and shows it can be clicked (to rename) on hover. */
+.toolbar > button.doc-name { border-color: transparent; background: none; padding: 4px 6px; margin-left: -6px; }
+.toolbar > button.doc-name:hover { border-color: var(--border-subtle); background: var(--surface-hover); color: var(--text-primary); }
+.doc-ext { color: var(--text-tertiary); font-weight: 400; }
+.doc-save { flex: none; font-size: 12px; color: var(--text-tertiary); }
+.doc-save.unsaved { color: var(--warning-text); }
+.doc-save.unsaved::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.doc-rename { position: relative; display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; }
+.doc-rename input {
+  font: inherit; font-weight: 600; min-width: 8ch; max-width: 40ch; padding: 3px 5px; border: 1px solid var(--accent); border-radius: 6px;
+  background: var(--bg-chrome); color: var(--text-primary); outline: none; box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.doc-rename input[aria-invalid='true'] { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.doc-rename-error {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; padding: 4px 8px; border: 1px solid var(--danger-border); border-radius: 6px;
+  background: var(--surface-elevated); color: var(--danger-text); font-size: 12px; white-space: nowrap; box-shadow: var(--shadow-pop);
+}
+.toolbar > button.export-btn { display: inline-flex; align-items: center; gap: 4px; }
 
 /* Library */
 .library {

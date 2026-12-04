@@ -5,6 +5,7 @@
 //! recent files list, the diagram library (a folder on disk), the menus and the window title.
 
 mod document;
+mod export;
 mod json_file;
 mod library;
 mod recent;
@@ -82,6 +83,48 @@ fn save_file(app: AppHandle, path: PathBuf, text: String) -> Result<Loaded, Stri
     remember(&app, &mut s, &path);
     set_title(&app, &s.doc);
     Ok(loaded)
+}
+
+/// The open file under its new name.
+#[derive(serde::Serialize)]
+struct Renamed {
+    path: PathBuf,
+    name: String,
+}
+
+/// Renames the open file to `name` (with its extension) in its folder.
+#[tauri::command]
+fn rename_file(app: AppHandle, name: String) -> Result<Renamed, String> {
+    let mut guard = lock(&app);
+    let s = &mut *guard;
+    let from = s
+        .doc
+        .path()
+        .ok_or("Save the diagram to give it a name.")?
+        .to_owned();
+    let to = library::rename_file(s.library.as_mut(), &from, &name).map_err(|e| e.to_string())?;
+    s.doc.moved(&to);
+    s.recent.remove(&from);
+    follow_file(&app, s, &to);
+    Ok(Renamed {
+        path: to,
+        name: s.doc.name(),
+    })
+}
+
+/// Writes an exported file; see [`export`]. Async, so a large image is written off the main thread.
+#[tauri::command]
+async fn write_export(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("The export has no content.".into());
+    };
+    let path = request
+        .headers()
+        .get(export::PATH_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(export::decode_path)
+        .ok_or("The export has no valid file path.")?;
+    export::write(&path, data)
 }
 
 /// Forgets the open file: the web app shows a new, untitled diagram.
@@ -179,9 +222,7 @@ fn open_path<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<Loaded, Stri
     let mut s = lock(app);
     match s.doc.open(path) {
         Ok(loaded) => {
-            s.watch = start_watch(app, path);
-            remember(app, &mut s, path);
-            set_title(app, &s.doc);
+            follow_file(app, &mut s, path);
             Ok(loaded)
         }
         Err(e) => {
@@ -193,6 +234,13 @@ fn open_path<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<Loaded, Stri
             Err(format!("Could not open {}: {e}", path.display()))
         }
     }
+}
+
+/// The open document is now the file at `path`: watch it, list it as recent and show its name.
+fn follow_file<R: Runtime>(app: &AppHandle<R>, s: &mut Shared, path: &Path) {
+    s.watch = start_watch(app, path);
+    remember(app, s, path);
+    set_title(app, &s.doc);
 }
 
 fn start_watch<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Option<FileWatch> {
@@ -416,6 +464,8 @@ pub fn run() {
             startup,
             open_file,
             save_file,
+            rename_file,
+            write_export,
             new_file,
             set_dirty,
             close_window,

@@ -17,7 +17,7 @@ export const kindColor = (kind: IconKind) => `var(--kind-${kind}-fg)`;
 
 const classBox = <><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M2.5 6h11M5 9h6M5 11.5h4" /></>;
 
-const GLYPHS: Record<IconKind, ReactNode> = {
+export const GLYPHS: Record<IconKind, ReactNode> = {
   class: classBox,
   abstract_class: (
     <>

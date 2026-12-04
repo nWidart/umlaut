@@ -7,6 +7,7 @@ import type { MenuItem } from './ContextMenu';
 import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
+import { BACKGROUNDS, SCALES, type ExportOptions } from './exportImage';
 import { FOCUS_STEPS } from './focus';
 import type { Direction } from './geometry';
 import type { IconKind } from './icons';
@@ -72,7 +73,48 @@ export interface AppCommands extends Interaction {
   editPackage(id: string): void;
   movePackage(id: string, target: string | null): void;
   deletePackage(id: string): void;
+  /** Copies or saves the diagram (pictures: the part `scope` names) as a picture or as its
+   *  source; never edits the text. */
+  exportDiagram(format: ExportFormat, scope: ExportScope): void;
+  setExportOptions(change: Partial<ExportOptions>): void;
+  /** Saves the diagram now, where the host saves on its own (the browser); the desktop app's
+   *  File menu saves there. */
+  saveNow?(): void;
 }
+
+export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
+
+/** What a picture shows: everything, the selected elements, or one package and its contents.
+ *  `name` names the part in file names. */
+export type ExportScope =
+  | { kind: 'all' }
+  | { kind: 'elements'; ids: string[]; name: string }
+  /** `ids`: the elements in the package and its subpackages. */
+  | { kind: 'package'; id: string; ids: string[]; name: string };
+
+/** The selection, else the selected package, else everything; a part comes with the notes
+ *  attached to its elements. */
+export function exportScope(c: ActionContext): ExportScope {
+  const withNotes = (ids: string[]) => {
+    const kept = new Set(ids);
+    const attached = new Set(c.model?.elements.filter((e) => e.anonymous).map((e) => e.id));
+    for (const r of c.model?.relations ?? []) {
+      if (attached.has(r.from) && kept.has(r.to)) kept.add(r.from);
+      if (attached.has(r.to) && kept.has(r.from)) kept.add(r.to);
+    }
+    return [...kept];
+  };
+  if (c.elements.length) return { kind: 'elements', ids: withNotes(c.elements.map((e) => e.id)), name: c.elements.length === 1 ? c.elements[0].name : 'selection' };
+  const pkg = c.package;
+  if (pkg) {
+    const ids = (c.model?.elements ?? []).filter((e) => e.package && within(e.package, pkg.id)).map((e) => e.id);
+    return { kind: 'package', id: pkg.id, ids: withNotes(ids), name: pkg.name };
+  }
+  return { kind: 'all' };
+}
+
+/** How labels name the part a scope shows ("selection", "package shipping"), or null for all. */
+export const scopeSubject = (s: ExportScope) => (s.kind === 'all' ? null : s.kind === 'package' ? `package ${s.name}` : s.name);
 
 /** A point on the canvas (flow coordinates) and the package frame under it. */
 export interface CanvasPoint {
@@ -100,6 +142,7 @@ export interface ActionContext {
   history: { undo: boolean; redo: boolean };
   /** Element ids copied with ⌘C. */
   clipboard: string[];
+  exportOptions: ExportOptions;
   app: AppCommands;
 }
 
@@ -438,6 +481,45 @@ export const ACTIONS: ActionSource[] = [
     id: 'edit.redo', group: 'Edit', label: 'Redo', keys: isMac ? ['Shift+Mod+Z', 'Mod+Y'] : ['Mod+Y', 'Shift+Mod+Z'],
     enabled: (c) => c.history.redo, run: (c) => c.app.redo(),
   },
+  ...([
+    ['copy-svg', 'Copy as SVG', 'Copy', 'SVG'], ['copy-png', 'Copy as PNG', 'Copy', 'PNG'],
+    ['svg', 'Download SVG', 'Download', 'SVG'], ['png', 'Download PNG', 'Download', 'PNG'],
+  ] as const).map(([format, label, verb, type]): Action => ({
+    id: `export.${format}`, group: 'Export',
+    // With a selection: "Copy selection as SVG".
+    label: (c) => {
+      const subject = scopeSubject(exportScope(c));
+      return subject ? `${verb} ${subject} as ${type}` : label;
+    },
+    // A picture of nothing is no use.
+    enabled: (c) => !!c.model && c.model.elements.length + c.model.packages.length > 0,
+    run: (c) => c.app.exportDiagram(format, exportScope(c)),
+  })),
+  ...([['copy-puml', 'Copy PlantUML'], ['puml', 'Download .puml']] as const).map(([format, label]): Action => ({
+    id: `export.${format}`, group: 'Export', label,
+    enabled: (c) => !!c.model,
+    run: (c) => c.app.exportDiagram(format, { kind: 'all' }),
+  })),
+  ...BACKGROUNDS.map(([background, name]): Action => ({
+    id: `export.background.${background}`, group: 'Export', label: `${name} background`, menuLabel: name,
+    checked: (c) => c.exportOptions.background === background,
+    run: (c) => c.app.setExportOptions({ background }),
+  })),
+  ...SCALES.map((scale): Action => ({
+    id: `export.scale.${scale}`, group: 'Export', label: `PNG at ${scale}×`, menuLabel: `${scale}×`,
+    checked: (c) => c.exportOptions.scale === scale,
+    run: (c) => c.app.setExportOptions({ scale }),
+  })),
+  {
+    id: 'export.embedFonts', group: 'Export', label: 'Embed fonts in SVG',
+    checked: (c) => c.exportOptions.embedFonts,
+    run: (c) => c.app.setExportOptions({ embedFonts: !c.exportOptions.embedFonts }),
+  },
+  {
+    id: 'file.save', group: 'File', label: 'Save', keys: ['Mod+S'], whileTyping: true,
+    enabled: (c) => !!c.app.saveNow,
+    run: (c) => c.app.saveNow!(),
+  },
   { id: 'palette.open', group: 'View', label: 'Command palette', keys: ['Mod+K'], whileTyping: true, run: (c) => c.app.openPalette() },
 ];
 
@@ -528,6 +610,13 @@ export const MENUS = {
     'package.showInSource',
     '-',
     'package.delete',
+  ],
+  /** The toolbar's Export button. */
+  export: [
+    'export.copy-svg', 'export.copy-png', 'export.svg', 'export.png', '-', 'export.copy-puml', 'export.puml', '-',
+    { label: 'Background', items: BACKGROUNDS.map(([b]) => `export.background.${b}`) },
+    { label: 'PNG size', items: SCALES.map((s) => `export.scale.${s}`) },
+    'export.embedFonts',
   ],
   relation: [
     'relation.edit', '-', ...EDITABLE_KINDS.map((k) => `relation.kind.${k}`), '-', 'relation.swap', 'relation.showInSource', 'relation.delete',

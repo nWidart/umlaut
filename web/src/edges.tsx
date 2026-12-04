@@ -42,7 +42,7 @@ const KIND_STYLE: Record<RelationKind, { head: Head; dashed: boolean }> = {
 };
 
 /** Canvas dash pattern; round caps lengthen each dash by the stroke width. */
-const DASH = '5 5';
+export const DASH = '5 5';
 
 /**
  * 28×14 picture of a relation: a short edge drawn at 0.7× canvas scale with the canvas dash pattern
@@ -196,7 +196,7 @@ const shallowRects = (a: (Rect | null)[], b: (Rect | null)[]) =>
 const marker = (h: Head, active: boolean) => (h === 'none' ? undefined : `url(#uml-${h}${active ? '-accent' : ''})`);
 
 /** Label position `inset` px along the segment starting at `p` toward `q`, nudged to the side. */
-function nearEnd(p: Pt, q: Pt): Pt {
+export function nearEnd(p: Pt, q: Pt): Pt {
   const len = Math.hypot(q.x - p.x, q.y - p.y) || 1;
   const ux = (q.x - p.x) / len, uy = (q.y - p.y) / len;
   return { x: p.x + ux * 20 - uy * 12, y: p.y + uy * 20 + ux * 12 };
@@ -299,29 +299,30 @@ const HEADS: Record<Exclude<Head, 'none'>, HeadShape> = {
   caret: { box: [14, 14], ref: [12, 6], lineTo: 0, draw: (_, bg) => <path d="M0,0 L12,6 L0,12 Z" fill={bg} /> },
 };
 
-/** Marker set for one stroke color (`suffix` distinguishes the highlighted set). */
-function Markers({ suffix, color }: { suffix: string; color: string }) {
+/** Markers for every head shape in one stroke `color`; hollow shapes are filled
+ *  with `bg`, what is behind them, so the edge does not show through. Each is `id(head)`. Shapes
+ *  point toward +x with the tip at refX; `auto-start-reverse` flips them at the start. */
+export function Markers({ id, color, bg }: { id: (head: string) => string; color: string; bg: string }) {
   return (
     <>
       {Object.entries(HEADS).map(([head, { box: [w, h], ref: [x, y], draw }]) => (
         <marker
-          key={head} id={`uml-${head}${suffix}`} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
+          key={head} id={id(head)} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
           viewBox={`-1 -1 ${w} ${h}`} refX={x} refY={y} markerWidth={w} markerHeight={h}
         >
-          <g stroke={color} strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round">{draw(color, 'var(--bg-canvas)')}</g>
+          <g stroke={color} strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round">{draw(color, bg)}</g>
         </marker>
       ))}
     </>
   );
 }
 
-// Marker shapes point toward +x with the tip at refX; `auto-start-reverse` flips them at the start.
 export function MarkerDefs() {
   return (
     <svg className="uml-marker-defs" aria-hidden>
       <defs>
-        <Markers suffix="" color="var(--edge)" />
-        <Markers suffix="-accent" color="var(--accent)" />
+        <Markers id={(h) => `uml-${h}`} color="var(--edge)" bg="var(--bg-canvas)" />
+        <Markers id={(h) => `uml-${h}-accent`} color="var(--accent)" bg="var(--bg-canvas)" />
       </defs>
     </svg>
   );

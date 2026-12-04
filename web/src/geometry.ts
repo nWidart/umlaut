@@ -10,6 +10,7 @@ export const FONTS = {
   member: '11.5px "JetBrains Mono Variable"',
   note: '12px "Inter Variable"',
   tab: '600 11.5px "Inter Variable"',
+  label: '11px "JetBrains Mono Variable"',
 };
 
 /** Loads the measured fonts; sizes computed before this resolves use fallback metrics. */
@@ -30,19 +31,20 @@ export const ACCENT_H = 3; // top accent strip, above the title row
 export const TITLE_H = 29;
 export const STEREO_H = 14;
 export const COMP_PAD = 4; // top + bottom padding of each member compartment
-const BORDER = 1;
-const TITLE_PAD = 12; // each side of the title row
-const ICON = 20;
-const GAP = 6; // between the kind icon, the name and the type parameters
-const MEMBER_PAD = 10; // each side of a member line
-const NOTE_PAD = { x: 10 + 12, y: 8 }; // left + right, and top / bottom padding of a note
-const NOTE_BAR = 3; // a note's left accent bar
+export const BORDER = 1;
+export const TITLE_PAD = 12; // each side of the title row
+export const ICON = 20;
+export const GAP = 6; // between the kind icon, the name and the type parameters
+export const MEMBER_PAD = 10; // each side of a member line
+const NOTE_LEFT = 10;
+export const NOTE_PAD = { left: NOTE_LEFT, x: NOTE_LEFT + 12, y: 8 }; // left, left + right, and top / bottom padding of a note
+export const NOTE_BAR = 3; // a note's left accent bar
 export const PKG_PAD = 14;
 export const PKG_TAB = 26;
 export const TAB_H = 20; // mirrored by .uml-package-tab
 const TAB_INSET = 6; // the tab pill's offset from the frame's top-left corner
-const TAB_PAD = 8; // each side of the tab's text, inside its 1px border
-const TAB_ICON = 12 + 5; // the package icon and its gap to the text
+export const TAB_PAD = 8; // each side of the tab's text, inside its 1px border
+export const TAB_ICON = 12 + 5; // the package icon and its gap to the text
 
 export type Size = { width: number; height: number };
 /** Top-left of a box of `size` in a free spot. */

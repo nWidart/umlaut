@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, NodeToolbar, Position, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow, useStore,
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import { MENUS, actionForKey, actionById, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { MENUS, actionForKey, actionById, exportScope, scopeSubject, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat, type ExportScope } from './actions';
 import { CanvasDock } from './CanvasDock';
 import { ClassDialog, type DialogRequest } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
+import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NoteDialog, type NoteRequest } from './NoteDialog';
@@ -26,10 +27,12 @@ import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Place, type Rect, type Size,
 } from './geometry';
-import { BackIcon, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import { BackIcon, Chevron, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
+import { renderPng, renderSvg, type ExportOptions, type Scene } from './exportImage';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
+import { displayName } from './library';
 import { elkLayout } from './layout';
 import type { Element, ElementKind, Model, Package, Range, RelationKind } from './model';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
@@ -123,12 +126,13 @@ export function App({ host }: { host: Host }) {
   if (!doc) return <LibraryPage host={host} />;
   return (
     <ReactFlowProvider key={doc.id}>
-      <Workspace host={host} initial={doc.text} name={doc.name} />
+      <Workspace host={host} initial={doc.text} />
     </ReactFlowProvider>
   );
 }
 
-function Workspace({ host, initial, name }: { host: Host; initial: string; name: string }) {
+// Memoised: the document's name and save state change while it is open, and only DocName shows them.
+const Workspace = memo(function Workspace({ host, initial }: { host: Host; initial: string }) {
   const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState<Model | null>(null);
@@ -167,6 +171,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const far = useStore((s) => s.transform[2] < FAR_ZOOM);
   const { pane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane();
   const { theme } = useTheme();
+  const [exportOptions, setExportOptions] = useState<ExportOptions>({ background: theme, scale: 2, embedFonts: false });
 
   const modelRef = useRef(model);
   modelRef.current = model;
@@ -465,6 +470,56 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       };
     });
   }, [visibleRelations, routes, hovered, selectedEdge, focused, focus]);
+
+  /** What an export draws: the part of the canvas `scope` names, as laid out now. A part gets its
+   *  own package frames, around only what it holds. */
+  const scene = (scope: ExportScope): Scene => {
+    const kept = scope.kind === 'all' ? null : new Set(scope.ids);
+    const elements = (model?.elements ?? []).flatMap((el) => {
+      const rect = rects.get(el.id);
+      return rect && (!kept || kept.has(el.id)) ? [{ el, rect }] : [];
+    });
+    // A package comes with its subpackages, empty ones included; a selection with none of those.
+    const shown = scope.kind === 'all' ? frames : scope.kind === 'package'
+      ? packageFrames((model?.packages ?? []).filter((p) => within(p.id, scope.id)), elements.map((e) => e.el), new Map([...rects, ...placeholders]))
+      : packageFrames(model?.packages ?? [], elements.map((e) => e.el), rects);
+    return {
+      elements,
+      frames: shown.map((f) => ({ ...f, empty: placeholders.has(placeholderKey(f.pkg.id)) })),
+      relations: visibleRelations.filter((r) => !kept || (kept.has(r.from) && kept.has(r.to))).map((rel) => ({ rel, route: routes.get(rel.key) ?? [] })),
+    };
+  };
+
+  const exportDiagram = async (format: ExportFormat, scope: ExportScope) => {
+    const doc = displayName(host.document()?.name ?? 'diagram');
+    const name = scope.kind === 'all' ? doc : `${doc} - ${scope.name}`;
+    const text = editor.current?.getText() ?? '';
+    const save = async (file: string, data: Blob) => {
+      if (await host.saveExport(file, data)) showToast(`Exported “${file}”.`);
+    };
+    try {
+      switch (format) {
+        case 'copy-puml':
+          await navigator.clipboard.writeText(text);
+          return showToast('Copied the PlantUML source.');
+        case 'puml':
+          return await save(`${name}.puml`, new Blob([text], { type: 'text/plain' }));
+        case 'copy-svg':
+          await navigator.clipboard.writeText(await renderSvg(scene(scope), exportOptions));
+          return showToast('Copied the diagram as SVG.');
+        case 'svg':
+          return await save(`${name}.svg`, new Blob([await renderSvg(scene(scope), exportOptions)], { type: 'image/svg+xml' }));
+        case 'copy-png':
+          // Handed over as a promise, so the clipboard is written within the click (Safari asks).
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderPng(scene(scope), exportOptions) })]);
+          return showToast('Copied the diagram as PNG.');
+        case 'png':
+          return await save(`${name}.png`, await renderPng(scene(scope), exportOptions));
+      }
+    } catch (e) {
+      showToast(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
 
   const selectNode = useCallback((id: string | null) => {
     setElementNodes((nds) => nds.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })));
@@ -1217,6 +1272,16 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     toggleMinimap,
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
+    exportDiagram: (format, scope) => void exportDiagram(format, scope),
+    setExportOptions: (change) => setExportOptions((o) => ({ ...o, ...change })),
+    saveNow: host.saveNow && (async () => {
+      try {
+        await host.saveNow!();
+        showToast('Saved.');
+      } catch (e) {
+        showToast(e instanceof Error ? e.message : String(e));
+      }
+    }),
   };
   contextFor.current = (target) => ({
     model,
@@ -1230,6 +1295,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     minimap,
     history,
     clipboard,
+    exportOptions,
     app: commands,
     ...target,
   });
@@ -1308,7 +1374,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           <BackIcon />
           <span className="label">Library</span>
         </button>
-        <strong className="doc-name" title={name}>{name}</strong>
+        <DocName host={host} />
         <span className="toolbar-sep" />
         {narrow ? (
           <ViewTabs shown={view} onSelect={setTab} />
@@ -1323,6 +1389,20 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         <span className="toolbar-sep" />
         <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
+        <button
+          className="export-btn"
+          aria-haspopup="menu"
+          aria-expanded={menu?.id === 'export'}
+          title="Copy or download the diagram"
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            const c = contextFor.current();
+            const subject = scopeSubject(exportScope(c));
+            setMenu({ id: 'export', x: r.left, y: r.bottom + 4, title: subject ? `Export ${subject}` : 'Export', items: buildMenu(MENUS.export, c) });
+          }}
+        >
+          Export<Chevron open />
+        </button>
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
             {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
@@ -1535,4 +1615,4 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       </ErrorBoundary>
     </div>
   );
-}
+});

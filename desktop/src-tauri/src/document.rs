@@ -72,6 +72,12 @@ impl Document {
         Ok(self.loaded(text.to_owned()))
     }
 
+    /// The open file was renamed to `path`. Its content is the same, so unsaved changes and line
+    /// endings stay as they are.
+    pub fn moved(&mut self, path: &Path) {
+        self.path = Some(path.to_owned());
+    }
+
     /// A fresh, unsaved document.
     pub fn close(&mut self) {
         *self = Document::default();
@@ -222,6 +228,22 @@ mod tests {
         let other = dir.path().join("unix.puml");
         doc.save(&other, "@startuml\n@enduml\n").unwrap();
         assert_eq!(fs::read_to_string(&other).unwrap(), "@startuml\n@enduml\n");
+    }
+
+    #[test]
+    fn a_moved_file_keeps_its_changes_and_disk_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.puml");
+        fs::write(&path, SOURCE).unwrap();
+        let mut doc = Document::default();
+        doc.open(&path).unwrap();
+        doc.dirty = true;
+        let renamed = dir.path().join("b.puml");
+        fs::rename(&path, &renamed).unwrap();
+        doc.moved(&renamed);
+        assert_eq!(doc.path(), Some(renamed.as_path()));
+        assert_eq!(doc.title(), "• b.puml — umlaut");
+        assert_eq!(doc.disk_changed(), None, "same content under the new name");
     }
 
     #[test]
