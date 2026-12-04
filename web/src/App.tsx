@@ -125,6 +125,15 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   /** Element to select as soon as its node exists (after it was created or renamed). */
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
+  /** Arrow-key moves not written yet: key repeats, written together once per frame (see onNudgeKey). */
+  const nudge = useRef<{ ids: string[]; key: string; dx: number; dy: number; frame: number } | null>(null);
+  /** Takes the queued arrow-key moves, cancelling their frame. */
+  const takeNudge = () => {
+    const n = nudge.current;
+    if (n) cancelAnimationFrame(n.frame);
+    nudge.current = null;
+    return n;
+  };
   const { fitView, screenToFlowPosition, setCenter, getZoom } = useReactFlow();
   /** The element a connection is being dragged from. */
   const connecting = useConnection((c) => (c.inProgress ? c.fromNode.id : null));
@@ -159,6 +168,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   useEffect(() => { if (ready && editor.current) reparse(editor.current.getText()); }, [ready, reparse]);
 
   const onTextChange = useCallback((text: string, changes: ChangeDesc, fromHistory: boolean) => {
+    // Every change to the text passes here (canvas edits, typing, undo from either side). One
+    // that is not the queued key repeats' own write (which takes them first) was made after them:
+    // written later, they would land on the changed text, so they are dropped.
+    takeNudge();
     relationIds.map(changes);
     host.textChanged(text);
     clearTimeout(pending.current);
@@ -346,20 +359,26 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   // nodes (and prevents the default), and the same step is written here, from the positions in
   // the text. A press is written at once; key repeats are written together, once per frame. The
   // editor's history joins the presses of a burst on the same boxes into one undo step.
-  const nudge = useRef<{ ids: string[]; key: string; dx: number; dy: number; frame: number } | null>(null);
   const writeNudge = useCallback(() => {
-    const n = nudge.current;
+    const n = takeNudge();
     if (!n) return;
-    cancelAnimationFrame(n.frame);
-    nudge.current = null;
-    const m = modelRef.current;
+    // From the current text: typed changes may still wait for their parse.
+    let m = modelRef.current;
+    if (pending.current !== undefined && editor.current) {
+      clearTimeout(pending.current);
+      pending.current = undefined;
+      m = reparse(editor.current.getText()) ?? m;
+    }
     if (!m) return;
     const positions = Object.fromEntries(n.ids.flatMap((id): [string, [number, number]][] => {
-      const p = m.elements.find((e) => e.id === id)?.position ?? fallbackRef.current.get(id);
+      const el = m.elements.find((e) => e.id === id);
+      const p = el && (el.position ?? fallbackRef.current.get(id));
       return p ? [[id, [Math.round(p[0] + n.dx), Math.round(p[1] + n.dy)]]] : [];
     }));
+    if (!Object.keys(positions).length) return;
     runEdit((t) => core.setPositions(t, positions), n.key);
-  }, [runEdit]);
+  }, [runEdit, reparse]);
+  useEffect(() => () => { takeNudge(); }, []);
   const onNudgeKey = (e: ReactKeyboardEvent) => {
     const dir = ARROWS[e.key];
     if (!dir || !e.isDefaultPrevented() || !(e.target as HTMLElement).closest('.react-flow__node, .react-flow__nodesselection')) return;
@@ -842,8 +861,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
-    undo: () => { writeNudge(); editor.current?.undo(); },
-    redo: () => { writeNudge(); editor.current?.redo(); },
+    undo: () => editor.current?.undo(),
+    redo: () => editor.current?.redo(),
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },

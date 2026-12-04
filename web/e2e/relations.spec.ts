@@ -162,8 +162,10 @@ test('the edge toolbar stays inside the canvas, off the classes it connects and 
     await expect(page.locator(`.react-flow__edge[data-id="${wide}"]`)).toHaveClass(/selected/);
     const t = (await toolbar.boundingBox())!;
     for (const c of await controls.all()) expect(overlaps(t, (await c.boundingBox())!), `toolbar under a control, edge ${where}`).toBe(false);
-    // Just past whatever control is in the way, not across the canvas.
-    expect(Math.abs(t.y + t.height / 2 - target.y), `toolbar far from the edge, edge ${where}`).toBeLessThan(120);
+    // Just past whatever control is in the way, not across the canvas: the gap from the toolbar
+    // to the edge's middle, both ways.
+    const gap = Math.hypot(Math.max(t.x - target.x, 0, target.x - t.x - t.width), Math.max(t.y - target.y, 0, target.y - t.y - t.height));
+    expect(gap, `toolbar far from the edge, edge ${where}`).toBeLessThan(100);
     await toolbar.getByRole('button', { name: button }).click();
     await expectSource(page, `${arrow}\n`);
   }

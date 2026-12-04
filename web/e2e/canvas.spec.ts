@@ -1,4 +1,15 @@
 import { center, drag, emptyCanvas, emptyPointIn, expect, expectSource, frame, header, node, open, P, source, test } from './helpers';
+import type { Page } from '@playwright/test';
+
+/** Keydowns dispatched together, with no frame in between: `focus` is the focused element. */
+type Key = [target: 'focus' | 'source', init: KeyboardEventInit];
+const keys = (page: Page, list: Key[]) => page.evaluate((list) => {
+  for (const [target, init] of list) {
+    const el = target === 'source' ? document.querySelector('.cm-content')! : document.activeElement!;
+    el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  }
+}, list);
+const right = (repeat: boolean): Key => ['focus', { key: 'ArrowRight', repeat }];
 
 test('dragging a class stores its position as one layout line', async ({ page }) => {
   await open(page);
@@ -11,7 +22,7 @@ test('dragging a class stores its position as one layout line', async ({ page })
   expect(text.endsWith(`\n@enduml\n`)).toBe(true);
 });
 
-test('arrow keys move the selected class, written at once, one undo step per burst of presses', async ({ page }) => {
+test('arrow keys move the selected class, written at once from the current text, one undo step per burst of presses', async ({ page }) => {
   await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 300 0\n@enduml\n");
   const undo = page.getByRole('button', { name: 'Undo' }), redo = page.getByRole('button', { name: 'Redo' });
   const h = await header(page, 'A');
@@ -63,6 +74,44 @@ test('arrow keys move the selected class, written at once, one undo step per bur
   await page.getByRole('button', { name: 'Open Harbor' }).click();
   await page.waitForFunction(() => window.__umlaut?.ready());
   await expectSource(page, "' @pos A -5 0\n");
+
+  // A press right after typing in the source, before it is parsed, moves from the typed position.
+  const b2 = await header(page, 'B');
+  await page.mouse.click(b2.x, b2.y);
+  await page.evaluate(() => {
+    const text = window.__umlaut.getText(), at = text.indexOf("' @pos B 300 0");
+    window.__umlaut.edit(at, at + "' @pos B 300 0".length, "' @pos B 300 40");
+  });
+  await keys(page, [right(false)]);
+  await expectSource(page, "' @pos B 305 40\n");
+
+});
+
+test('held arrow keys never write after a later change: a delete or an undo in the source', async ({ page }) => {
+  // Key repeats are written on the next frame; a change made before then drops them.
+  await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
+  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // After a delete (of a laid-out class, with no layout line of its own)...
+  const la = await header(page, 'A');
+  await page.mouse.click(la.x, la.y);
+  await page.keyboard.press('ArrowRight');
+  await expectSource(page, "' @pos A ");
+  await keys(page, [right(true), ['focus', { key: 'Delete' }]]);
+  await frames();
+  expect(await source(page)).not.toContain('A');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, 'class A\n');
+  expect((await source(page)).match(/' @pos A /g)).toHaveLength(1);
+  // ...nor after an undo in the source pane.
+  const before = await source(page);
+  const ra = await header(page, 'A');
+  await page.mouse.click(ra.x, ra.y);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => source(page)).not.toBe(before);
+  const mac = await page.evaluate(() => navigator.platform.startsWith('Mac'));
+  await keys(page, [right(true), ['source', { key: 'z', metaKey: mac, ctrlKey: !mac }]]);
+  await frames();
+  expect(await source(page)).toBe(before);
 });
 
 test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {
