@@ -125,7 +125,7 @@ test('source: Copy PlantUML and Download .puml hand over the exact text', async 
   expect(file.bytes.toString('utf8')).toBe(text);
 });
 
-test('with a selection or a package selected, pictures show only it', async ({ page }) => {
+test('with a selection or a package selected, pictures show only it and the notes attached to it', async ({ page }) => {
   await open(page);
   const model = await page.evaluate(() => window.__umlaut.model()!);
   const inP = model.elements.filter((e) => e.package?.startsWith(P));
@@ -150,4 +150,13 @@ test('with a selection or a package selected, pictures show only it', async ({ p
   const pkg = await drawn(page, await clipboard(page));
   expect(new Set(pkg.texts.filter((t) => model.elements.some((e) => e.name === t)))).toEqual(new Set(inP.filter((e) => e.kind !== 'note').map((e) => e.name)));
   expect(pkg.relations).toBe(model.relations.filter((r) => !r.hidden && ids.has(r.from) && ids.has(r.to)).length);
+
+  // A selected class comes with its attached note and the note's link.
+  await page.evaluate(() => window.__umlaut.setText('class Dock\nclass Ship\nnote right of Dock : moored here\nDock --> Ship\n'));
+  await node(page, 'Dock').click();
+  await exportMenu(page, 'Copy Dock as SVG');
+  const docked = await drawn(page, await clipboard(page));
+  expect(docked.texts).toContain('moored here');
+  expect(docked.texts).not.toContain('Ship');
+  expect(docked.relations).toBe(1);
 });

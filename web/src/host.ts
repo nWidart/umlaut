@@ -52,8 +52,22 @@ export interface Host {
   saveNow?(): Promise<void>;
 }
 
+/** Runs tasks one at a time, in the order given; a failed task does not stop the next. */
+export function taskQueue() {
+  let queue: Promise<unknown> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const done = queue.then(task);
+    queue = done.catch(() => undefined);
+    return done;
+  };
+}
+
+/** `doc` with `change` applied, or null when that changes nothing (so the host need not notify). */
+export const patched = (doc: HostDocument | null, change: Partial<HostDocument>): HostDocument | null =>
+  !doc || Object.entries(change).every(([k, v]) => doc[k as keyof HostDocument] === v) ? null : { ...doc, ...change };
+
 /** Hands `data` to the browser as a download named `name`. */
-export function download(name: string, data: Blob) {
+function download(name: string, data: Blob) {
   const url = URL.createObjectURL(data);
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   a.click();
@@ -81,18 +95,15 @@ async function createBrowserHost(): Promise<Host> {
   /** Updates the open document in place (same id: the workspace stays); notifies only on a change,
    *  as every keystroke sets the save state. */
   const update = (change: Partial<HostDocument>) => {
-    if (!doc || Object.entries(change).every(([k, v]) => doc![k as keyof HostDocument] === v)) return;
-    doc = { ...doc, ...change };
-    notify();
+    const next = patched(doc, change);
+    if (next) {
+      doc = next;
+      notify();
+    }
   };
 
   // Loads, renames and saves run one at a time, in the order asked.
-  let queue: Promise<unknown> = Promise.resolve();
-  const serial = <T>(task: () => Promise<T>): Promise<T> => {
-    const done = queue.then(task);
-    queue = done.catch(() => undefined);
-    return done;
-  };
+  const serial = taskQueue();
 
   const flush = async () => {
     clearTimeout(timer);

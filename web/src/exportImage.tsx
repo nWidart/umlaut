@@ -83,8 +83,6 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
   // Hollow arrowheads are filled with what is behind them, so the edge does not show through.
   const markerBg = background === 'transparent' ? t('surface-node') : t('bg-canvas');
   const routed = scene.relations.filter((r) => r.route.length >= 2);
-  const heads = new Set(routed.flatMap(({ rel }) => [rel.leftHead, rel.rightHead]));
-  heads.delete('none');
   const sans = (size: number, weight?: number, italic?: boolean) =>
     ({ fontFamily: t('sans'), fontSize: size, fontWeight: weight, fontStyle: italic ? 'italic' : undefined });
   const mono = (size: number) => ({ fontFamily: t('mono'), fontSize: size });
@@ -235,7 +233,7 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
   return (
     <svg xmlns="http://www.w3.org/2000/svg" width={view.width} height={view.height} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}>
       <defs>
-        <Markers id={(h) => `head-${h}`} color={paint(t('edge'))[0]} bg={paint(markerBg)[0]} heads={[...heads] as Exclude<Head, 'none'>[]} />
+        <Markers id={(h) => `head-${h}`} color={paint(t('edge'))[0]} bg={paint(markerBg)[0]} />
       </defs>
       {background !== 'transparent' && <rect x={view.x} y={view.y} width={view.width} height={view.height} {...fill(t('bg-canvas'))} />}
       {[...scene.frames].sort((a, b) => a.depth - b.depth).map(frame)}

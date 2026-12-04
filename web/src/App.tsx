@@ -473,7 +473,7 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
 
   /** What an export draws: the part of the canvas `scope` names, as laid out now. A part gets its
    *  own package frames, around only what it holds. */
-  const scene = useCallback((scope: ExportScope): Scene => {
+  const scene = (scope: ExportScope): Scene => {
     const kept = scope.kind === 'all' ? null : new Set(scope.ids);
     const elements = (model?.elements ?? []).flatMap((el) => {
       const rect = rects.get(el.id);
@@ -488,9 +488,9 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
       frames: shown.map((f) => ({ ...f, empty: placeholders.has(placeholderKey(f.pkg.id)) })),
       relations: visibleRelations.filter((r) => !kept || (kept.has(r.from) && kept.has(r.to))).map((rel) => ({ rel, route: routes.get(rel.key) ?? [] })),
     };
-  }, [model, rects, frames, placeholders, visibleRelations, routes]);
+  };
 
-  const exportDiagram = useCallback(async (format: ExportFormat, scope: ExportScope) => {
+  const exportDiagram = async (format: ExportFormat, scope: ExportScope) => {
     const doc = displayName(host.document()?.name ?? 'diagram');
     const name = scope.kind === 'all' ? doc : `${doc} - ${scope.name}`;
     const text = editor.current?.getText() ?? '';
@@ -519,7 +519,7 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
     } catch (e) {
       showToast(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [host, scene, exportOptions, showToast]);
+  };
 
   const selectNode = useCallback((id: string | null) => {
     setElementNodes((nds) => nds.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })));

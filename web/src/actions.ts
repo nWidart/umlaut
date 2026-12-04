@@ -92,13 +92,23 @@ export type ExportScope =
   /** `ids`: the elements in the package and its subpackages. */
   | { kind: 'package'; id: string; ids: string[]; name: string };
 
-/** The selection, else the selected package, else everything. */
+/** The selection, else the selected package, else everything; a part comes with the notes
+ *  attached to its elements. */
 export function exportScope(c: ActionContext): ExportScope {
-  if (c.elements.length) return { kind: 'elements', ids: c.elements.map((e) => e.id), name: c.elements.length === 1 ? c.elements[0].name : 'selection' };
+  const withNotes = (ids: string[]) => {
+    const kept = new Set(ids);
+    const attached = new Set(c.model?.elements.filter((e) => e.anonymous).map((e) => e.id));
+    for (const r of c.model?.relations ?? []) {
+      if (attached.has(r.from) && kept.has(r.to)) kept.add(r.from);
+      if (attached.has(r.to) && kept.has(r.from)) kept.add(r.to);
+    }
+    return [...kept];
+  };
+  if (c.elements.length) return { kind: 'elements', ids: withNotes(c.elements.map((e) => e.id)), name: c.elements.length === 1 ? c.elements[0].name : 'selection' };
   const pkg = c.package;
   if (pkg) {
     const ids = (c.model?.elements ?? []).filter((e) => e.package && within(e.package, pkg.id)).map((e) => e.id);
-    return { kind: 'package', id: pkg.id, ids, name: pkg.name };
+    return { kind: 'package', id: pkg.id, ids: withNotes(ids), name: pkg.name };
   }
   return { kind: 'all' };
 }

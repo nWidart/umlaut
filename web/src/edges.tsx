@@ -299,28 +299,20 @@ const HEADS: Record<Exclude<Head, 'none'>, HeadShape> = {
   caret: { box: [14, 14], ref: [12, 6], lineTo: 0, draw: (_, bg) => <path d="M0,0 L12,6 L0,12 Z" fill={bg} /> },
 };
 
-/** Markers for `heads` (every shape by default) in one stroke `color`; hollow shapes are filled
+/** Markers for every head shape in one stroke `color`; hollow shapes are filled
  *  with `bg`, what is behind them, so the edge does not show through. Each is `id(head)`. Shapes
  *  point toward +x with the tip at refX; `auto-start-reverse` flips them at the start. */
-export function Markers({ id, color, bg, heads = Object.keys(HEADS) as (keyof typeof HEADS)[] }: {
-  id: (head: string) => string;
-  color: string;
-  bg: string;
-  heads?: (keyof typeof HEADS)[];
-}) {
+export function Markers({ id, color, bg }: { id: (head: string) => string; color: string; bg: string }) {
   return (
     <>
-      {heads.map((head) => {
-        const { box: [w, h], ref: [x, y], draw } = HEADS[head];
-        return (
-          <marker
-            key={head} id={id(head)} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
-            viewBox={`-1 -1 ${w} ${h}`} refX={x} refY={y} markerWidth={w} markerHeight={h}
-          >
-            <g stroke={color} strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round">{draw(color, bg)}</g>
-          </marker>
-        );
-      })}
+      {Object.entries(HEADS).map(([head, { box: [w, h], ref: [x, y], draw }]) => (
+        <marker
+          key={head} id={id(head)} markerUnits="userSpaceOnUse" orient="auto-start-reverse"
+          viewBox={`-1 -1 ${w} ${h}`} refX={x} refY={y} markerWidth={w} markerHeight={h}
+        >
+          <g stroke={color} strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round">{draw(color, bg)}</g>
+        </marker>
+      ))}
     </>
   );
 }

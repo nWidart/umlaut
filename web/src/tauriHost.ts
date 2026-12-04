@@ -4,7 +4,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { message, open, save } from '@tauri-apps/plugin-dialog';
-import type { Host, HostDocument, HostWorkspace } from './host';
+import { patched, taskQueue, type Host, type HostDocument, type HostWorkspace } from './host';
 import { BLANK, EXTENSIONS, extensionOf, type Library, type Listing } from './library';
 
 /** A file as the Rust side hands it over (text with LF line endings). */
@@ -47,11 +47,13 @@ export async function createTauriHost(): Promise<Host> {
   const text = () => workspace?.getText() ?? doc?.text ?? BLANK;
   const notify = () => subscribers.forEach((f) => f());
 
-  /** Updates the open document in place (same id: the workspace stays). */
+  /** Updates the open document in place (same id: the workspace stays); notifies only on a change. */
   const update = (change: Partial<HostDocument>) => {
-    if (!doc) return;
-    doc = { ...doc, ...change };
-    notify();
+    const next = patched(doc, change);
+    if (next) {
+      doc = next;
+      notify();
+    }
   };
 
   const setDirty = (d: boolean) => {
@@ -165,12 +167,7 @@ export async function createTauriHost(): Promise<Host> {
 
   // One thing at a time: a menu command waits for the dialog of the previous one. `run` hands
   // the result to the caller; `serial` shows a failure in a dialog.
-  let queue: Promise<unknown> = Promise.resolve();
-  const run = <T>(task: () => Promise<T>): Promise<T> => {
-    const done = queue.then(task);
-    queue = done.catch(() => undefined);
-    return done;
-  };
+  const run = taskQueue();
   const serial = (task: () => Promise<unknown>) => void run(() => task().catch(showError));
 
   await Promise.all([
