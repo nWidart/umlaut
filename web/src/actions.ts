@@ -7,6 +7,7 @@ import type { MenuItem } from './ContextMenu';
 import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
+import type { Direction } from './geometry';
 import type { IconKind } from './icons';
 import type { Interaction } from './interaction';
 import { EDITABLE_KINDS, type Element, type ElementKind, type Model, type Package, type Range, type Relation } from './model';
@@ -30,6 +31,12 @@ export interface AppCommands extends Interaction {
   moveTo(id: string, pkg: string | null): void;
   /** Selects an element, centres the view on it at a readable zoom and shows it in the source. */
   goToElement(id: string): void;
+  /** Selects the element nearest `from` in direction `dir` and gives it keyboard focus. */
+  goToward(from: string, dir: Direction): void;
+  /** Selects the next (`step` 1) or previous (-1) relation of element `of` and gives it keyboard focus. */
+  walkRelations(of: string, step: 1 | -1): void;
+  /** Selects element `id` and gives it keyboard focus, panning only if it is out of view. */
+  focusElement(id: string): void;
   /** Selects a package and centres the view on its frame, like goToElement. */
   goToPackage(id: string): void;
   /** Opens the palette as a picker of the elements to connect `from` to. */
@@ -65,6 +72,8 @@ export interface ActionContext {
   /** Selected elements (one for actions that need a single target). */
   elements: Element[];
   relation: Relation | null;
+  /** The element the selected relation was reached from with the keyboard (L), if any. */
+  relationFrom: string | null;
   /** Selected (or right-clicked) package. */
   package: Package | null;
   /** Where a canvas gesture happened; null means the middle of the view. */
@@ -109,6 +118,11 @@ const oneNote = (c: ActionContext) => {
   const el = one(c);
   return el?.kind === 'note' ? el : undefined;
 };
+/** Where keyboard navigation starts (Alt+arrows, L): the selected element, else the one the
+ *  selected relation was reached from, else that relation's source. */
+const walkFrom = (c: ActionContext) => one(c)?.id ?? c.relationFrom ?? c.relation?.from;
+const hasRelations = (c: ActionContext, id: string | undefined) =>
+  !!id && !!c.model?.relations.some((r) => !r.hidden && (r.from === id || r.to === id));
 
 /** What `from` can be connected to with "Connect to…": the other elements but notes, which are
  *  linked from their own editor. */
@@ -160,6 +174,27 @@ const relationKindActions = EDITABLE_KINDS.map((kind, i): Action => ({
   run: (c) => c.app.setRelationKind(c.relation!.key, kind),
 }));
 
+// Keyboard navigation of the canvas. Plain arrows move the selected element (xyflow), so going
+// to another element takes Alt (⌥).
+const goTowardActions = ([['left', 'ArrowLeft', 'to the left'], ['right', 'ArrowRight', 'to the right'], ['up', 'ArrowUp', 'above'], ['down', 'ArrowDown', 'below']] as const)
+  .map(([dir, key, where]): Action => ({
+    id: `selection.go.${dir}`,
+    group: 'Selection',
+    label: `Select the element ${where}`,
+    keys: [`Alt+${key}`],
+    enabled: (c) => !!walkFrom(c),
+    run: (c) => c.app.goToward(walkFrom(c)!, dir),
+  }));
+
+const walkActions: Action[] = ([['next', 'Next', 1, 'L'], ['prev', 'Previous', -1, 'Shift+L']] as const).map(([id, name, step, key]) => ({
+  id: `selection.${id}Relation`,
+  group: 'Selection',
+  label: (c) => `${name} relation of ${shortName(walkFrom(c) ?? '')}`,
+  keys: [key],
+  enabled: (c) => hasRelations(c, walkFrom(c)),
+  run: (c) => c.app.walkRelations(walkFrom(c)!, step),
+}));
+
 const moveToActions = (c: ActionContext): Action[] => {
   const targets: [string | null, string][] = [
     [null, 'Diagram root'],
@@ -201,7 +236,13 @@ const packageMoveActions = (c: ActionContext): Action[] => {
 };
 
 export const ACTIONS: ActionSource[] = [
-  // Relation actions come first: with a relation selected, its Enter / ⌫ win.
+  // Relation actions come first: with a relation selected, its Enter / ⌫ / Esc win.
+  {
+    id: 'relation.back', group: 'Relation', keys: ['Escape'],
+    label: (c) => `Back to ${shortName(c.relationFrom ?? '')}`,
+    enabled: (c) => !!c.relation && !!c.relationFrom,
+    run: (c) => c.app.focusElement(c.relationFrom!),
+  },
   {
     id: 'relation.edit', group: 'Relation', keys: ['Enter', 'F2'],
     label: (c) => (c.relation && isNoteLink(c.relation) ? 'Edit note…' : 'Edit…'),
@@ -322,6 +363,8 @@ export const ACTIONS: ActionSource[] = [
     label: (c) => (c.sourceShown ? 'Hide source' : 'Show source'),
     run: (c) => c.app.toggleSource(),
   },
+  ...goTowardActions,
+  ...walkActions,
   {
     id: 'selection.clear', group: 'Selection', label: 'Clear selection', keys: ['Escape'],
     enabled: (c) => c.elements.length > 0 || !!c.relation || !!c.package,
@@ -354,8 +397,10 @@ export function hintOf(a: Action | string): string | undefined {
   if (!key) return undefined;
   const parts = key.split('+');
   const k = parts.pop()!;
-  const name = ({ Backspace: '⌫', Delete: '⌦', Enter: '↵', Escape: 'Esc' } as Record<string, string>)[k] ?? k.toUpperCase();
-  if (isMac) return parts.map((p) => (p === 'Shift' ? '⇧' : '⌘')).join('') + name;
+  const name = ({
+    Backspace: '⌫', Delete: '⌦', Enter: '↵', Escape: 'Esc', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
+  } as Record<string, string>)[k] ?? k.toUpperCase();
+  if (isMac) return parts.map((p) => ({ Alt: '⌥', Shift: '⇧', Mod: '⌘' } as Record<string, string>)[p]).join('') + name;
   return [...parts.map((p) => (p === 'Mod' ? 'Ctrl' : p)).sort(), name].join('+');
 }
 
@@ -364,9 +409,10 @@ export function matchesKey(e: KeyboardEvent, key: string): boolean {
   const parts = key.split('+');
   const k = parts.pop()!;
   const mod = parts.includes('Mod'), shift = parts.includes('Shift');
-  if ((e.metaKey || e.ctrlKey) !== mod || e.altKey) return false;
-  // Shifted characters (digits, punctuation) are told apart by e.key itself.
-  if (mod && e.shiftKey !== shift) return false;
+  if ((e.metaKey || e.ctrlKey) !== mod || e.altKey !== parts.includes('Alt')) return false;
+  // Shifted digits and punctuation are told apart by e.key itself; letters by the Shift key (e.key
+  // is compared lowercased, so Caps Lock does not matter).
+  if ((mod || /^[a-z]$/i.test(k)) && e.shiftKey !== shift) return false;
   return e.key?.toLowerCase() === k.toLowerCase(); // autofill sends keydowns without a key
 }
 

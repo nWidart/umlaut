@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow,
-  type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
+  type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
 import { MENUS, actionForKey, buildMenu, hintOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { CanvasDock } from './CanvasDock';
@@ -17,17 +17,21 @@ import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
+import { elementLabel, join, shortName } from './EditorDialog';
 import type { Host } from './host';
 import { MarkerDefs, RELATION_NAMES, connectionLine, edgeTypes, isClause, isNoteLink, type RelationEdge } from './edges';
-import { EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, elementSize, emptyPackages, freeSlot, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect, type Size } from './geometry';
-import { BackIcon, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import {
+  EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
+  type Direction, type PackageFrame, type Rect, type Size,
+} from './geometry';
+import { BackIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
 import type { Element, ElementKind, Model, Package, Range, RelationKind } from './model';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
-import type { RouteInput } from './routing';
-import { Splitter, useSourcePane } from './Splitter';
+import { midpoint, type RouteInput } from './routing';
+import { Splitter, ViewTabs, useSourcePane } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { useTheme } from './theme';
 import { useToast } from './toast';
@@ -46,8 +50,22 @@ const ARROWS: Record<string, { x: number; y: number }> = {
 /** Fit the diagram, never past 100%: a small diagram stays at its natural size. */
 const FIT = { padding: 0.08, maxZoom: 1 };
 
-const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
-const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
+/** The canvas is one tab stop (see `tabStop`): every other element, and every relation, has
+ *  tabIndex -1 and is reached with the keys below, so Tab never walks the whole diagram. Screen
+ *  readers name the kind ("Crate, entity"; "Relation from A to B, dependency"). */
+const NODE_ATTRS = Object.fromEntries(Object.entries(KIND_LABELS).map(([k, name]) => [k, { tabIndex: -1, 'aria-roledescription': name.toLowerCase() }]));
+const EDGE_ATTRS = Object.fromEntries(Object.entries(RELATION_NAMES).map(([k, name]) => [k, { tabIndex: -1, 'aria-roledescription': name.toLowerCase() }]));
+const ALT = isMac ? '⌥' : 'Alt';
+/** What a screen reader says about a focused element or relation (xyflow's describe its own keys). */
+const ARIA: Partial<AriaLabelConfig> = {
+  'node.a11yDescription.default':
+    `${ALT} plus arrow keys select the nearest element that way; arrow keys move the selected one, further with Shift. ` +
+    'L and Shift+L go through its relations. Enter edits it.',
+  'edge.a11yDescription.default':
+    'L and Shift+L go to the next and previous relation, Escape back to the element. Enter edits it, 1 to 8 change its type, Backspace deletes it.',
+};
+/** Where xyflow handles keys itself: the canvas offers them to the shortcuts first. */
+const XYFLOW_KEYS = '.react-flow__node, .react-flow__edge';
 const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, height: n.height! });
 
 /** Why `attempt` (a core command tried on the current text) is refused, or null if it is not. */
@@ -111,7 +129,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const [drop, setDrop] = useState<{ pkg: string; refused: string | null } | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
   const [quick, setQuick] = useState<QuickCreateRequest | null>(null);
-  const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
+  const { pane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane();
   const { theme } = useTheme();
 
   const modelRef = useRef(model);
@@ -134,7 +152,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     nudge.current = null;
     return n;
   };
-  const { fitView, screenToFlowPosition, setCenter, getZoom } = useReactFlow();
+  const { fitView, screenToFlowPosition, setCenter, getZoom, getViewport } = useReactFlow();
   /** The element a connection is being dragged from. */
   const connecting = useConnection((c) => (c.inProgress ? c.fromNode.id : null));
 
@@ -239,6 +257,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           id: el.id, type: 'element', position: { x: pos[0], y: pos[1] }, ...elementSize(el),
           // An attached note has no name to link to: no connections start from it.
           data: { el }, selected: selected.has(el.id), zIndex: 100, connectable: !el.anonymous,
+          ariaLabel: elementLabel(el), domAttributes: NODE_ATTRS[el.kind],
         }];
       });
     });
@@ -297,7 +316,29 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
   })), [frames, onGrab, onOpenPackage, drop, selectedPkg, placeholders]);
 
-  const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
+  const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
+  const soleSelected = selectedIds.length === 1 ? selectedIds[0] : null;
+  /** Element focused last (read whenever the selection or the boxes change). */
+  const lastFocused = useRef<string | null>(null);
+  /** The element Tab lands on: the selected one, else the one focused last, else the first. */
+  const tabStop = useMemo(
+    () => soleSelected ?? (lastFocused.current && rects.has(lastFocused.current) ? lastFocused.current : firstInReadingOrder(rects)),
+    [soleSelected, rects],
+  );
+  const tabStopRef = useRef(tabStop);
+  tabStopRef.current = tabStop;
+
+  // The tab stop's copy is kept per node object, so xyflow re-adopts it only when the node changes.
+  const asTabStop = useRef(new WeakMap<ElementNode, ElementNode>()).current;
+  const nodes = useMemo(() => [
+    ...packageNodes,
+    ...elementNodes.map((n) => {
+      if (n.id !== tabStop) return n;
+      let stop = asTabStop.get(n);
+      if (!stop) asTabStop.set(n, (stop = { ...n, domAttributes: { ...n.domAttributes, tabIndex: 0 } }));
+      return stop;
+    }),
+  ], [packageNodes, elementNodes, tabStop, asTabStop]);
 
   const visibleRelations = useMemo(
     () => (model?.relations ?? []).filter((r) => r.hidden !== true && rects.has(r.from) && rects.has(r.to)),
@@ -319,6 +360,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
       // xyflow's default names the ends by full id ("Edge from org.example…").
       ariaLabel: `Relation from ${shortName(rel.from)} to ${shortName(rel.to)}`,
+      domAttributes: EDGE_ATTRS[rel.kind],
       data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null && !highlight },
     };
   }), [visibleRelations, routes, hovered, selectedEdge]);
@@ -561,6 +603,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const pointAnchor = (at: XYPosition): [number, number] => [Math.round(at.x - 60), Math.round(at.y - 15)];
 
   const canvasEl = useRef<HTMLElement>(null);
+  const sourceEl = useRef<HTMLElement>(null);
   /** Where a new box goes without an explicit point: beside element `beside` (by default the one
    *  selected element), in its package, else nearest the middle of the view. Either way clear of
    *  every element, empty package and frame of a package the box would not be in. `place` gives
@@ -823,20 +866,35 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     setCenter(r.x + r.width / 2, r.y + r.height / 2, { zoom: Math.max(getZoom(), 0.85), duration: 200 });
   }, [setCenter, getZoom]);
 
-  const goToElement = useCallback((id: string) => {
+  /** Selects element `id` alone, on the canvas and in the source; false if there is none. */
+  const selectElement = useCallback((id: string) => {
     const el = modelRef.current?.elements.find((e) => e.id === id);
-    if (!el) return;
+    if (!el) return false;
     setSelectedEdge(null);
     setSelectedPkg(null);
     selectNode(id);
     select(el.range);
-    // Keys go to the canvas next, not to the source editor the palette was opened from.
+    return true;
+  }, [selectNode, select]);
+
+  /** Set while the app itself moves focus to an element: the caller selects it and pans to it. */
+  const movingFocus = useRef(false);
+  /** Focuses element `id`'s node; false if it has none. */
+  const focusNode = useCallback((id: string) => {
     const node = canvasEl.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
-    if (node) node.focus({ preventScroll: true });
-    else blurEditor();
+    movingFocus.current = true;
+    node?.focus({ preventScroll: true });
+    movingFocus.current = false;
+    return !!node;
+  }, []);
+
+  const goToElement = useCallback((id: string) => {
+    if (!selectElement(id)) return;
+    // Keys go to the canvas next, not to the source editor the palette was opened from.
+    if (!focusNode(id)) blurEditor();
     const n = nodesRef.current.find((x) => x.id === id);
     if (n) centreOn(rectOf(n));
-  }, [selectNode, select, centreOn]);
+  }, [selectElement, focusNode, centreOn]);
 
   const goToPackage = useCallback((id: string) => {
     blurEditor(); // packages take no focus: the shortcuts then act on the selected package
@@ -845,19 +903,113 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     if (frame) centreOn(frame.rect);
   }, [selectPackage, frames, centreOn]);
 
+  // ---- Keyboard: the canvas is one tab stop; Alt+arrows go between elements, L through relations.
+
+  /** Pans `r` (flow coordinates) into view if any of it is outside, keeping the zoom (xyflow's own
+   *  pan on focus waits until a node is wholly out of view, and knows nothing of relations). */
+  const reveal = useCallback((r: Rect) => {
+    const box = canvasEl.current?.getBoundingClientRect();
+    if (!box) return;
+    const { x, y, zoom } = getViewport();
+    const left = r.x * zoom + x, top = r.y * zoom + y;
+    if (left >= 0 && top >= 0 && left + r.width * zoom <= box.width && top + r.height * zoom <= box.height) return;
+    setCenter(r.x + r.width / 2, r.y + r.height / 2, { zoom, duration: 200 });
+  }, [getViewport, setCenter]);
+
+  const focusElement = useCallback((id: string) => {
+    if (!selectElement(id)) return;
+    focusNode(id);
+    const r = rects.get(id);
+    if (r) reveal(r);
+  }, [selectElement, focusNode, rects, reveal]);
+
+  /** The relation last reached with L, and the element it was reached from. */
+  const [walk, setWalk] = useState<{ from: string; key: string } | null>(null);
+  const relationFrom = walk && walk.key === selectedEdge ? walk.from : null;
+
+  const walkRelations = useCallback((of: string, step: 1 | -1) => {
+    const list = visibleRelations.filter((r) => r.from === of || r.to === of);
+    if (!list.length) return;
+    const i = list.findIndex((r) => r.key === selectedEdge);
+    const rel = list.at(i < 0 && step < 0 ? -1 : (i + step) % list.length)!;
+    selectEdge(rel.key);
+    setWalk({ from: of, key: rel.key });
+    select(rel.range);
+    canvasEl.current?.querySelector<SVGElement>(`.react-flow__edge[data-id="${CSS.escape(rel.key)}"]`)?.focus({ preventScroll: true });
+    const route = routes.get(rel.key);
+    if (route?.length) reveal({ ...midpoint(route), width: 0, height: 0 });
+  }, [visibleRelations, selectedEdge, selectEdge, select, routes, reveal]);
+
+  const goToward = useCallback((from: string, dir: Direction) => {
+    const at = rects.get(from);
+    const to = at && nearestToward(at, [...rects].filter(([id]) => id !== from), dir);
+    if (to) focusElement(to);
+  }, [rects, focusElement]);
+
+  /** Whether focus is on an element or relation and came from the keyboard: the hint pill then
+   *  explains the keys. */
+  const [keyboardFocus, setKeyboardFocus] = useState(false);
+  const onCanvasFocus = (e: ReactFocusEvent) => {
+    const t = e.target;
+    const visible = t.matches(':focus-visible');
+    const isNode = t.matches('.react-flow__node-element');
+    setKeyboardFocus(visible && (isNode || t.matches('.react-flow__edge')));
+    if (!isNode) return;
+    const id = t.getAttribute('data-id')!;
+    lastFocused.current = id;
+    const n = nodesRef.current.find((x) => x.id === id);
+    if (!visible || !n || movingFocus.current) return; // a click selects on its own
+    reveal(rectOf(n));
+    // Tabbing onto an element selects it, as a click does.
+    if (!n.selected) selectElement(id);
+  };
+  // A native listener: React does not report the blur of an element it is removing.
+  useEffect(() => {
+    const canvas = canvasEl.current!;
+    const onBlur = (e: FocusEvent) => {
+      if (canvas.contains(e.relatedTarget as Node | null)) return;
+      setKeyboardFocus(false);
+      // An element or relation removed while focused (deleted, moved into a package, undone)
+      // would leave the focus on the page: it goes back to the canvas's tab stop.
+      const left = e.target as Node;
+      if (e.relatedTarget) return;
+      requestAnimationFrame(() => {
+        if (!left.isConnected && document.activeElement === document.body && tabStopRef.current) focusNode(tabStopRef.current);
+      });
+    };
+    canvas.addEventListener('focusout', onBlur);
+    return () => canvas.removeEventListener('focusout', onBlur);
+  }, [focusNode]);
+
+  // Hiding the panel that holds the focus (⌘\ in the source, or a narrow window's tab) would
+  // drop it on the page: it moves to the panel shown instead.
+  const shownBefore = useRef(sourceShown);
+  useEffect(() => {
+    if (shownBefore.current === sourceShown) return;
+    shownBefore.current = sourceShown;
+    // Back on the canvas (of a narrow window), the selection the source made is in view.
+    const selected = soleSelected && rects.get(soleSelected);
+    if (!sourceShown && selected) reveal(selected);
+    const hidden = (sourceShown ? canvasEl : sourceEl).current;
+    const lost = document.activeElement === document.body || !!hidden?.contains(document.activeElement);
+    if (!lost) return;
+    if (sourceShown) editor.current?.focus();
+    else if (tabStop) focusNode(tabStop);
+  }, [sourceShown, soleSelected, rects, tabStop, focusNode, reveal]);
+
   const closeQuick = useCallback(() => setQuick(null), []);
 
   // A note's connection is always a plain link.
   const dragKind = connecting && isNote(connecting) ? 'link' : lastKind;
   const ConnectionLine = useMemo(() => connectionLine<ElementNode | PackageNode>(dragKind), [dragKind]);
 
-  const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
   const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
 
   const selectedRel = selectedEdge ? model?.relations.find((r) => r.key === selectedEdge) : undefined;
   const commands: AppCommands = {
     ...interaction,
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
+    goToward, walkRelations, focusElement,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
@@ -871,9 +1023,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     model,
     elements: selectedIds.map((id) => model?.elements.find((e) => e.id === id)).filter((e): e is Element => !!e),
     relation: selectedRel ?? null,
+    relationFrom,
     package: selectedPackage,
     at: null,
-    sourceShown: !pane.collapsed,
+    sourceShown,
     history,
     app: commands,
     ...target,
@@ -881,17 +1034,21 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   // Global shortcuts, from the action registry. Typing in the editor or an inline field is left
   // alone, except for actions marked `whileTyping` (⌘\, ⌘K).
-  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  /** Runs the action bound to a keydown; whether one ran. */
+  const onKey = useRef<(e: KeyboardEvent) => boolean>(() => false);
   onKey.current = (e) => {
-    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog || quick) return;
+    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog || quick) return false;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
-    if (!action) return;
+    if (!action) return false;
     e.preventDefault();
     action.run(c);
+    return true;
   };
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => onKey.current(e);
+    const handler = (e: KeyboardEvent) => {
+      if (!(e.target as HTMLElement).closest?.(XYFLOW_KEYS)) onKey.current(e); // else seen by the canvas
+    };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, []);
@@ -910,6 +1067,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const blank = !!model && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
   const more = `right-click or ${hintOf('palette.open')} for more`;
   // Shown only while something is going on: a drag, a connection or a selection beyond one element.
+  // With the keyboard on a relation reached with L: how to go on, and back.
+  const walking = relationFrom ? ` · L next · Esc back to ${shortName(relationFrom)}` : '';
   const hint = drop
       ? drop.refused ? `Can't move into ${drop.pkg}: ${drop.refused}` : `Drop to move into ${drop.pkg}`
       : connecting
@@ -917,13 +1076,15 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           ? 'Release on a class to link this note'
           : `Release on a class to connect (${RELATION_NAMES[lastKind].toLowerCase()}), or on empty canvas to create one`
       : selectedRel
-        ? selectedRel.editable
+        ? (selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
           : selectedRel.arrow === 'of'
             ? 'Attached note: Enter or double-click edits the note'
           : isNoteLink(selectedRel)
             ? 'Note link: Enter or double-click edits the note · ⌫ delete'
-            : `Declared on the class: Enter or double-click edits ${selectedRel.from.slice(selectedRel.from.lastIndexOf('.') + 1)} · ⌫ removes it`
+            : `Declared on the class: Enter or double-click edits ${shortName(selectedRel.from)} · ⌫ removes it`) + walking
+        : keyboardFocus && selectedIds.length === 1
+          ? `${ALT}+arrows select the next element · arrows move it · L its relations · ↵ edit`
         : selectedPackage
           ? `Package ${selectedPackage.id}: Enter or double-click to edit · drag the tab to move it, onto another package to move it there · ⌫ delete (empty only) · ${more}`
         : selectedIds.length > 1
@@ -932,22 +1093,26 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const context = contextFor.current();
 
   return (
-    <div className="app">
+    <div className={narrow ? 'app narrow' : 'app'}>
       <header className="toolbar">
         <button className="back" onClick={() => host.showLibrary()} title="Back to the library">
           <BackIcon />
-          Library
+          <span className="label">Library</span>
         </button>
         <strong className="doc-name" title={name}>{name}</strong>
         <span className="toolbar-sep" />
-        <button className={pane.collapsed ? '' : 'on'} onClick={togglePane} title={`Show or hide the source (${hintOf('view.toggleSource')})`}>
-          Source
-        </button>
+        {narrow ? (
+          <ViewTabs shown={view} onSelect={setTab} />
+        ) : (
+          <button className={sourceShown ? 'on' : ''} onClick={togglePane} title={`Show or hide the source (${hintOf('view.toggleSource')})`}>
+            Source
+          </button>
+        )}
         <span className="toolbar-sep" />
         <button className="icon" onClick={commands.undo} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
         <button className="icon" onClick={commands.redo} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
         <span className="toolbar-sep" />
-        <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon />Search <kbd>{hintOf('palette.open')}</kbd></button>
+        <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
@@ -958,8 +1123,17 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         )}
         <ThemeToggle />
       </header>
-      <div className="split">
-        <aside className="source-pane" style={{ width: pane.collapsed ? 0 : pane.width }} inert={pane.collapsed}>
+      {/* On a narrow window the source and the canvas are tabs, one shown at a time; both stay
+          laid out, so the editor and the canvas keep their state and stay in sync. */}
+      <div className={`split${narrow ? ` tabbed show-${view}` : ''}`}>
+        <aside
+          className="source-pane"
+          id="source-panel"
+          ref={sourceEl}
+          style={narrow ? undefined : { width: pane.collapsed ? 0 : pane.width }}
+          inert={!sourceShown}
+          {...(narrow && { role: 'tabpanel', 'aria-labelledby': 'source-tab' })}
+        >
           <Editor ref={editor} initial={initial} onChange={onTextChange} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
           {(parseError || diagnostics.length > 0) && (
             <details className="diagnostics" open>
@@ -977,9 +1151,20 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
             </details>
           )}
         </aside>
-        <Splitter pane={pane} setPane={setPane} toggle={togglePane} />
+        {!narrow && <Splitter pane={pane} setPane={setPane} toggle={togglePane} />}
         <main
-          className="canvas" ref={canvasEl} onKeyDown={onNudgeKey}
+          className="canvas"
+          id="canvas-panel"
+          ref={canvasEl}
+          inert={narrow && sourceShown}
+          {...(narrow && { role: 'tabpanel', 'aria-labelledby': 'canvas-tab' })}
+          // Shortcuts win over xyflow's own keys on a focused element or relation (it moves the
+          // selection on any arrow, Alt or not). Other keys reach the window listener.
+          onKeyDownCapture={(e) => {
+            if ((e.target as HTMLElement).closest(XYFLOW_KEYS) && onKey.current(e.nativeEvent)) e.stopPropagation();
+          }}
+          onKeyDown={onNudgeKey}
+          onFocus={onCanvasFocus}
         >
           <MarkerDefs />
           <InteractionContext value={interaction}>
@@ -1052,6 +1237,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               // Same platform test as the shortcuts (xyflow's own reads the user agent).
               multiSelectionKeyCode={isMac ? 'Meta' : 'Control'}
               minZoom={0.1}
+              autoPanOnNodeFocus={false} // see onCanvasFocus
+              ariaLabelConfig={ARIA}
               colorMode={theme}
               proOptions={{ hideAttribution: false }}
             >

@@ -1,4 +1,4 @@
-import { center, drag, emptyCanvas, emptyPointIn, expect, expectSource, frame, header, node, open, P, source, test } from './helpers';
+import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, node, open, P, paletteOption, relationKey, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** Keydowns dispatched together, with no frame in between: `focus` is the focused element. */
@@ -112,6 +112,56 @@ test('held arrow keys never write after a later change: a delete or an undo in t
   await keys(page, [right(true), ['source', { key: 'z', metaKey: mac, ctrlKey: !mac }]]);
   await frames();
   expect(await source(page)).toBe(before);
+});
+
+test('the canvas is one tab stop: Alt+arrows select the nearest element, L walks its relations, Escape goes back, ⌘K lists the keys, arrows still move and focus survives a delete', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\nclass C\nA --> B\nC --> A\n' @pos A 0 0\n' @pos B 300 0\n' @pos C 0 200\n@enduml\n");
+  const hint = page.locator('.hint-pill');
+  const edge = async (from: string, to: string) => page.locator(`.react-flow__edge[data-id="${await relationKey(page, from, to)}"]`);
+  const inCanvas = page.locator('.react-flow__node:focus, .react-flow__edge:focus');
+  // From the source, Tab skips every relation and lands on the first element, selecting it.
+  await page.locator('.cm-content').focus();
+  await page.keyboard.press('Tab');
+  await expect(node(page, 'A')).toBeFocused();
+  await expect(node(page, 'A')).toHaveClass(/selected/);
+  await expect(hint).toContainText('arrows select the next element · arrows move it · L its relations');
+  await page.keyboard.press('Tab');
+  await expect(inCanvas).toHaveCount(0);
+  await page.keyboard.press('Shift+Tab');
+  await expect(node(page, 'A')).toBeFocused();
+  // ⌘K lists the keys too.
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(paletteOption(page, 'Selection', 'Select the element below').locator('.palette-hint')).toHaveText(/^(⌥↓|Alt\+↓)$/);
+  await expect(paletteOption(page, 'Selection', 'Next relation of A').locator('.palette-hint')).toHaveText('L');
+  await page.keyboard.press('Escape');
+  await expect(node(page, 'A')).toBeFocused();
+
+  for (const [key, id] of [['Alt+ArrowRight', 'B'], ['Alt+ArrowLeft', 'A'], ['Alt+ArrowDown', 'C'], ['Alt+ArrowUp', 'A']]) {
+    await page.keyboard.press(key);
+    await expect(node(page, id)).toBeFocused();
+    await expect(node(page, id)).toHaveClass(/selected/);
+  }
+
+  for (const [key, from, to] of [['l', 'A', 'B'], ['l', 'C', 'A'], ['l', 'A', 'B'], ['Shift+L', 'C', 'A']]) {
+    await page.keyboard.press(key);
+    await expect(await edge(from, to)).toBeFocused();
+    await expect(await edge(from, to)).toHaveClass(/selected/);
+  }
+  await expect(hint).toContainText('Esc back to A');
+  await page.keyboard.press('Escape');
+  await expect(node(page, 'A')).toBeFocused();
+  await expect(node(page, 'A')).toHaveClass(/selected/);
+
+  // Arrows still move it, and only arrows did: Alt+arrows left every element in place.
+  await page.keyboard.press('ArrowRight');
+  await expectSource(page, "' @pos A 5 0\n", "' @pos B 300 0\n", "' @pos C 0 200\n");
+
+  // Deleting the focused relation hands the focus back to the element, not to the page.
+  await page.keyboard.press('l');
+  await expect(await edge('A', 'B')).toBeFocused();
+  await page.keyboard.press('Backspace');
+  await expectNotInSource(page, 'A --> B');
+  await expect(node(page, 'A')).toBeFocused();
 });
 
 test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {

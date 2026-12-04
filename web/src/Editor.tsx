@@ -14,6 +14,7 @@ export interface EditorHandle {
    *  boxes: the history joins a burst of those. */
   applyEdits(batches: TextEdit[][], nudge?: string): void;
   select(range: Range): void;
+  focus(): void;
   /** Shows diagnostics of the current text inline; they follow later edits until replaced. */
   setDiagnostics(diagnostics: Diagnostic[]): void;
   undo(): void;
@@ -136,6 +137,7 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         from: Math.min(d.range.start, len), to: Math.min(d.range.end, len), severity: d.severity, message: d.message,
       }))));
     },
+    focus: () => view.current!.focus(),
     undo: () => undo(view.current!),
     redo: () => redo(view.current!),
     select: ({ start, end }) => {

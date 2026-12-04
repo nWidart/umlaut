@@ -187,3 +187,27 @@ export function freeSlot(want: Point, size: Size, taken: Rect[], gap = 32): Poin
 }
 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+export type Direction = 'left' | 'right' | 'up' | 'down';
+
+/** Of `boxes`, the one nearest `from` in direction `dir`, comparing centres: the distance that way
+ *  plus twice the sideways offset, so a box straight ahead beats a closer one off to the side. */
+export function nearestToward(from: Rect, boxes: Iterable<[string, Rect]>, dir: Direction): string | undefined {
+  const cx = from.x + from.width / 2, cy = from.y + from.height / 2;
+  let best: string | undefined, score = Infinity;
+  for (const [id, r] of boxes) {
+    const dx = r.x + r.width / 2 - cx, dy = r.y + r.height / 2 - cy;
+    const [ahead, aside] = dir === 'left' ? [-dx, dy] : dir === 'right' ? [dx, dy] : dir === 'up' ? [-dy, dx] : [dy, dx];
+    if (ahead <= 0) continue;
+    const s = ahead + 2 * Math.abs(aside);
+    if (s < score) [best, score] = [id, s];
+  }
+  return best;
+}
+
+/** The box a reader meets first: the topmost (the leftmost of a tie). */
+export function firstInReadingOrder(boxes: Iterable<[string, Rect]>): string | undefined {
+  let best: [string, Rect] | undefined;
+  for (const b of boxes) if (!best || b[1].y < best[1].y || (b[1].y === best[1].y && b[1].x < best[1].x)) best = b;
+  return best?.[0];
+}

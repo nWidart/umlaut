@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionsFor, connectTargets, hintOf, isEnabled, labelOf, matchesKey, type ActionContext } from './actions';
-import { shortName } from './EditorDialog';
+import { elementLabel, shortName } from './EditorDialog';
 import { fuzzyMatch } from './fuzzy';
 import { KindIcon, SearchIcon, type IconKind } from './icons';
 import type { Element } from './model';
@@ -29,7 +29,7 @@ function elementItems(elements: Element[], group: string, run: (id: string) => v
   return elements.map((el) => ({
     key: `el:${el.id}`,
     group,
-    label: el.kind === 'note' ? (el.text ?? '').trim().split('\n')[0] || 'Note' : el.name,
+    label: elementLabel(el),
     detail: el.package ?? undefined,
     icon: el.kind,
     run: () => run(el.id),

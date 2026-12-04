@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type { ElementKind, Package } from './model';
+import type { Element, ElementKind, Package } from './model';
 import type { Lookup } from './core';
 import { CloseIcon } from './icons';
 import { TextInput } from './TextInput';
@@ -10,6 +10,8 @@ export const ELEMENT_KINDS: [ElementKind, string][] = [
 ];
 
 export const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
+/** How an element is named to the reader: a note by the first line of its text. */
+export const elementLabel = (el: Element) => (el.kind === 'note' ? (el.text ?? '').trim().split('\n')[0] || 'Note' : el.name);
 export const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
 /** Last two segments of an id, enough to tell homonyms apart in a list. */
 export const tail = (id: string) => id.split('.').slice(-2).join('.');
