@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useState, type Dispatch, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react';
 import { hintOf } from './actions';
 import { ChevronRightIcon } from './icons';
 
@@ -13,8 +13,12 @@ const SNAP = 120; // dragging narrower than this collapses the pane
 /** The canvas keeps at least this much of the window, and at least half of it (the pane never
  *  goes below MIN). */
 const CANVAS_MIN = 480;
-/** Width of the docked inspector and of its rail, in px; the splitter's hairline takes 1px. */
-export const INSPECTOR_W = 288;
+/** Widths of the inspector, in px: its narrowest, widest and default; and of its rail. The
+ *  splitter's hairline takes 1px. */
+const INSPECTOR_MIN = 260;
+const INSPECTOR_MAX = 640;
+const INSPECTOR_DEFAULT = 288;
+const INSPECTOR_KEY = 'umlaut.inspectorWidth';
 export const RAIL_W = 36;
 const SPLITTER_W = 1;
 
@@ -47,7 +51,7 @@ export function useWindowWidth() {
 }
 
 /** Visibility of the source pane and its width as the user left it, remembered per browser (the
- *  width in effect: paneLayout). On a window `win` px wide too narrow for both, the source and the
+ *  width in effect: layout). On a window `win` px wide too narrow for both, the source and the
  *  canvas are tabs instead, the canvas first; toggling the source switches tabs. */
 export function useSourcePane(win: number) {
   const [stored, setPane] = useState<PaneState>(load);
@@ -71,17 +75,55 @@ export function useSourcePane(win: number) {
   return { stored, setPane, toggle, show, narrow, sourceShown, view, setTab };
 }
 
-/** Whether the inspector fits docked beside the canvas (CANVAS_MIN) and the source pane, if
- *  shown, at its narrowest. */
+/** Whether the inspector fits docked, at its narrowest, beside the canvas (CANVAS_MIN) and the
+ *  source pane, if shown, at its narrowest. */
 export const canDock = (win: number, sourceShown: boolean) =>
-  win - (sourceShown ? MIN + SPLITTER_W : 0) - INSPECTOR_W >= CANVAS_MIN;
+  win - (sourceShown ? MIN + SPLITTER_W : 0) - INSPECTOR_MIN >= CANVAS_MIN;
 
-/** The pane in effect: its width clamped to the window less what the inspector takes (docked or
- *  as a rail), so a width remembered from a wider window never crushes the canvas; the remembered
- *  width comes back when there is room again. `max` bounds a resize. */
-export function paneLayout(stored: PaneState, win: number, inspectorDocked: boolean) {
-  const max = maxWidth(win - (inspectorDocked ? INSPECTOR_W : RAIL_W) - SPLITTER_W);
-  return { pane: { ...stored, width: Math.min(stored.width, max) }, max };
+const clamp = (w: number, min: number, max: number) => Math.min(Math.max(w, min), max);
+
+/** The inspector's width as the user left it, remembered per browser (the width in effect:
+ *  layout). */
+export function useInspectorWidth() {
+  const [width, setWidth] = useState(() => {
+    try {
+      const v = Number(localStorage.getItem(INSPECTOR_KEY));
+      if (Number.isFinite(v) && v > 0) return v;
+    } catch {
+      // storage unavailable: use the default
+    }
+    return INSPECTOR_DEFAULT;
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(INSPECTOR_KEY, String(width));
+    } catch {
+      // storage unavailable: not remembered
+    }
+  }, [width]);
+  return [width, setWidth] as const;
+}
+
+/**
+ * The widths in effect, from those the user left (`stored`) clamped to a window `win` px wide,
+ * so a width remembered from a wider window never crushes the canvas; it comes back when there is
+ * room again. The docked inspector takes at most half the window and leaves the canvas its
+ * CANVAS_MIN beside the source pane at its narrowest; the source pane gets what is left. A
+ * floating inspector covers the canvas but not the whole window. Each `max` bounds a resize: the
+ * inspector's also keeps the source pane at its current width.
+ */
+export function layout(stored: { pane: PaneState; inspector: number }, win: number, inspectorMode: 'docked' | 'floating' | 'rail', sourceShown: boolean) {
+  const docked = inspectorMode === 'docked';
+  const inspectorBound = Math.max(INSPECTOR_MIN, docked
+    ? Math.min(INSPECTOR_MAX, Math.round(win / 2), win - CANVAS_MIN - (sourceShown ? MIN + SPLITTER_W : 0))
+    : Math.min(INSPECTOR_MAX, win - RAIL_W - 48));
+  const inspector = clamp(stored.inspector, INSPECTOR_MIN, inspectorBound);
+  const paneMax = maxWidth(win - (docked ? inspector : RAIL_W) - SPLITTER_W);
+  const pane = { ...stored.pane, width: Math.min(stored.pane.width, paneMax) };
+  const inspectorMax = docked && sourceShown
+    ? clamp(win - CANVAS_MIN - pane.width - SPLITTER_W, inspector, inspectorBound)
+    : inspectorBound;
+  return { pane, paneMax, inspector: { width: inspector, min: INSPECTOR_MIN, max: inspectorMax } };
 }
 
 /** Source | Canvas, in place of the source toggle on a narrow window. The panels they control
@@ -120,44 +162,125 @@ export function ViewTabs({ shown, onSelect }: { shown: View; onSelect(view: View
   );
 }
 
-/** Drag to resize, drag to the edge or double-click to collapse; click the rail to reopen. */
-export function Splitter({ pane, max, setPane, toggle }: { pane: PaneState; max: number; setPane: Dispatch<SetStateAction<PaneState>>; toggle(): void }) {
+/** Keyboard steps of a splitter, in px: an arrow key, and Shift with an arrow key. */
+const STEP = 16;
+const BIG_STEP = 48;
+
+/**
+ * A vertical splitter: a hairline with a wider grip, which resizes the panel on one side of it
+ * by drag or, when it is a `tabStop`, by keyboard (arrows move it, Home and End take the panel
+ * to `min` and `max`). `grows` says which way moving it widens the panel. It reports the width
+ * asked for, for the caller to clamp (or collapse).
+ */
+function ResizeHandle({ className, label, controls, width, min, max, grows, tabStop, title, onResize, onDoubleClick, children }: {
+  className: string;
+  label: string;
+  controls: string;
+  width: number;
+  min: number;
+  max: number;
+  grows: 'left' | 'right';
+  tabStop?: boolean;
+  title: string;
+  onResize(width: number): void;
+  onDoubleClick(): void;
+  children?: ReactNode;
+}) {
+  const sign = grows === 'right' ? 1 : -1;
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    document.body.classList.add('resizing');
+    el.classList.add('dragging');
+    const drag = new AbortController();
+    const end = () => {
+      document.body.classList.remove('resizing');
+      el.classList.remove('dragging');
+      drag.abort();
+    };
+    el.addEventListener('pointermove', (ev: PointerEvent) => onResize(width + sign * (ev.clientX - startX)), { signal: drag.signal });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(type, end, { signal: drag.signal });
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.altKey || e.metaKey || e.ctrlKey) return;
+    const step = e.shiftKey ? BIG_STEP : STEP;
+    const next = e.key === 'ArrowRight' ? width + sign * step
+      : e.key === 'ArrowLeft' ? width - sign * step
+      : e.key === 'Home' ? min
+      : e.key === 'End' ? max
+      : null;
+    if (next === null) return;
+    e.preventDefault();
+    onResize(next);
+  };
   return (
     <div
-      className={`splitter${pane.collapsed ? ' collapsed' : ''}`}
+      className={className}
       role="separator"
+      tabIndex={tabStop ? 0 : undefined}
       aria-orientation="vertical"
+      aria-label={label}
+      aria-controls={controls}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={width}
+      title={title}
+      onDoubleClick={onDoubleClick}
+      onPointerDown={onPointerDown}
+      onKeyDown={tabStop ? onKeyDown : undefined}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** The source pane's splitter: drag to resize, drag to the edge or double-click to collapse;
+ *  click the rail to reopen. Not a tab stop: Tab goes from the source straight to the canvas. */
+export function Splitter({ pane, max, setPane, toggle }: { pane: PaneState; max: number; setPane: Dispatch<SetStateAction<PaneState>>; toggle(): void }) {
+  return (
+    <ResizeHandle
+      className={`splitter${pane.collapsed ? ' collapsed' : ''}`}
+      label="Resize source"
+      controls="source-panel"
+      width={pane.collapsed ? 0 : pane.width}
+      min={MIN}
+      max={max}
+      grows="right"
       title={`Drag to resize · double-click to hide (${hintOf('view.toggleSource')})`}
       onDoubleClick={toggle}
-      onPointerDown={(e) => {
-        if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
-        const el = e.currentTarget;
-        el.setPointerCapture(e.pointerId);
-        const startX = e.clientX;
-        const startW = pane.collapsed ? 0 : pane.width;
-        document.body.classList.add('resizing');
-        const move = (ev: PointerEvent) => {
-          const w = startW + ev.clientX - startX;
-          setPane((p) =>
-            w < SNAP
-              ? { width: Math.max(p.width, MIN), collapsed: true }
-              : { width: Math.min(Math.max(w, MIN), max), collapsed: false },
-          );
-        };
-        const up = () => {
-          document.body.classList.remove('resizing');
-          el.removeEventListener('pointermove', move);
-          el.removeEventListener('pointerup', up);
-        };
-        el.addEventListener('pointermove', move);
-        el.addEventListener('pointerup', up);
-      }}
+      onResize={(w) => setPane((p) =>
+        w < SNAP
+          ? { width: Math.max(p.width, MIN), collapsed: true }
+          : { width: clamp(w, MIN, max), collapsed: false },
+      )}
     >
       {pane.collapsed && (
         <button className="splitter-open" onClick={toggle} title={`Show source (${hintOf('view.toggleSource')})`} aria-label="Show source">
           <ChevronRightIcon />
         </button>
       )}
-    </div>
+    </ResizeHandle>
+  );
+}
+
+/** The inspector's splitter, on its left edge: drag or arrow keys to resize, double-click for
+ *  the default width. */
+export function InspectorSplitter({ width, min, max, controls, onResize }: { width: number; min: number; max: number; controls: string; onResize(width: number): void }) {
+  return (
+    <ResizeHandle
+      className="splitter inspector-splitter"
+      label="Resize inspector"
+      controls={controls}
+      width={width}
+      min={min}
+      max={max}
+      grows="left"
+      tabStop
+      title="Drag to resize · double-click for the default width"
+      onDoubleClick={() => onResize(INSPECTOR_DEFAULT)}
+      onResize={(w) => onResize(clamp(w, min, max))}
+    />
   );
 }

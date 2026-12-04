@@ -9,24 +9,25 @@ import { EDITABLE_KINDS, type Element, type Model, type Package, type Relation }
 import { join, parentOf, plural, shortName, tail, within } from './names';
 import type { RelationRef } from './relationIds';
 import type { Place } from './geometry';
-import { INSPECTOR_W, RAIL_W, canDock } from './Splitter';
+import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitter';
 import type { Step } from './textEdits';
 import { useStored } from './stored';
 
 /**
  * Where the inspector is: docked beside the canvas when the window has room for it (canDock);
  * otherwise a rail on the right edge, which shows it floating over the canvas on demand. Whether
- * it is open is remembered per browser.
+ * it is open and its width (the width in effect: layout) are remembered per browser.
  */
 export function useInspector(win: number, sourceShown: boolean) {
   const [stored, setStored] = useStored('umlaut.inspector', ['open', 'closed'], 'open');
+  const [width, setWidth] = useInspectorWidth();
   const [peek, setPeek] = useState(false);
   const roomy = canDock(win, sourceShown);
   const mode: 'docked' | 'floating' | 'rail' = stored === 'open' && roomy ? 'docked' : peek ? 'floating' : 'rail';
   const show = useCallback(() => (roomy ? setStored('open') : setPeek(true)), [roomy, setStored]);
   const hide = useCallback(() => (mode === 'floating' ? setPeek(false) : setStored('closed')), [mode, setStored]);
   const toggle = mode === 'rail' ? show : hide;
-  return { mode, show, hide, toggle };
+  return { mode, show, hide, toggle, width, setWidth };
 }
 
 /** A field to move the keyboard to (`data-inspect`) once the inspector shows `target`: `el:<id>`,
@@ -55,13 +56,17 @@ export interface InspectorProps {
   onFocused(): void;
   /** Over the canvas, for a window too narrow to dock it. */
   floating: boolean;
+  /** Its width in effect and the bounds of a resize, which `onResize` asks for. */
+  size: { width: number; min: number; max: number };
+  onResize(width: number): void;
   onClose(): void;
 }
 
 /** The right-hand panel: the fields of the selection (class, note, relation, package, several
  *  elements) or, with nothing selected, the diagram. Every field writes its own edit. */
-export function Inspector({ context, getText, relationRef, placeBeside, focus, onFocused, floating, onClose }: InspectorProps) {
+export function Inspector({ context, getText, relationRef, placeBeside, focus, onFocused, floating, size, onResize, onClose }: InspectorProps) {
   const panel = useRef<HTMLElement>(null);
+  const panelId = useId();
   const { model, app, relation, package: pkg, elements } = context;
   const key = selectionKey(context);
 
@@ -81,11 +86,11 @@ export function Inspector({ context, getText, relationRef, placeBeside, focus, o
     title = 'Relation';
     body = <RelationFields {...props} rel={relation} relationRef={relationRef} />;
   } else if (pkg) {
-    title = <><FolderIcon size={14} />{pkg.name}</>;
+    title = <><FolderIcon size={14} /><span title={pkg.id}>{pkg.name}</span></>;
     body = <PackageFields {...props} pkg={pkg} />;
   } else if (elements.length === 1) {
     const el = elements[0];
-    title = el.kind === 'note' ? <><KindIcon kind="note" size={16} />Note</> : <><KindIcon kind={el.kind} size={16} /><span className="mono">{el.name}</span></>;
+    title = el.kind === 'note' ? <><KindIcon kind="note" size={16} />Note</> : <><KindIcon kind={el.kind} size={16} /><span className="mono" title={el.id}>{el.name}</span></>;
     body = el.kind === 'note' ? <NoteFields {...props} el={el} /> : <ClassFields {...props} el={el} placeBeside={placeBeside} />;
   } else if (elements.length > 1) {
     title = `${elements.length} selected`;
@@ -95,9 +100,10 @@ export function Inspector({ context, getText, relationRef, placeBeside, focus, o
   }
 
   return (
-    <aside ref={panel} className={`inspector${floating ? ' floating' : ''}`} style={{ width: INSPECTOR_W, right: floating ? RAIL_W : undefined }} aria-label="Inspector">
+    <aside ref={panel} id={panelId} className={`inspector${floating ? ' floating' : ''}`} style={{ width: size.width, right: floating ? RAIL_W : undefined }} aria-label="Inspector">
+      <InspectorSplitter {...size} controls={panelId} onResize={onResize} />
       <header className="inspector-head">
-        <h2>{title}</h2>
+        <h2>{typeof title === 'string' ? <span>{title}</span> : title}</h2>
         <button className="icon-btn" onClick={onClose} aria-label="Hide inspector" title={`Hide inspector (${hintOf('view.toggleInspector')})`}><CloseIcon size={14} /></button>
       </header>
       <FieldApp value={app}>
@@ -301,8 +307,8 @@ function NoteFields({ el, getText, context }: FieldsProps & { el: Element }) {
             <Section name="links" label="Linked to" onRemove={() => { if (!spec.links.length || write({ links: [] })) sections.hide('links'); }}>
               <div className="chips">
                 {spec.links.map((l) => (
-                  <span key={l} className="chip mono">
-                    {shortName(l)}
+                  <span key={l} className="chip mono" title={l}>
+                    <span>{shortName(l)}</span>
                     <button type="button" aria-label={`Unlink ${shortName(l)}`} onClick={() => write({ links: spec.links.filter((x) => x !== l) })}><CloseIcon size={12} /></button>
                   </span>
                 ))}
@@ -378,7 +384,7 @@ function SelectionFields({ elements, context }: { elements: Element[]; context: 
     <>
       <ul className="selection-list">
         {elements.map((e) => (
-          <li key={e.id}><KindIcon kind={e.kind} size={14} /><span className="mono">{e.kind === 'note' ? 'Note' : e.name}</span></li>
+          <li key={e.id}><KindIcon kind={e.kind} size={14} /><span className="mono" title={e.id}>{e.kind === 'note' ? 'Note' : e.name}</span></li>
         ))}
       </ul>
       <ActionButtons ids={['package.wrap', 'class.delete']} context={context} />

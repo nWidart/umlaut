@@ -1,4 +1,4 @@
-import { center, drag, expect, expectSource, node, open, P, source, test } from './helpers';
+import { center, drag, expect, expectSource, inspector, node, open, P, source, test } from './helpers';
 
 test('renders the sample diagram', async ({ page }) => {
   await open(page);
@@ -40,7 +40,7 @@ test('the source pane resizes, collapses and remembers it', async ({ page }) => 
   await open(page);
   const pane = page.locator('.source-pane');
   const before = (await pane.boundingBox())!.width;
-  const splitter = page.locator('.splitter');
+  const splitter = page.getByRole('separator', { name: 'Resize source' });
   const s = await center(splitter);
   await drag(page, s, { x: s.x + 60, y: s.y });
   await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 40);
@@ -80,7 +80,7 @@ test('a narrow window shows the source and the canvas as tabs that keep the sele
   const canvas = page.locator('.canvas');
   const tab = (name: string) => page.getByRole('tab', { name });
   await expect(tab('Canvas')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.locator('.splitter')).toHaveCount(0);
+  await expect(page.getByRole('separator', { name: 'Resize source' })).toHaveCount(0);
   await expect(pane).toBeHidden();
   await expect(canvas).toBeVisible();
 
@@ -102,7 +102,7 @@ test('a narrow window shows the source and the canvas as tabs that keep the sele
   // Wide enough for both (800 px still is): side by side again.
   await page.setViewportSize({ width: 800, height: 640 });
   await expect(page.getByRole('tablist')).toHaveCount(0);
-  await expect(page.locator('.splitter')).toBeVisible();
+  await expect(page.getByRole('separator', { name: 'Resize source' })).toBeVisible();
   await expect(pane).toBeVisible();
   await expect(canvas).toBeVisible();
 });
@@ -152,17 +152,39 @@ test('the browser loads no desktop code', async ({ page }) => {
   expect(requests.filter((url) => /tauri/i.test(url))).toEqual([]);
 });
 
-test('the splitter is a hairline with a wider grip, accented while hovered', async ({ page }) => {
+test('the splitters are hairlines with a wider grip, accented while hovered; the inspector resizes by drag and keys, remembers it and resets on double-click', async ({ page }) => {
   await open(page);
-  const pane = page.locator('.source-pane');
-  const splitter = page.locator('.splitter');
-  expect((await splitter.boundingBox())!.width).toBe(1);
-  const before = await splitter.evaluate((e) => getComputedStyle(e).backgroundColor);
-  // Grabbed 4px off the line: the hit area is wider than what is drawn.
-  const s = await center(splitter);
-  await page.mouse.move(s.x + 4, s.y);
-  await expect.poll(() => splitter.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(before);
-  const width = (await pane.boundingBox())!.width;
-  await drag(page, { x: s.x + 4, y: s.y }, { x: s.x + 64, y: s.y });
-  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(width + 40);
+  const panel = inspector(page);
+  const width = async (l: typeof panel) => (await l.boundingBox())!.width;
+  const splitter = (name: string) => page.getByRole('separator', { name });
+  // Dragging the source's splitter right widens it; the inspector's, left.
+  for (const [name, resized, dx] of [['Resize source', page.locator('.source-pane'), 64], ['Resize inspector', panel, -64]] as const) {
+    expect((await splitter(name).boundingBox())!.width).toBe(1);
+    const before = await splitter(name).evaluate((e) => getComputedStyle(e).backgroundColor);
+    // Grabbed 4px off the line: the hit area is wider than what is drawn.
+    const s = await center(splitter(name));
+    await page.mouse.move(s.x + 4, s.y);
+    await expect.poll(() => splitter(name).evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(before);
+    const w = await width(resized);
+    await drag(page, { x: s.x + 4, y: s.y }, { x: s.x + 4 + dx, y: s.y });
+    await expect.poll(() => width(resized)).toBeGreaterThan(w + 40);
+  }
+
+  const dragged = await width(panel);
+  await page.reload();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expect.poll(() => width(panel)).toBe(dragged);
+
+  // Left widens it, right narrows it (by more with Shift), Home takes it to its narrowest.
+  const handle = splitter('Resize inspector');
+  await handle.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => width(panel)).toBe(dragged + 16);
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(() => width(panel)).toBe(dragged - 32);
+  await expect(handle).toHaveAttribute('aria-valuenow', String(dragged - 32));
+  await page.keyboard.press('Home');
+  await expect.poll(() => width(panel)).toBe(260);
+  await handle.dblclick();
+  await expect.poll(() => width(panel)).toBe(288);
 });
