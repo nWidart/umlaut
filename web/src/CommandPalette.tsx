@@ -131,6 +131,7 @@ export function CommandPalette({ context, connectFrom, onClose }: { context: Act
       closedby="any"
       onClose={onClose}
       onKeyDown={(e) => {
+        e.stopPropagation(); // not a global shortcut
         if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
         else if (e.key === 'Enter') { e.preventDefault(); run(entries[active]); }

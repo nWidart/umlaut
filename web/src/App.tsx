@@ -180,7 +180,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
   /** The open command palette; with `connectFrom`, the picker of what to connect it to. */
-  const [palette, setPalette] = useState<{ connectFrom?: string } | null>(null);
+  const [palette, setPalette] = useState<{ connectFrom?: string; opening: number } | null>(null);
+  const openings = useRef(0);
   /** Where a dragged class or package tab would move: the package frame under it, or (`out`) the
    *  parent package or diagram root (null) a class is dragged out to; `refused` says why the move
    *  is not possible. */
@@ -1388,8 +1389,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
     stepFocus: () => setFocus((f) => (f + 1) % (FOCUS_STEPS + 1)),
     toggleMinimap,
-    openPalette: () => { setMenu(null); setPalette({}); },
-    pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
+    openPalette: () => { setMenu(null); setPalette({ opening: ++openings.current }); },
+    pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from, opening: ++openings.current }); },
     exportDiagram: (format, scope) => void exportDiagram(format, scope),
     setExportOptions: (change) => setExportOptions((o) => ({ ...o, ...change })),
     saveNow: host.saveNow && (async () => {
@@ -1424,7 +1425,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** Runs the action bound to a keydown; whether one ran. */
   const onKey = useRef<(e: KeyboardEvent) => boolean>(() => false);
   onKey.current = (e) => {
-    if (menu || palette || quick) return false;
+    // The palette keeps its keys to itself. Its state is no guard: it clears on the close event, a
+    // task after Escape, so a key pressed right after would be dropped.
+    if (menu || quick) return false;
     // In the inspector and the class bar, plain keys belong to their controls (Enter on a button,
     // letters in a select, ⌫ in a field); only ⌘ / Ctrl shortcuts reach the canvas. The event's
     // path, not its target: a control may remove itself on the key (Escape closing a select).
@@ -1720,8 +1723,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
       {palette && (
         <CommandPalette
-          // Remounted for the picker, which "Connect to…" opens as the palette closes.
-          key={palette.connectFrom === undefined ? 'palette' : `connect:${palette.connectFrom}`}
+          // Remounted on each opening: the picker opens as the palette closes, and ⌘K can reopen it
+          // before the close event of the last one.
+          key={palette.opening}
           context={context}
           connectFrom={palette.connectFrom}
           // The close event of a palette that was replaced must not close its successor.
