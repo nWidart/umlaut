@@ -536,7 +536,11 @@ fn update_relation_rewrites_statement() {
         "{out}"
     );
 
-    let clause = m.relations.iter().find(|r| !r.editable).unwrap();
+    let clause = m
+        .relations
+        .iter()
+        .find(|r| r.arrow == "extends" || r.arrow == "implements")
+        .unwrap();
     assert!(
         umlaut_core::update_relation(
             FIXTURE,

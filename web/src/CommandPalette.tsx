@@ -1,22 +1,46 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { actionsFor, hintOf, isEnabled, labelOf, matchesKey, type Action, type ActionContext } from './actions';
+import { actionsFor, connectTargets, hintOf, isEnabled, labelOf, matchesKey, type ActionContext } from './actions';
+import { shortName } from './EditorDialog';
 import { fuzzyMatch } from './fuzzy';
-import { KindIcon, SearchIcon } from './icons';
+import { KindIcon, SearchIcon, type IconKind } from './icons';
+import type { Element } from './model';
 import { TextInput } from './TextInput';
 
-interface Entry {
-  action: Action;
+interface Item {
+  key: string;
   group: string;
   label: string;
+  /** Secondary text after the label: the package of a "Go to" element. */
+  detail?: string;
   hint?: string;
-  /** Matched characters of `${group}: ${label}`, which is what the query is matched against. */
+  icon?: IconKind;
+  danger?: boolean;
+  run(): void;
+}
+
+interface Entry extends Item {
+  /** Matched characters of the searched text (`${group}: ${label}`, or the label alone in a picker). */
   indices: number[];
+}
+
+/** Elements as entries of `group`; a note is named by the first line of its text. The package
+ *  is the detail, so same-named classes are told apart. */
+function elementItems(elements: Element[], group: string, run: (id: string) => void): Item[] {
+  return elements.map((el) => ({
+    key: `el:${el.id}`,
+    group,
+    label: el.kind === 'note' ? (el.text ?? '').trim().split('\n')[0] || 'Note' : el.name,
+    detail: el.package ?? undefined,
+    icon: el.kind,
+    run: () => run(el.id),
+  }));
 }
 
 /** ⌘K: every action that applies to `context`, filtered by fuzzy search; ↵ runs, Esc closes.
  *  Without a query the actions are listed under their group; with one, by rank, each tagged
- *  with its group. */
-export function CommandPalette({ context, onClose }: { context: ActionContext; onClose(): void }) {
+ *  with its group, together with the diagram's elements and packages ("Go to").
+ *  With `connectFrom`, a picker of the elements to connect that element to. */
+export function CommandPalette({ context, connectFrom, onClose }: { context: ActionContext; connectFrom?: string; onClose(): void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
@@ -25,27 +49,39 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
 
   useEffect(() => ref.current?.showModal(), []);
 
-  const all = useMemo(
-    () => actionsFor(context)
+  const picker = connectFrom !== undefined;
+  const all = useMemo((): Item[] => {
+    const { model, app } = context;
+    if (connectFrom !== undefined) {
+      return elementItems(connectTargets(model, connectFrom), `Connect ${shortName(connectFrom)} to`, (to) => app.connect(connectFrom, to));
+    }
+    const actions = actionsFor(context)
       .filter((a) => a.id !== 'palette.open' && isEnabled(a, context))
-      .map((action) => ({ action, group: action.group, label: labelOf(action, context), hint: hintOf(action) })),
-    [context],
-  );
+      .map((a): Item => ({
+        key: a.id, group: a.group, label: labelOf(a, context), hint: hintOf(a), icon: a.icon, danger: a.danger, run: () => a.run(context),
+      }));
+    const packages = (model?.packages ?? []).map((p): Item => ({
+      key: `pkg:${p.id}`, group: 'Go to', label: p.name, detail: p.parent ?? undefined, icon: 'package', run: () => app.goToPackage(p.id),
+    }));
+    return [...actions, ...elementItems(model?.elements ?? [], 'Go to', app.goToElement), ...packages];
+  }, [context, connectFrom]);
 
   const searching = query.trim() !== '';
   const entries = useMemo((): Entry[] => {
     if (!searching) {
+      // "Go to" lists the whole diagram: only search results show it.
+      const shown = all.filter((e) => picker || e.group !== 'Go to');
       // Grouped, groups in order of first appearance; stable, so each keeps the registry order.
-      const order = [...new Set(all.map((e) => e.group))];
-      return [...all].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)).map((e) => ({ ...e, indices: [] }));
+      const order = [...new Set(shown.map((e) => e.group))];
+      return [...shown].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)).map((e) => ({ ...e, indices: [] }));
     }
     return all
       .flatMap((e) => {
-        const m = fuzzyMatch(query, `${e.group}: ${e.label}`);
+        const m = fuzzyMatch(query, picker ? e.label : `${e.group}: ${e.label}`);
         return m ? [{ ...e, indices: m.indices, score: m.score }] : [];
       })
       .sort((a, b) => b.score - a.score); // stable: ties keep the registry order
-  }, [all, query, searching]);
+  }, [all, query, searching, picker]);
 
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
@@ -55,25 +91,26 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
   const run = (entry: Entry | undefined) => {
     if (!entry) return;
     ref.current?.close();
-    entry.action.run(context);
+    entry.run();
   };
 
   const move = (by: number) => entries.length && setActive((i) => (i + by + entries.length) % entries.length);
 
   const option = (e: Entry, i: number) => (
     <li
-      key={e.action.id}
+      key={e.key}
       id={`${id}-${i}`}
       data-index={i}
       role="option"
       aria-selected={i === active}
-      className={`palette-item${i === active ? ' active' : ''}${e.action.danger ? ' danger' : ''}`}
+      className={`palette-item${i === active ? ' active' : ''}${e.danger ? ' danger' : ''}`}
       onPointerMove={() => i !== active && setActive(i)}
       onClick={() => run(e)}
     >
-      {e.action.icon && <KindIcon kind={e.action.icon} size={18} />}
-      <span className="palette-label">{marked(e.label, e.indices, e.group.length + 2)}</span>
-      {searching && <span className="palette-group">{marked(e.group, e.indices, 0)}</span>}
+      {e.icon && <KindIcon kind={e.icon} size={18} />}
+      <span className="palette-label">{marked(e.label, e.indices, picker ? 0 : e.group.length + 2)}</span>
+      {e.detail && <span className="palette-detail">{e.detail}</span>}
+      {searching && !picker && <span className="palette-group">{marked(e.group, e.indices, 0)}</span>}
       {e.hint && <kbd className="palette-hint">{e.hint}</kbd>}
     </li>
   );
@@ -90,7 +127,7 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
     <dialog
       ref={ref}
       className="palette"
-      aria-label="Command palette"
+      aria-label={picker ? 'Connect to' : 'Command palette'}
       closedby="any"
       onClose={onClose}
       onKeyDown={(e) => {
@@ -105,12 +142,12 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
         <TextInput
           className="palette-input"
           role="combobox"
-          aria-label="Search actions"
+          aria-label={picker ? 'Search elements' : 'Search actions and elements'}
           aria-expanded="true"
           aria-controls={`${id}-list`}
           aria-activedescendant={entries.length ? `${id}-${active}` : undefined}
           aria-autocomplete="list"
-          placeholder="Type an action…"
+          placeholder={connectFrom !== undefined ? `Connect ${shortName(connectFrom)} to…` : 'Type an action or an element…'}
           spellCheck={false}
           autoComplete="off"
           autoFocus
@@ -118,7 +155,7 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
           onChange={(e) => setQuery(e.target.value)}
         />
       </label>
-      <ul className="palette-list" role="listbox" id={`${id}-list`} aria-label="Actions" ref={list}>
+      <ul className="palette-list" role="listbox" id={`${id}-list`} aria-label={picker ? 'Elements' : 'Actions'} ref={list}>
         {searching
           ? entries.map(option)
           : groups.map((g, gi) => (
@@ -127,7 +164,7 @@ export function CommandPalette({ context, onClose }: { context: ActionContext; o
               <ul role="presentation">{g.entries.map((e, j) => option(e, g.from + j))}</ul>
             </li>
           ))}
-        {!entries.length && <li className="palette-empty">No matching action</li>}
+        {!entries.length && <li className="palette-empty">{picker ? 'No matching element' : 'No matching action or element'}</li>}
       </ul>
       <div className="palette-foot" aria-hidden="true">
         <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>

@@ -1,24 +1,25 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow,
   type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
 import { MENUS, actionForKey, buildMenu, hintOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { CanvasDock } from './CanvasDock';
-import { ClassDialog, type DialogRequest } from './ClassDialog';
+import { ClassDialog, type DialogRequest, type Place } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
 import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
 import { NoteDialog, type NoteRequest } from './NoteDialog';
 import { PackageDialog, commonPackage, within, type PackageDialogRequest } from './PackageDialog';
+import { QuickCreate, type QuickCreateRequest } from './QuickCreate';
 import { RelationDialog } from './RelationDialog';
 import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
 import type { Host } from './host';
-import { MarkerDefs, edgeTypes, kindLabel, type RelationEdge } from './edges';
-import { EMPTY_PKG, PKG_PAD, PKG_TAB, elementSize, emptyPackages, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect } from './geometry';
+import { MarkerDefs, RELATION_NAMES, connectionLine, edgeTypes, isClause, isNoteLink, type RelationEdge } from './edges';
+import { EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, elementSize, emptyPackages, freeSlot, packageFrames, placeholderKey, tabRect, type PackageFrame, type Rect, type Size } from './geometry';
 import { BackIcon, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
@@ -37,9 +38,35 @@ import { ViewportPill } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
 
+/** Direction of each arrow key, in flow coordinates. */
+const ARROWS: Record<string, { x: number; y: number }> = {
+  ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+};
+
+/** Fit the diagram, never past 100%: a small diagram stays at its natural size. */
+const FIT = { padding: 0.08, maxZoom: 1 };
+
 const shortName = (id: string) => id.slice(id.lastIndexOf('.') + 1);
 const join = (pkg: string | null, name: string) => (pkg ? `${pkg}.${name}` : name);
 const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, height: n.height! });
+
+/** Why `attempt` (a core command tried on the current text) is refused, or null if it is not. */
+function refusal(attempt: () => unknown): string | null {
+  try {
+    attempt();
+    return null;
+  } catch (e) {
+    return (e instanceof Error ? e.message : String(e)).replace(/^not possible:\s*/, '');
+  }
+}
+
+/** Where a dialog places a new box once its size is known (see freeSpot), if it does. */
+const placeOf = (r: DialogRequest | NoteRequest) => (r.mode === 'create' ? r.place : undefined);
+
+/** Moves focus out of a text field (the source editor), so the canvas shortcuts work. */
+function blurEditor() {
+  if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
+}
 
 /** Deepest package frame containing `p`. */
 function frameAt(frames: PackageFrame[], p: XYPosition): PackageFrame | undefined {
@@ -78,9 +105,12 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const [pkgDrag, setPkgDrag] = useState<{ ids: Set<string>; dx: number; dy: number } | null>(null);
   const [history, setHistory] = useState({ undo: false, redo: false });
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [palette, setPalette] = useState(false);
-  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** The open command palette; with `connectFrom`, the picker of what to connect it to. */
+  const [palette, setPalette] = useState<{ connectFrom?: string } | null>(null);
+  /** Package frame under a dragged class or package tab; `refused` says why the move is not possible. */
+  const [drop, setDrop] = useState<{ pkg: string; refused: string | null } | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
+  const [quick, setQuick] = useState<QuickCreateRequest | null>(null);
   const { pane, setPane, toggle: togglePane, show: showPane } = useSourcePane();
   const { theme } = useTheme();
 
@@ -88,13 +118,25 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   modelRef.current = model;
   const nodesRef = useRef(elementNodes);
   nodesRef.current = elementNodes;
-  const dropTargetRef = useRef(dropTarget);
-  dropTargetRef.current = dropTarget;
+  const dropRef = useRef(drop);
+  dropRef.current = drop;
+  const fallbackRef = useRef(fallback);
+  fallbackRef.current = fallback;
   /** Element to select as soon as its node exists (after it was created or renamed). */
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
-  const { fitView, screenToFlowPosition } = useReactFlow();
-  const connecting = useConnection((c) => c.inProgress);
+  /** Arrow-key moves not written yet: key repeats, written together once per frame (see onNudgeKey). */
+  const nudge = useRef<{ ids: string[]; key: string; dx: number; dy: number; frame: number } | null>(null);
+  /** Takes the queued arrow-key moves, cancelling their frame. */
+  const takeNudge = () => {
+    const n = nudge.current;
+    if (n) cancelAnimationFrame(n.frame);
+    nudge.current = null;
+    return n;
+  };
+  const { fitView, screenToFlowPosition, setCenter, getZoom } = useReactFlow();
+  /** The element a connection is being dragged from. */
+  const connecting = useConnection((c) => (c.inProgress ? c.fromNode.id : null));
 
   /** Stable relation keys, following every change to the text (see relationIds.ts). */
   const relationIds = useRef(new RelationIds()).current;
@@ -104,15 +146,19 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     return m;
   }, [relationIds]);
 
-  const reparse = useCallback((text: string) => {
-    if (!ready) return;
+  /** Parses `text` into the model shown; returns it, or null when parsing failed. */
+  const reparse = useCallback((text: string): Model | null => {
+    if (!ready) return null;
     try {
       const m = parse(text);
       setModel(m);
+      modelRef.current = m; // for handlers that run before the next render
       editor.current?.setDiagnostics(m.diagnostics); // now, while the editor still holds `text`
       setParseError(null);
+      return m;
     } catch (e) {
       setParseError(e instanceof Error ? e.message : String(e)); // keep the last good model on screen
+      return null;
     }
   }, [ready, parse]);
 
@@ -121,32 +167,38 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   }, [showToast]);
   useEffect(() => { if (ready && editor.current) reparse(editor.current.getText()); }, [ready, reparse]);
 
-  const onTextChange = useCallback((text: string, changes: ChangeDesc) => {
+  const onTextChange = useCallback((text: string, changes: ChangeDesc, fromHistory: boolean) => {
+    // Every change to the text passes here (canvas edits, typing, undo from either side). One
+    // that is not the queued key repeats' own write (which takes them first) was made after them:
+    // written later, they would land on the changed text, so they are dropped.
+    takeNudge();
     relationIds.map(changes);
     host.textChanged(text);
     clearTimeout(pending.current);
-    pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
+    pending.current = undefined;
+    // Typing is parsed once it pauses; an undo or redo at once, so the canvas acts on its result.
+    if (fromHistory) reparse(text);
+    else pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
   }, [host, reparse, relationIds]);
 
   /** Runs core commands on the live text as one undoable edit and re-parses immediately.
    *  Returns the new model, or null when a command refused (the reason is shown as a toast). */
-  const runEdit = useCallback((steps: Step | Step[]): Model | null => {
+  /** `nudge`: a move by arrow keys, naming the boxes moved (see EditorHandle.applyEdits). */
+  const runEdit = useCallback((steps: Step | Step[], nudge?: string): Model | null => {
     if (!ready || !editor.current) return null;
     try {
       const { batches, text } = sequence(editor.current.getText(), Array.isArray(steps) ? steps : [steps]);
-      editor.current.applyEdits(batches);
+      editor.current.applyEdits(batches, nudge);
       clearTimeout(pending.current);
       pending.current = undefined;
-      const m = parse(text);
-      setModel(m);
-      editor.current?.setDiagnostics(m.diagnostics);
-      setParseError(null);
-      return m;
+      return reparse(text);
     } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e));
+      // Core refusals are phrased to follow a colon; on their own they start a sentence.
+      const message = e instanceof Error ? e.message : String(e);
+      showToast(message.charAt(0).toUpperCase() + message.slice(1));
       return null;
     }
-  }, [ready, showToast, parse]);
+  }, [ready, showToast, reparse]);
 
   // ELK places elements that have no "' @pos" line yet.
   useEffect(() => {
@@ -185,7 +237,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         if (!pos) return [];
         return [{
           id: el.id, type: 'element', position: { x: pos[0], y: pos[1] }, ...elementSize(el),
-          data: { el }, selected: selected.has(el.id), zIndex: 100,
+          // An attached note has no name to link to: no connections start from it.
+          data: { el }, selected: selected.has(el.id), zIndex: 100, connectable: !el.anonymous,
         }];
       });
     });
@@ -195,7 +248,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   useEffect(() => {
     if (fitted.current || !elementNodes.length) return;
     fitted.current = true;
-    requestAnimationFrame(() => fitView({ padding: 0.08 }));
+    requestAnimationFrame(() => fitView(FIT));
   }, [elementNodes, fitView]);
 
   // Package tabs call this through a stable wrapper (set below once commitPositions exists).
@@ -240,9 +293,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   const packageNodes = useMemo((): PackageNode[] => frames.map(({ pkg, label, rect, depth }) => ({
     id: `pkg:${pkg.id}`, type: 'package', position: { x: rect.x, y: rect.y }, width: rect.width, height: rect.height,
-    data: { pkg, label, onGrab, onOpen: onOpenPackage, dropTarget: pkg.id === dropTarget, selectedPkg, empty: placeholders.has(placeholderKey(pkg.id)), depth },
+    data: { pkg, label, onGrab, onOpen: onOpenPackage, drop: pkg.id === drop?.pkg ? (drop.refused ? 'refused' : 'target') : null, selectedPkg, empty: placeholders.has(placeholderKey(pkg.id)), depth },
     draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
-  })), [frames, onGrab, onOpenPackage, dropTarget, selectedPkg, placeholders]);
+  })), [frames, onGrab, onOpenPackage, drop, selectedPkg, placeholders]);
 
   const nodes = useMemo(() => [...packageNodes, ...elementNodes], [packageNodes, elementNodes]);
 
@@ -264,6 +317,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     const highlight = hovered !== null && (rel.from === hovered || rel.to === hovered);
     return {
       id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
+      // xyflow's default names the ends by full id ("Edge from org.example…").
+      ariaLabel: `Relation from ${shortName(rel.from)} to ${shortName(rel.to)}`,
       data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null && !highlight },
     };
   }), [visibleRelations, routes, hovered, selectedEdge]);
@@ -299,6 +354,45 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const commitPositions = useCallback((positions: Record<string, [number, number]>) => {
     runEdit((text) => core.setPositions(text, positions));
   }, [runEdit]);
+
+  // Arrow keys on a focused, selected node move the selection: xyflow moves its own copy of the
+  // nodes (and prevents the default), and the same step is written here, from the positions in
+  // the text. A press is written at once; key repeats are written together, once per frame. The
+  // editor's history joins the presses of a burst on the same boxes into one undo step.
+  const writeNudge = useCallback(() => {
+    const n = takeNudge();
+    if (!n) return;
+    // From the current text: typed changes may still wait for their parse.
+    let m = modelRef.current;
+    if (pending.current !== undefined && editor.current) {
+      clearTimeout(pending.current);
+      pending.current = undefined;
+      m = reparse(editor.current.getText()) ?? m;
+    }
+    if (!m) return;
+    const positions = Object.fromEntries(n.ids.flatMap((id): [string, [number, number]][] => {
+      const el = m.elements.find((e) => e.id === id);
+      const p = el && (el.position ?? fallbackRef.current.get(id));
+      return p ? [[id, [Math.round(p[0] + n.dx), Math.round(p[1] + n.dy)]]] : [];
+    }));
+    if (!Object.keys(positions).length) return;
+    runEdit((t) => core.setPositions(t, positions), n.key);
+  }, [runEdit, reparse]);
+  useEffect(() => () => { takeNudge(); }, []);
+  const onNudgeKey = (e: ReactKeyboardEvent) => {
+    const dir = ARROWS[e.key];
+    if (!dir || !e.isDefaultPrevented() || !(e.target as HTMLElement).closest('.react-flow__node, .react-flow__nodesselection')) return;
+    const ids = nodesRef.current.filter((n) => n.selected).map((n) => n.id);
+    if (!ids.length) return;
+    const key = ids.join('\n');
+    if (nudge.current && nudge.current.key !== key) writeNudge();
+    const n = (nudge.current ??= { ids, key, dx: 0, dy: 0, frame: 0 });
+    const step = e.shiftKey ? 20 : 5; // as xyflow moves
+    n.dx += dir.x * step;
+    n.dy += dir.y * step;
+    if (!e.repeat) writeNudge();
+    else n.frame ||= requestAnimationFrame(writeNudge);
+  };
 
   const selectPackage = useCallback((id: string | null) => {
     setSelectedPkg(id);
@@ -347,12 +441,15 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       // Not into itself, nor into a package that already contains it (frames grow to keep it).
       const t = frameAt(targets, p)?.pkg.id;
       target = t !== undefined && !within(t, pkg) && !within(pkg, t) ? t : null;
-      if (target !== dropTargetRef.current) setDropTarget(target);
+      if (target === (dropRef.current?.pkg ?? null)) return;
+      const into = target;
+      dropRef.current = into ? { pkg: into, refused: refusal(() => core.movePackage(editor.current?.getText() ?? '', pkg, into)) } : null;
+      setDrop(dropRef.current);
     };
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      setDropTarget(null);
+      setDrop(null);
       setPkgDrag(null);
       if (!dragging) {
         selectPackage(pkg);
@@ -360,6 +457,12 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       }
       const moved = (p: XYPosition): [number, number] => [Math.round(p.x + delta.x), Math.round(p.y + delta.y)];
       const positions: Record<string, [number, number]> = Object.fromEntries([...start, ...empties].map(([id, p]) => [id, moved(p)]));
+      const refused = dropRef.current?.refused;
+      if (target && refused) {
+        setElementNodes((nds) => nds.map((n) => (start.has(n.id) ? { ...n, position: start.get(n.id)! } : n)));
+        showToast(`Can't move ${pkg} into ${target}: ${refused}`);
+        return;
+      }
       if (target) {
         const newId = join(target, shortName(pkg));
         const into = target;
@@ -377,6 +480,13 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
 
   // While one element is dragged, the package frame under the pointer (ignoring the element
   // itself) becomes the drop target; dropping there moves the declaration into that package.
+  // Each new target is tried on the text first, so a move the core refuses shows as refused, and
+  // dropping there puts the element back where the drag started.
+  const dragStart = useRef(new Map<string, XYPosition>());
+  const onNodeDragStart: OnNodeDrag<ElementNode | PackageNode> = useCallback((_event, _node, dragged) => {
+    dragStart.current = new Map(dragged.map((n) => [n.id, n.position]));
+  }, []);
+
   const onNodeDrag: OnNodeDrag<ElementNode | PackageNode> = useCallback((event, _node, dragged) => {
     const m = modelRef.current;
     if (!m || dragged.length !== 1 || dragged[0].type !== 'element') return;
@@ -391,14 +501,24 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     const pkg = frame?.pkg.id;
     const contains = pkg !== undefined && (el.package === pkg || (el.package ?? '').startsWith(`${pkg}.`));
     const target = pkg !== undefined && !contains ? pkg : null;
-    if (target !== dropTargetRef.current) setDropTarget(target);
+    if (target === (dropRef.current?.pkg ?? null)) return;
+    // Set before the next drag event renders.
+    dropRef.current = target ? { pkg: target, refused: refusal(() => core.moveElement(editor.current?.getText() ?? '', id, target)) } : null;
+    setDrop(dropRef.current);
   }, [screenToFlowPosition]);
 
   const onNodeDragStop: OnNodeDrag<ElementNode | PackageNode> = useCallback((_event, _node, dragged) => {
     const moved = dragged.filter((n) => n.type === 'element');
-    const target = dropTargetRef.current;
-    setDropTarget(null);
+    const target = dropRef.current?.pkg;
+    const refused = dropRef.current?.refused;
+    setDrop(null);
     const pos = (n: ElementNode | PackageNode): [number, number] => [Math.round(n.position.x), Math.round(n.position.y)];
+    if (target && refused && moved.length === 1) {
+      const start = dragStart.current;
+      setElementNodes((nds) => nds.map((n) => (start.has(n.id) ? { ...n, position: start.get(n.id)! } : n)));
+      showToast(`Can't move ${shortName(moved[0].id)} into ${target}: ${refused}`);
+      return;
+    }
     if (target && moved.length === 1) {
       const [n] = moved;
       const newId = join(target, shortName(n.id));
@@ -412,7 +532,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
       }
     }
     if (moved.length) commitPositions(Object.fromEntries(moved.map((n) => [n.id, pos(n)])));
-  }, [commitPositions, runEdit]);
+  }, [commitPositions, runEdit, showToast]);
 
   const autoLayout = useCallback(async () => {
     if (!model) return;
@@ -427,24 +547,59 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     }
   }, [model, commitPositions, showToast]);
 
-  const fit = useCallback(() => fitView({ padding: 0.08, duration: 200 }), [fitView]);
+  const fit = useCallback(() => fitView({ ...FIT, duration: 200 }), [fitView]);
   const select = useCallback((r: Range) => editor.current?.select(r), []);
   const showInSource = useCallback((r: Range) => { showPane(); select(r); }, [showPane, select]);
 
-  const createElement = useCallback((kind: ElementKind, pkg: string | null, at: XYPosition) => {
+  /** Opens the class dialog for a new element whose box gets its top-left at `anchor`, or at
+   *  `place` for its final size. */
+  const createElement = useCallback((kind: ElementKind, pkg: string | null, anchor: [number, number], place?: Place) => {
     setMenu(null);
-    setDialog({ mode: 'create', kind, pkg, anchor: [Math.round(at.x - 60), Math.round(at.y - 15)] });
+    setDialog({ mode: 'create', kind, pkg, anchor, place });
   }, []);
+  /** A new element's top-left when it is created at the point `at`. */
+  const pointAnchor = (at: XYPosition): [number, number] => [Math.round(at.x - 60), Math.round(at.y - 15)];
 
   const canvasEl = useRef<HTMLElement>(null);
-  /** Creates at a right-clicked point, or in the middle of the view. */
+  /** Where a new box goes without an explicit point: beside element `beside` (by default the one
+   *  selected element), in its package, else nearest the middle of the view. Either way clear of
+   *  every element, empty package and frame of a package the box would not be in. `place` gives
+   *  the top-left for a box size, so a dialog can place the box once its size is known. */
+  const freeSpot = useCallback((beside?: string): { pkg: string | null; place: Place } | null => {
+    const selected = nodesRef.current.filter((n) => n.selected);
+    const next = nodesRef.current.find((n) => n.id === (beside ?? (selected.length === 1 ? selected[0].id : undefined)));
+    let want: (size: Size) => XYPosition, pkg: string | null;
+    if (next) {
+      const at = { x: next.position.x + next.width! + 40, y: next.position.y };
+      want = () => at;
+      pkg = modelRef.current?.elements.find((e) => e.id === next.id)?.package ?? null;
+    } else {
+      const r = canvasEl.current?.getBoundingClientRect();
+      if (!r) return null;
+      const mid = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      want = (size) => ({ x: mid.x - size.width / 2, y: mid.y - size.height / 2 });
+      pkg = frameAt(frames, mid)?.pkg.id ?? null;
+    }
+    const taken = [
+      ...nodesRef.current.map(rectOf),
+      ...placeholdersRef.current.values(),
+      ...frames.filter((f) => !(pkg && within(pkg, f.pkg.id))).map((f) => f.rect),
+    ];
+    return {
+      pkg,
+      place: (size) => {
+        const p = freeSlot(want(size), size, taken);
+        return [Math.round(p.x), Math.round(p.y)];
+      },
+    };
+  }, [screenToFlowPosition, frames]);
+
+  /** Creates at a right-clicked point, or in a free spot (see freeSpot). */
   const newElement = useCallback((kind: ElementKind, at: CanvasPoint | null) => {
-    if (at) return createElement(kind, at.pkg, at.point);
-    const r = canvasEl.current?.getBoundingClientRect();
-    if (!r) return;
-    const point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-    createElement(kind, frameAt(frames, point)?.pkg.id ?? null, point);
-  }, [screenToFlowPosition, createElement, frames]);
+    if (at) return createElement(kind, at.pkg, pointAnchor(at.point));
+    const spot = freeSpot();
+    if (spot) createElement(kind, spot.pkg, spot.place(NEW_ELEMENT), spot.place);
+  }, [createElement, freeSpot]);
 
   const openEditor = useCallback((id: string) => {
     const n = nodesRef.current.find((x) => x.id === id);
@@ -462,10 +617,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     setPackageDialog({ mode: 'edit', id });
   };
 
-  /** Opens the package dialog for a new package; `at` places it while empty. */
-  const createPackage = useCallback((parent: string | null, at: XYPosition | null, classes: string[]) => {
+  /** Opens the package dialog for a new package; `anchor` places its placeholder while empty. */
+  const createPackage = useCallback((parent: string | null, anchor: [number, number] | null, classes: string[]) => {
     setMenu(null);
-    const anchor: [number, number] | null = at && [Math.round(at.x - EMPTY_PKG.width / 2), Math.round(at.y - EMPTY_PKG.height / 2)];
     setPackageDialog({ mode: 'create', parent, classes, anchor });
   }, []);
 
@@ -521,14 +675,15 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     if (runEdit(steps)) setSelectedPkg(newId);
   }, [frames, runEdit]);
 
-  /** New empty package at a right-clicked point, or in the middle of the view. */
+  /** New empty package at a right-clicked point, or in a free spot (see freeSpot). */
   const newPackage = useCallback((at: CanvasPoint | null) => {
-    if (at) return createPackage(at.pkg, at.point, []);
-    const r = canvasEl.current?.getBoundingClientRect();
-    if (!r) return;
-    const point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-    createPackage(frameAt(frames, point)?.pkg.id ?? null, point, []);
-  }, [screenToFlowPosition, createPackage, frames]);
+    if (at) return createPackage(at.pkg, [Math.round(at.point.x - EMPTY_PKG.width / 2), Math.round(at.point.y - EMPTY_PKG.height / 2)], []);
+    // The spot is for the whole frame; the placeholder sits inside it, under the tab.
+    const spot = freeSpot();
+    if (!spot) return;
+    const [x, y] = spot.place({ width: EMPTY_PKG.width + 2 * PKG_PAD, height: EMPTY_PKG.height + 2 * PKG_PAD + PKG_TAB });
+    createPackage(spot.pkg, [x + PKG_PAD, y + PKG_PAD + PKG_TAB], []);
+  }, [createPackage, freeSpot]);
 
   useEffect(() => host.connect({
     getText,
@@ -562,12 +717,21 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     if (!rel) return;
     setMenu(null);
     if (rel.editable) setRelationDialog(key);
-    else if (rel.arrow === 'extends' || rel.arrow === 'implements') openEditor(rel.from);
-    else openEditor(rel.from); // a note's `of` attachment: edit the note
+    else if (isClause(rel)) openEditor(rel.from);
+    else {
+      // An attached note or a note link: edit the note, whichever end it is on.
+      const isNote = (id: string) => modelRef.current?.elements.some((e) => e.id === id && e.kind === 'note');
+      openEditor(isNote(rel.to) && !isNote(rel.from) ? rel.to : rel.from);
+    }
   }, [openEditor, relationByKey]);
 
-  const saveDialog = useCallback((steps: Step[], selectId: string) => {
-    if (!runEdit(steps)) return false;
+  const saveDialog = useCallback((steps: Step[], selectId: string, place?: Place) => {
+    // A box placed in a free spot moves to the spot that fits its final size.
+    const placed: Step[] = place ? [...steps, (t) => {
+      const el = core.parse(t).elements.find((e) => e.id === selectId);
+      return el ? core.setPositions(t, { [selectId]: place(elementSize(el)) }) : [];
+    }] : steps;
+    if (!runEdit(placed)) return false;
     pendingSelect.current = selectId;
     setSelectedEdge(null);
     return true;
@@ -586,27 +750,19 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     if (runEdit(steps)) pendingSelect.current = newId;
   }, [frames, runEdit]);
 
-  /** Opens the note editor to create a note at `at` (or mid-view), attached to `attachTo` if given. */
+  /** Opens the note editor to create a note at `at`, else in a free spot (beside the element it is
+   *  attached to, if any; see freeSpot). */
   const newNote = useCallback((at: CanvasPoint | null, attachTo?: string) => {
     setMenu(null);
-    let point = at?.point, pkg = at?.pkg ?? null;
-    if (attachTo) {
-      // Next to the element it is attached to.
-      const n = nodesRef.current.find((x) => x.id === attachTo);
-      if (n) point = { x: n.position.x + (n.width ?? 0) + 40, y: n.position.y };
-    }
-    if (!point) {
-      const r = canvasEl.current?.getBoundingClientRect();
-      if (!r) return;
-      point = screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-      pkg = frameAt(frames, point)?.pkg.id ?? null;
-    }
-    setNoteDialog({ mode: 'create', pkg, anchor: [Math.round(point.x), Math.round(point.y)], attachTo });
-  }, [screenToFlowPosition, frames]);
+    if (at && !attachTo) return setNoteDialog({ mode: 'create', pkg: at.pkg, anchor: [Math.round(at.point.x), Math.round(at.point.y)] });
+    const spot = freeSpot(attachTo);
+    if (spot) setNoteDialog({ mode: 'create', pkg: spot.pkg, anchor: spot.place(NEW_ELEMENT), attachTo, place: spot.place });
+  }, [freeSpot]);
 
   /** Action context for the current selection, or for an explicit target (set each render). */
   const contextFor = useRef<(target?: Partial<ActionContext>) => ActionContext>(null!);
   const elementById = (id: string) => modelRef.current?.elements.find((e) => e.id === id);
+  const isNote = (id: string) => elementById(id)?.kind === 'note';
 
   const interaction = useMemo((): Interaction => ({
     openEditor,
@@ -632,19 +788,68 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     },
   }), [openEditor, openRelationEditor, runEdit, relationByKey, relationRef]);
 
+  /** Adds a relation of the last used kind and selects it, so its type is one click (or key) away. */
+  const connect = useCallback((from: string, to: string) => {
+    const m = runEdit((text) => core.addRelation(text, from, to, lastKind));
+    const rel = m?.relations.filter((r) => r.from === from && r.to === to).at(-1);
+    if (rel) selectEdge(rel.key);
+  }, [runEdit, lastKind, selectEdge]);
+
   const onConnectEnd: OnConnectEnd = useCallback((event, state) => {
     const from = state.fromNode?.id;
     let to = state.toNode?.id;
     if (!to) {
       const p = 'changedTouches' in event ? event.changedTouches[0] : event;
-      to = document.elementFromPoint(p.clientX, p.clientY)?.closest('.react-flow__node')?.getAttribute('data-id') ?? undefined;
+      const hit = document.elementFromPoint(p.clientX, p.clientY);
+      to = hit?.closest('.react-flow__node')?.getAttribute('data-id') ?? undefined;
+      // Dropped on empty canvas (or a package frame): offer a new element there, connected.
+      // Not from a note: a note links to existing elements only.
+      if (from && (!to || to.startsWith('pkg:')) && hit?.closest('.react-flow__pane, .react-flow__node-package')) {
+        if (isNote(from)) return;
+        const at = screenToFlowPosition({ x: p.clientX, y: p.clientY });
+        setQuick({
+          from, relation: lastKind, pkg: frameAt(frames, at)?.pkg.id ?? null,
+          anchor: [Math.round(at.x - 60), Math.round(at.y - 15)], screen: { x: p.clientX, y: p.clientY },
+        });
+        return;
+      }
     }
     if (!from || !to || from === to || to.startsWith('pkg:')) return;
-    const m = runEdit((text) => core.addRelation(text, from, to, lastKind));
-    // Select the new relation so its type is one click (or key) away.
-    const rel = m?.relations.filter((r) => r.from === from && r.to === to).at(-1);
-    if (rel) selectEdge(rel.key);
-  }, [runEdit, lastKind, selectEdge]);
+    connect(from, to);
+  }, [connect, screenToFlowPosition, lastKind, frames]);
+
+  /** Centres the view on `r`, zoomed in to a readable size if the view is further out. */
+  const centreOn = useCallback((r: Rect) => {
+    setCenter(r.x + r.width / 2, r.y + r.height / 2, { zoom: Math.max(getZoom(), 0.85), duration: 200 });
+  }, [setCenter, getZoom]);
+
+  const goToElement = useCallback((id: string) => {
+    const el = modelRef.current?.elements.find((e) => e.id === id);
+    if (!el) return;
+    setSelectedEdge(null);
+    setSelectedPkg(null);
+    selectNode(id);
+    select(el.range);
+    // Keys go to the canvas next, not to the source editor the palette was opened from.
+    const node = canvasEl.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+    if (node) node.focus({ preventScroll: true });
+    else blurEditor();
+    const n = nodesRef.current.find((x) => x.id === id);
+    if (n) centreOn(rectOf(n));
+  }, [selectNode, select, centreOn]);
+
+  const goToPackage = useCallback((id: string) => {
+    blurEditor(); // packages take no focus: the shortcuts then act on the selected package
+    selectPackage(id);
+    const frame = frames.find((f) => f.pkg.id === id);
+    if (frame) centreOn(frame.rect);
+  }, [selectPackage, frames, centreOn]);
+
+  const closeQuick = useCallback(() => setQuick(null), []);
+
+  // A note's connection is always a plain link.
+  const dragKind = connecting && isNote(connecting) ? 'link' : lastKind;
+  const ConnectionLine = useMemo(() => connectionLine<ElementNode | PackageNode>(dragKind), [dragKind]);
 
   const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
   const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
@@ -652,14 +857,15 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const selectedRel = selectedEdge ? model?.relations.find((r) => r.key === selectedEdge) : undefined;
   const commands: AppCommands = {
     ...interaction,
-    runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit,
+    runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
-    openPalette: () => { setMenu(null); setPalette(true); },
+    openPalette: () => { setMenu(null); setPalette({}); },
+    pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
   };
   contextFor.current = (target) => ({
     model,
@@ -677,7 +883,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   // alone, except for actions marked `whileTyping` (⌘\, ⌘K).
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e) => {
-    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog) return;
+    if (menu || dialog || noteDialog || relationDialog !== null || palette || packageDialog || quick) return;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
     if (!action) return;
@@ -695,7 +901,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     // Only empty canvas: nodes, edges and their labels sit inside the pane too.
     if (!target.closest('.react-flow__pane') || target.closest('.react-flow__node, .react-flow__edge, .react-flow__edgelabel-renderer')) return;
     const at = screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    createElement('class', frameAt(frames, at)?.pkg.id ?? null, at);
+    createElement('class', frameAt(frames, at)?.pkg.id ?? null, pointAnchor(at));
   };
 
   const diagnostics = model?.diagnostics ?? [];
@@ -704,15 +910,19 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const blank = !!model && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
   const more = `right-click or ${hintOf('palette.open')} for more`;
   // Shown only while something is going on: a drag, a connection or a selection beyond one element.
-  const hint = dropTarget
-      ? `Drop to move into ${dropTarget}`
+  const hint = drop
+      ? drop.refused ? `Can't move into ${drop.pkg}: ${drop.refused}` : `Drop to move into ${drop.pkg}`
       : connecting
-        ? `Release on a class to connect (${kindLabel(lastKind)})`
+        ? dragKind === 'link' && isNote(connecting)
+          ? 'Release on a class to link this note'
+          : `Release on a class to connect (${RELATION_NAMES[lastKind].toLowerCase()}), or on empty canvas to create one`
       : selectedRel
         ? selectedRel.editable
           ? 'Enter or double-click to edit · 1–8 change type · ⌫ delete'
           : selectedRel.arrow === 'of'
             ? 'Attached note: Enter or double-click edits the note'
+          : isNoteLink(selectedRel)
+            ? 'Note link: Enter or double-click edits the note · ⌫ delete'
             : `Declared on the class: Enter or double-click edits ${selectedRel.from.slice(selectedRel.from.lastIndexOf('.') + 1)} · ⌫ removes it`
         : selectedPackage
           ? `Package ${selectedPackage.id}: Enter or double-click to edit · drag the tab to move it, onto another package to move it there · ⌫ delete (empty only) · ${more}`
@@ -734,8 +944,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           Source
         </button>
         <span className="toolbar-sep" />
-        <button className="icon" onClick={() => editor.current?.undo()} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
-        <button className="icon" onClick={() => editor.current?.redo()} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
+        <button className="icon" onClick={commands.undo} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
+        <button className="icon" onClick={commands.redo} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
         <span className="toolbar-sep" />
         <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon />Search <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
@@ -768,7 +978,9 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           )}
         </aside>
         <Splitter pane={pane} setPane={setPane} toggle={togglePane} />
-        <main className="canvas" ref={canvasEl}>
+        <main
+          className="canvas" ref={canvasEl} onKeyDown={onNudgeKey}
+        >
           <MarkerDefs />
           <InteractionContext value={interaction}>
             <ReactFlow
@@ -777,6 +989,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
               onNodesChange={onNodesChange}
+              onNodeDragStart={onNodeDragStart}
               onNodeDrag={onNodeDrag}
               onNodeDragStop={onNodeDragStop}
               onNodeClick={(e, n) => {
@@ -831,6 +1044,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               }}
               onEdgeDoubleClick={(_, edge) => openRelationEditor((edge as RelationEdge).data!.rel.key)}
               onConnectEnd={onConnectEnd}
+              connectionLineComponent={ConnectionLine}
               onDoubleClick={onDoubleClick}
               connectionMode={ConnectionMode.Loose}
               zoomOnDoubleClick={false}
@@ -849,8 +1063,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
             <ViewportPill context={context} />
             <div className="canvas-center">
               <div className="canvas-above">
-                {toast && <div className="toast" role="status">{toast}</div>}
-                {hint && <div className="hint-pill">{hint}</div>}
+                {toast && <div className="toast" role="status" data-canvas-control>{toast}</div>}
+                {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
               </div>
               <CanvasDock context={context} />
             </div>
@@ -858,7 +1072,17 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         </main>
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
-      {palette && <CommandPalette context={context} onClose={() => setPalette(false)} />}
+      {palette && (
+        <CommandPalette
+          // Remounted for the picker, which "Connect to…" opens as the palette closes.
+          key={palette.connectFrom === undefined ? 'palette' : `connect:${palette.connectFrom}`}
+          context={context}
+          connectFrom={palette.connectFrom}
+          // The close event of a palette that was replaced must not close its successor.
+          onClose={() => setPalette((p) => (p === palette ? null : p))}
+        />
+      )}
+      {quick && <QuickCreate request={quick} getText={getText} onCreate={saveDialog} onClose={closeQuick} />}
       <ErrorBoundary
         key={`${dialog ? 'c' : ''}${noteDialog ? 'n' : ''}${relationDialog ?? ''}${packageDialog ? 'p' : ''}`}
         onError={(e) => {
@@ -880,10 +1104,16 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           />
         )}
         {noteDialog && model && (
-          <NoteDialog request={noteDialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setNoteDialog(null)} />
+          <NoteDialog
+            request={noteDialog} model={model} getText={getText} onClose={() => setNoteDialog(null)}
+            onSave={(steps, id) => saveDialog(steps, id, placeOf(noteDialog))}
+          />
         )}
         {dialog && model && (
-          <ClassDialog request={dialog} model={model} getText={getText} onSave={saveDialog} onClose={() => setDialog(null)} />
+          <ClassDialog
+            request={dialog} model={model} getText={getText} onClose={() => setDialog(null)}
+            onSave={(steps, id) => saveDialog(steps, id, placeOf(dialog))}
+          />
         )}
         {packageDialog && model && (
           <PackageDialog request={packageDialog} model={model} getText={getText} onSave={savePackageDialog} onClose={() => setPackageDialog(null)} />

@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { BaseEdge, EdgeLabelRenderer, useStore, type Edge, type EdgeProps } from '@xyflow/react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useStore, type ConnectionLineComponent, type Edge, type EdgeProps, type Node } from '@xyflow/react';
 import * as core from './core';
 import { CloseIcon, MoreIcon, SwapIcon } from './icons';
 import { useInteraction } from './interaction';
@@ -21,13 +21,17 @@ export const KIND_ARROWS: Record<RelationKind, string> = {
   association: '--', directed_association: '-->', link: '..', other: '?',
 };
 
-export const kindLabel = (k: RelationKind) => k.replace('_', ' ');
-
-/** UML names for the toolbar, where PlantUML's kind names mean little. */
-const RELATION_NAMES: Record<RelationKind, string> = {
+/** UML name of each kind, shared by the toolbar, menus, palette and relation editor (PlantUML's
+ *  kind names, such as "extension", mean little to UML readers). Lowercase it inside a sentence. */
+export const RELATION_NAMES: Record<RelationKind, string> = {
   extension: 'Inheritance', implementation: 'Implementation', composition: 'Composition', aggregation: 'Aggregation',
   dependency: 'Dependency', association: 'Association', directed_association: 'Directed association', link: 'Link', other: 'Other',
 };
+
+/** Declared by an `extends` / `implements` clause on the class, which the class editor owns. */
+export const isClause = (r: Pick<Relation, 'arrow'>) => r.arrow === 'extends' || r.arrow === 'implements';
+/** An attached note (`note … of X`) or a note link (`N .. X`): the note's editor owns it. */
+export const isNoteLink = (r: Pick<Relation, 'arrow' | 'editable'>) => !r.editable && !isClause(r);
 
 /** Decoration and line style of each kind, as the core parses its arrow. */
 const KIND_STYLE: Record<RelationKind, { head: Head; dashed: boolean }> = {
@@ -60,14 +64,91 @@ function RelationPreview({ kind, arrow }: { kind: RelationKind; arrow: string })
   );
 }
 
+/** Gap between the toolbar and the edge, and the margin it keeps from the canvas sides, in screen px. */
+const GAP = 10;
+const MARGIN = 8;
+
+type Rect = { x: number; y: number; w: number; h: number };
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+const overlapArea = (a: Rect, b: Rect) =>
+  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
+/**
+ * Where the toolbar goes, in screen px within the canvas: above the middle of the edge, else below
+ * it, beside it, above or below the edge's classes, or just above or below a canvas control (the
+ * nearest first), whichever first stays inside the canvas without covering those classes or the
+ * canvas `controls` (which would take its clicks); else wherever inside it covers the least of the
+ * controls. Slid sideways to stay inside the canvas.
+ */
+function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: number; h: number }, ends: Rect[], controls: Rect[]): { x: number; y: number } {
+  const { w, h } = size;
+  const clampX = (x: number) => Math.min(Math.max(x, MARGIN), Math.max(MARGIN, canvas.w - w - MARGIN));
+  const rect = (x: number, y: number): Rect => ({ x: clampX(x), y, w, h });
+  const centred = at.x - w / 2;
+  const top = Math.min(...ends.map((e) => e.y), at.y), bottom = Math.max(...ends.map((e) => e.y + e.h), at.y);
+  const candidates = [
+    rect(centred, at.y - GAP - h),
+    rect(centred, at.y + GAP),
+    rect(at.x + GAP, at.y - h / 2),
+    rect(at.x - GAP - w, at.y - h / 2),
+    rect(centred, top - GAP - h),
+    rect(centred, bottom + GAP),
+    // Nearest the edge first: past the control in the way, not past one across the canvas.
+    ...controls.flatMap((c) => [rect(centred, c.y - GAP - h), rect(centred, c.y + c.h + GAP)])
+      .sort((a, b) => Math.abs(a.y + h / 2 - at.y) - Math.abs(b.y + h / 2 - at.y)),
+  ];
+  const inside = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN;
+  // Lower is better; leaving the canvas is worse than any cover.
+  const cost = (r: Rect) => (inside(r) ? 0 : 1e9) + controls.reduce((sum, c) => sum + overlapArea(r, c), 0);
+  const pick = candidates.find((r) => !cost(r) && !ends.some((e) => overlaps(r, e)))
+    ?? candidates.reduce((a, b) => (cost(b) < cost(a) ? b : a));
+  return { x: pick.x, y: Math.min(Math.max(pick.y, MARGIN), Math.max(MARGIN, canvas.h - h - MARGIN)) };
+}
+
 /** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
-function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
+function EdgeToolbar({ rel, at, ends }: { rel: Relation; at: Pt; ends: [string, string] }) {
   const { setRelationKind, deleteRelation, openRelationEditor, swapRelation } = useInteraction();
-  const zoom = useStore((s) => s.transform[2]);
+  const [tx, ty, zoom] = useStore((s) => s.transform);
+  const canvas = { w: useStore((s) => s.width), h: useStore((s) => s.height) };
+  // The two classes on screen, so the toolbar can avoid covering them.
+  const endRects = useStore((s) => ends.map((id): Rect | null => {
+    const n = s.nodeLookup.get(id);
+    if (!n) return null;
+    const { x, y } = n.internals.positionAbsolute;
+    return { x, y, w: n.measured.width ?? 0, h: n.measured.height ?? 0 };
+  }), shallowRects);
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  // The canvas's own controls (`data-canvas-control`: viewport pill, dock, hint pill, toast), in
+  // screen px within the canvas.
+  const [controls, setControls] = useState<Rect[]>([]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (el.offsetWidth !== size.w || el.offsetHeight !== size.h) setSize({ w: el.offsetWidth, h: el.offsetHeight });
+    const flowEl = el.closest('.react-flow')!;
+    const flow = flowEl.getBoundingClientRect();
+    const next = [...flowEl.parentElement!.querySelectorAll('[data-canvas-control]')].map((c): Rect => {
+      const r = c.getBoundingClientRect();
+      return { x: r.left - flow.left, y: r.top - flow.top, w: r.width, h: r.height };
+    });
+    if (!shallowRects(controls, next)) setControls(next);
+  });
+  const screen = (r: Rect): Rect => ({ x: r.x * zoom + tx, y: r.y * zoom + ty, w: r.w * zoom, h: r.h * zoom });
+  const p = placeToolbar(
+    { x: at.x * zoom + tx, y: at.y * zoom + ty },
+    size,
+    canvas,
+    endRects.flatMap((r) => (r ? [screen(r)] : [])),
+    controls,
+  );
+  const note = isNoteLink(rel);
   return (
     <div
+      ref={ref}
       className="edge-toolbar nodrag nopan"
-      style={{ transform: `translate(-50%, -100%) translate(${at.x}px, ${at.y - 10 / zoom}px) scale(${1 / zoom})` }}
+      // Placed in screen px, then mapped back into the zoomed edge-label layer.
+      style={{ transform: `translate(${(p.x - tx) / zoom}px, ${(p.y - ty) / zoom}px) scale(${1 / zoom})` }}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {rel.editable ? (
@@ -89,15 +170,15 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
         })
       ) : (
         <span className="edge-toolbar-note">
-          {rel.arrow === 'of' ? 'attached note' : <>declared by <code>{rel.arrow}</code> on the class</>}
+          {rel.arrow === 'of' ? 'attached note' : note ? 'note link' : <>declared by <code>{rel.arrow}</code> on the class</>}
         </span>
       )}
       {rel.editable && (
         <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}><SwapIcon /></button>
       )}
       <button
-        title={rel.arrow === 'of' ? 'Edit note… (↵)' : 'Edit… (↵)'}
-        aria-label={rel.arrow === 'of' ? 'Edit note' : 'Edit relation'}
+        title={note ? 'Edit note… (↵)' : 'Edit… (↵)'}
+        aria-label={note ? 'Edit note' : 'Edit relation'}
         onClick={() => openRelationEditor(rel.key)}
       >
         <MoreIcon />
@@ -109,6 +190,9 @@ function EdgeToolbar({ rel, at }: { rel: Relation; at: Pt }) {
   );
 }
 
+const shallowRects = (a: (Rect | null)[], b: (Rect | null)[]) =>
+  a.length === b.length && a.every((r, i) => (r && b[i] ? r.x === b[i].x && r.y === b[i].y && r.w === b[i].w && r.h === b[i].h : r === b[i]));
+
 const marker = (h: Head, active: boolean) => (h === 'none' ? undefined : `url(#uml-${h}${active ? '-accent' : ''})`);
 
 /** Label position `inset` px along the segment starting at `p` toward `q`, nudged to the side. */
@@ -118,7 +202,7 @@ function nearEnd(p: Pt, q: Pt): Pt {
   return { x: p.x + ux * 20 - uy * 12, y: p.y + uy * 20 + ux * 12 };
 }
 
-export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>) {
+export function RelationEdgeView({ id, source, target, data, selected }: EdgeProps<RelationEdge>) {
   if (!data || data.route.length < 2) return null;
   const { rel, route, highlight } = data;
   const dimmed = data.dimmed && !selected;
@@ -148,7 +232,7 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
       />
       {(rel.label || rel.fromCard || rel.toCard || selected) && (
         <EdgeLabelRenderer>
-          {selected && <EdgeToolbar rel={rel} at={midpoint(route)} />}
+          {selected && <EdgeToolbar rel={rel} at={midpoint(route)} ends={[source, target]} />}
           {rel.label && label(rel.label, midpoint(route), 'main')}
           {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'cardinality')}
           {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'cardinality')}
@@ -159,6 +243,35 @@ export function RelationEdgeView({ id, data, selected }: EdgeProps<RelationEdge>
 }
 
 export const edgeTypes = { relation: RelationEdgeView };
+
+/** Line drawn while dragging a new connection: the orthogonal path, dash and marker of the
+ *  relation `kind` it will add, so the drop gives no surprise. */
+export function connectionLine<N extends Node>(kind: RelationKind): ConnectionLineComponent<N> {
+  const { head, dashed } = KIND_STYLE[kind];
+  const url = head === 'none' ? undefined : `url(#uml-${head}-accent)`;
+  return function ConnectionLine({ fromX, fromY, fromPosition, toX, toY, toPosition }) {
+    // The decoration sits on the side a new arrow writes it (`--|>` at the target, `*--` at the
+    // source). Asked here, not above: the core has loaded once a drag is under way.
+    const atTarget = /^[-.]/.test(core.rewriteArrow('--', kind));
+    const [path] = getSmoothStepPath({
+      sourceX: fromX, sourceY: fromY, sourcePosition: fromPosition, targetX: toX, targetY: toY, targetPosition: toPosition, borderRadius: 6,
+    });
+    return (
+      <path
+        className="uml-connection-line"
+        d={path}
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth={1.5}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeDasharray={dashed ? DASH : undefined}
+        markerStart={atTarget ? undefined : url}
+        markerEnd={atTarget ? url : undefined}
+      />
+    );
+  };
+}
 
 interface HeadShape {
   /** Marker box, from -1 -1 so strokes at the edges are not clipped. */

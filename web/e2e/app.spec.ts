@@ -57,6 +57,16 @@ test('the source pane resizes, collapses and remembers it', async ({ page }) => 
   await expect.poll(async () => (await pane.boundingBox())!.width).toBe(0);
   await page.keyboard.press('ControlOrMeta+\\');
   await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(200);
+
+  // A narrower window clamps the pane so the canvas keeps at least half; widening brings it back.
+  await drag(page, await center(splitter), { x: 760, y: s.y });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(700);
+  const wide = (await pane.boundingBox())!.width;
+  await page.setViewportSize({ width: 1050, height: 1000 });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeLessThanOrEqual(525);
+  expect((await page.locator('.canvas').boundingBox())!.width).toBeGreaterThanOrEqual(520);
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBe(wide);
 });
 
 test('auto layout writes a position for every element', async ({ page }) => {

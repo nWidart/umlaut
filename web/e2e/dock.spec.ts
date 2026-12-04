@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, relationKey, test } from './helpers';
+import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, node, open, overlaps, P, relationKey, source, test } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
@@ -46,11 +46,51 @@ test('the dock’s kind buttons create each kind', async ({ page }) => {
   }
 });
 
+test('elements created without a point go beside the selected class, else in free space mid-view, clear of others at their final size', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 370 0\n@enduml\n");
+  // Room for a short name between A and B, not for this one.
+  await select(page, 'A');
+  await page.keyboard.press('c');
+  await create(page, 'PaymentAuthorizationRequest');
+  await select(page, 'A');
+  await page.keyboard.press('i');
+  await create(page, 'I1');
+  const a = (await node(page, 'A').boundingBox())!, i1 = (await node(page, 'I1').boundingBox())!;
+  expect(i1.x).toBeGreaterThan(a.x + a.width);
+  expect(i1.y).toBeCloseTo(a.y, 0);
+  // With nothing selected, from a key, the dock and the palette: each in its own spot.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('c');
+  await create(page, 'C1');
+  await page.keyboard.press('Escape');
+  await dockButton(page, 'Class').click();
+  await create(page, 'C2');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('new enum');
+  await page.keyboard.press('Enter');
+  await create(page, 'E1');
+  const ids = ['A', 'B', 'PaymentAuthorizationRequest', 'I1', 'C1', 'C2', 'E1'];
+  const text = await source(page);
+  const positions = ids.map((id) => text.match(new RegExp(`' @pos ${id} (-?\\d+) (-?\\d+)\n`))?.slice(1).join(' '));
+  expect(new Set(positions).size, positions.join(', ')).toBe(ids.length);
+  const boxes = await Promise.all(ids.map(async (id) => (await node(page, id).boundingBox())!));
+  for (const [n, p] of boxes.entries()) {
+    for (const [m, q] of boxes.entries()) {
+      expect(n < m && overlaps(p, q), `${ids[n]} overlaps ${ids[m]}`).toBe(false);
+    }
+  }
+});
+
 test('dock buttons show labels on a wide canvas and only icons on a narrow one', async ({ page }) => {
   await open(page, AB);
   const label = dockButton(page, 'Interface').locator('.dock-label');
   await expect(label).toBeVisible();
   await expect(dockButton(page, 'Interface')).toHaveAttribute('title', 'Interface (I)');
+  // A laptop window with the source open still has room for labels.
+  await page.setViewportSize({ width: 1360, height: 800 });
+  await expect.poll(async () => (await page.locator('.canvas').boundingBox())!.width).toBeLessThan(800);
+  await expect(label).toBeVisible();
   await page.setViewportSize({ width: 900, height: 800 });
   await expect(label).toBeHidden();
 });
@@ -98,8 +138,8 @@ test('More types opens a menu of the other kinds; the pick joins the dock', asyn
   await expect(dockButton(page, 'Record')).toHaveCount(0); // one recent slot
 });
 
-test('the dock’s Note attaches to the one selected class, otherwise floats', async ({ page }) => {
-  await open(page, AB);
+test('the dock’s Note attaches to the one selected class, otherwise floats, clear of others at its final size', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 370 0\n@enduml\n");
   await dockButton(page, 'Note').click();
   await expect(dialog(page).locator('h1')).toHaveText('New note');
   await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveCount(0);
@@ -109,6 +149,10 @@ test('the dock’s Note attaches to the one selected class, otherwise floats', a
   await page.mouse.click(h.x, h.y);
   await dockButton(page, 'Note on A').click();
   await expect(dialog(page).getByLabel('Attached to', { exact: true })).toHaveValue('A');
+  await dialog(page).getByLabel('Text', { exact: true }).fill('Authorizes the payment before the order is confirmed.');
+  await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect(overlaps((await node(page, '__note1').boundingBox())!, (await node(page, 'B').boundingBox())!), 'note over B').toBe(false);
 });
 
 test('the dock’s Package creates an empty package, or wraps the selection', async ({ page }) => {
@@ -120,7 +164,8 @@ test('the dock’s Package creates an empty package, or wraps the selection', as
   await select(page, 'A');
   await select(page, 'B', ['ControlOrMeta']);
   const wrap = dockButton(page, 'Wrap 2 in new package…');
-  await expect(wrap.locator('.dock-label')).toHaveText('Wrap (2)');
+  await expect(wrap.locator('.dock-label')).toHaveText('Wrap');
+  await expect(wrap.locator('.dock-badge')).toHaveText('2');
   await expect(wrap).toHaveClass(/\bon\b/);
   await wrap.click();
   await expect(dialog(page).locator('h1')).toHaveText('New package with 2 classes');
@@ -180,10 +225,15 @@ test('the canvas menu reaches every kind through More types', async ({ page }) =
   await expect(dialog(page).locator('h1')).toHaveText('New exception');
 });
 
-test('the viewport pill zooms, resets and fits', async ({ page }) => {
-  await open(page);
-  await zoomLevel(page).click();
+test('the viewport pill zooms, resets and fits, never past 100%', async ({ page }) => {
+  await open(page, AB);
+  await expect(zoomLevel(page)).toHaveText('100%'); // the first fit stops at 100%
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(async () => parseInt((await zoomLevel(page).textContent())!)).toBeGreaterThan(100);
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click();
   await expect(zoomLevel(page)).toHaveText('100%');
+  await page.evaluate((text) => window.__umlaut.setText(text), HARBOR);
+  await expect.poll(() => page.locator('.react-flow__node-element').count()).toBeGreaterThan(2);
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await expect.poll(async () => parseInt((await zoomLevel(page).textContent())!)).toBeGreaterThan(100);
   await page.getByRole('button', { name: 'Zoom out' }).click();
@@ -218,7 +268,7 @@ test('the hint pill shows during a connection and on a selected edge, above the 
 
 test('the edge toolbar stays clickable where it overlaps a class', async ({ page }) => {
   // C sits just above the middle of A --> B, where the selected edge's toolbar appears.
-  await open(page, "@startuml\nclass A\nclass B\nclass C\nA --> B\n' @pos A 0 100\n' @pos B 500 100\n' @pos C 210 72\n@enduml\n");
+  await open(page, "@startuml\nclass A\nclass B\nclass C\nA --> B\n' @pos A 0 100\n' @pos B 500 100\n' @pos C 170 72\n@enduml\n");
   const p = await edgePoint(page, await relationKey(page, 'A', 'B'));
   await page.mouse.click(p.x, p.y);
   const button = page.getByRole('button', { name: 'Composition (--*) · 3' });

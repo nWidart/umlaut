@@ -207,7 +207,7 @@ body.resizing * { pointer-events: none; }
 .splitter-open:hover { color: var(--accent); border-color: var(--accent); }
 .editor { flex: 1; min-height: 0; overflow: hidden; }
 .editor .cm-editor { height: 100%; font-size: 12.5px; }
-.editor .cm-scroller { font-family: var(--mono); }
+.editor .cm-scroller { font-family: var(--mono); font-variant-ligatures: none; }
 .diagnostics { max-height: 25%; overflow: auto; border-top: 1px solid var(--border-subtle); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
 .diag { text-align: left; border: 0; background: none; padding: 2px 4px; font-size: 12px; border-radius: 4px; }
 .diag:hover { background: var(--surface-hover); }
@@ -326,15 +326,19 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 
 /* Handles: four grips, visible on hover; edges are routed independently of them. */
 .react-flow__node-element:hover .uml-handle, .react-flow__node-element.selected .uml-handle { opacity: 1; }
+.uml-handle.hidden { visibility: hidden; }
 
 /* Package drop target */
 .uml-package.drop-target { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
 .uml-package.drop-target .uml-package-tab { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .uml-package.drop-target .uml-package-tab svg { color: var(--on-accent); }
+.uml-package.drop-refused { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); background: var(--danger-soft); }
+.uml-package.drop-refused .uml-package-tab { background: var(--danger); color: var(--on-danger); border-color: var(--danger); }
+.uml-package.drop-refused .uml-package-tab svg { color: var(--on-danger); }
 
 /* Edge toolbar */
 .edge-toolbar {
-  position: absolute; pointer-events: all; transform-origin: 50% 100%; display: flex; gap: 2px; padding: 3px;
+  position: absolute; pointer-events: all; transform-origin: 0 0; display: flex; gap: 2px; padding: 3px;
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop); z-index: 10;
 }
 .edge-toolbar button {
@@ -390,7 +394,7 @@ dialog::backdrop { backdrop-filter: blur(4px); }
   font: inherit; height: 30px; padding: 0 8px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary); min-width: 0;
 }
 .editor-dialog input:focus-visible, .editor-dialog select:focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
-.editor-dialog .mono, .editor-dialog code, .editor-dialog pre { font-family: var(--mono); font-size: 12.5px; }
+.editor-dialog .mono, .editor-dialog code, .editor-dialog pre { font-family: var(--mono); font-size: 12.5px; font-variant-ligatures: none; }
 .editor-dialog input:user-invalid, .editor-dialog input[aria-invalid='true']:not(:focus) { border-color: var(--danger); background: var(--danger-soft); }
 .field-error { display: none; margin: 0; font-size: 12px; color: var(--danger-text); }
 .field-error::before { content: '⚠ '; }
@@ -450,12 +454,12 @@ input:user-invalid + .field-error, input[aria-invalid='true'] + .field-error,
 .relation-dialog .swap:hover { border-color: var(--accent); color: var(--accent); }
 .edge-arrow { font-family: var(--mono); font-size: 12px; min-width: 38px; color: var(--edge); white-space: pre; }
 .field.direction { border: 0; padding: 0; margin: 0; }
-.segmented { display: flex; border: 1px solid var(--border-node); border-radius: 6px; overflow: hidden; height: 30px; }
-.segmented label { display: flex; align-items: center; padding: 0 8px; font-weight: 500 !important; cursor: pointer; border-left: 1px solid var(--border-node); white-space: nowrap; }
-.segmented label:first-child { border-left: 0; }
-.segmented label.checked { background: var(--accent-soft); color: var(--accent-text); }
-.segmented input { position: absolute; opacity: 0; width: 0; height: 0; }
-.segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.editor-dialog .segmented { display: flex; border: 1px solid var(--border-node); border-radius: 6px; overflow: hidden; height: 30px; }
+.editor-dialog .segmented label { display: flex; align-items: center; padding: 0 8px; font-weight: 500 !important; cursor: pointer; border-left: 1px solid var(--border-node); white-space: nowrap; }
+.editor-dialog .segmented label:first-child { border-left: 0; }
+.editor-dialog .segmented label.checked { background: var(--accent-soft); color: var(--accent-text); }
+.editor-dialog .segmented input { position: absolute; opacity: 0; width: 0; height: 0; }
+.editor-dialog .segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Progressive disclosure in the editors */
 .name-row { display: flex; gap: 6px; }
@@ -512,6 +516,7 @@ dialog.palette::backdrop { background: color-mix(in srgb, var(--backdrop) 60%, t
 .palette-item.danger { color: var(--danger-text); }
 .palette-item.danger.active { background: var(--danger-soft); }
 .palette-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-detail { flex: 0 1 auto; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-tertiary); }
 .palette-group { flex: none; font-size: 11px; color: var(--text-tertiary); }
 .palette-item mark { background: none; color: var(--accent); font-weight: 600; }
 .palette-hint { font-family: inherit; font-size: 11px; color: var(--text-secondary); flex: none; }
@@ -522,6 +527,7 @@ dialog.palette::backdrop { background: color-mix(in srgb, var(--backdrop) 60%, t
 /* Note editor */
 .editor-dialog textarea {
   font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid var(--border-node); border-radius: 6px; resize: vertical; min-height: 72px;
+  background: var(--bg-chrome); color: var(--text-primary);
 }
 .editor-dialog textarea:focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
 .note-dialog .row { align-items: center; gap: 8px; }
@@ -609,9 +615,9 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .search:focus-within kbd { display: none; }
 .sort { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .sort select { font: inherit; height: 32px; padding: 0 6px; border: 1px solid var(--border-node); border-radius: 7px; background: var(--bg-chrome); color: var(--text-primary); }
-.segmented { display: inline-flex; padding: 2px; border: 1px solid var(--border-node); border-radius: 8px; background: var(--surface-sunken); }
-.segmented button { width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: none; color: var(--text-secondary); }
-.segmented button[aria-pressed='true'] { background: var(--bg-chrome); color: var(--text-primary); box-shadow: var(--shadow-node); }
+.view-toggle { display: inline-flex; padding: 2px; border: 1px solid var(--border-node); border-radius: 8px; background: var(--surface-sunken); }
+.view-toggle button { width: 30px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: none; color: var(--text-secondary); }
+.view-toggle button[aria-pressed='true'] { background: var(--bg-chrome); color: var(--text-primary); box-shadow: var(--shadow-node); }
 
 .lib-content { flex: 1; overflow: auto; padding: 20px 28px 40px; display: flex; flex-direction: column; gap: 24px; }
 
@@ -644,11 +650,13 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .thumb-box text { font: 600 13px var(--sans); text-anchor: middle; fill: var(--text-primary); }
 .thumb-note > rect:first-child { fill: var(--note-bg); stroke: var(--note-border); stroke-width: 1; }
 .thumb-member { fill: var(--border-node); }
-.card-body { display: flex; align-items: center; gap: 2px; padding: 10px 6px 10px 12px; }
+.card-body { display: flex; align-items: center; gap: 2px; padding: 10px 6px 10px 12px; cursor: pointer; }
 .card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .card-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-meta { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 12px; min-width: 0; white-space: nowrap; }
-.card-folder { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Wraps rather than squeeze the folder name away when the card is narrow. */
+.card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; color: var(--text-secondary); font-size: 12px; min-width: 0; white-space: nowrap; }
+.card-folder { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
+.card-folder > span { overflow: hidden; text-overflow: ellipsis; }
 .card-folder svg { width: 13px; height: 13px; flex: none; }
 .card .icon-btn.star:not(.on), .card .icon-btn.more { opacity: 0; }
 .card:hover .icon-btn, .card:focus-within .icon-btn { opacity: 1; }
@@ -750,7 +758,7 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 
 .diagnostics { display: block; padding: 0; flex: none; }
 .diagnostics > summary { cursor: pointer; padding: 4px 8px; font-size: 12px; font-weight: 600; color: var(--text-secondary); user-select: none; }
-.diagnostics .diag-total { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--border); color: var(--text); font-weight: 500; text-align: center; }
+.diagnostics .diag-total { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--surface-sunken); color: var(--text-primary); font-weight: 500; text-align: center; }
 .diagnostics .diag-list { display: flex; flex-direction: column; gap: 2px; padding: 0 8px 6px; }
 
 /* ---- Canvas chrome: creation dock, viewport pill, hint pill (design refresh step 2) ---- */
@@ -794,9 +802,11 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .dock-btn.on { background: var(--accent-soft); color: var(--accent); }
 .dock-btn[aria-expanded='true'] { background: var(--accent-soft); }
 .dock-sep, .pill-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border-node); }
-@container (max-width: 959px) {
+@container (max-width: 759px) {
   .dock-label { display: none; }
 }
+/* How many elements "Wrap" takes, shown with or without the label. */
+.dock-badge { min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .dock-more { position: relative; display: flex; }
 .dock-popover {
@@ -813,8 +823,9 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .viewport-pill { justify-self: start; border-radius: 10px; padding: 3px; }
 .viewport-pill button { padding: 4px 8px; }
 .viewport-pill .zoom-level { min-width: 52px; justify-content: center; font-variant-numeric: tabular-nums; }
-/* Too narrow for both in one row: the pill moves to the top left. */
-@container (max-width: 720px) {
+/* Too narrow for the labelled dock (with a recent kind and "Wrap (n)") beside the pill: the pill
+   moves to the top left. */
+@container (max-width: 909px) {
   .canvas-chrome { grid-template-columns: 1fr; }
   .canvas-chrome > * { grid-area: 1 / 1; }
   .viewport-pill { align-self: start; }
@@ -842,7 +853,8 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .empty-canvas-buttons button:disabled { opacity: 0.45; cursor: default; }
 .empty-canvas-hint { margin: 0; max-width: 100%; font-size: 12px; line-height: 1.8; }
 .empty-canvas kbd { font: 11px/1 inherit; font-family: inherit; color: var(--text-secondary); border: 1px solid var(--border-node); border-radius: 4px; padding: 2px 5px; }
-@container (max-width: 720px) {
+/* Clears the viewport pill, at the top left on these canvases. */
+@container (max-width: 909px) {
   .empty-canvas { top: 60px; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -859,3 +871,26 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .file-drop > * { pointer-events: none; }
 .file-drop-card { display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-radius: 10px; background: var(--bg-chrome); border: 1px solid var(--accent); color: var(--accent-text); font-size: 14px; font-weight: 600; box-shadow: var(--shadow-pop); }
 .file-drop-card svg { color: var(--accent); }
+
+/* Quick create: a connection dropped on empty canvas asks for the new element's name and kind */
+.quick-create {
+  position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; width: 300px; padding: 8px;
+  background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 10px; box-shadow: var(--shadow-pop);
+  font-size: 13px; color: var(--text-primary);
+}
+.quick-create input:not([type]) {
+  font-family: var(--mono); font-size: 12.5px; height: 30px; padding: 0 8px; min-width: 0;
+  border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary);
+}
+.quick-create input:not([type]):focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
+.quick-create input[aria-invalid='true'] { border-color: var(--danger); }
+.quick-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 2px; border-radius: 8px; background: var(--surface-sunken); }
+.quick-kinds label { display: flex; align-items: center; justify-content: center; gap: 4px; padding: 4px 2px; border-radius: 6px; font-size: 12px; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.quick-kinds label:hover { color: var(--text-primary); }
+.quick-kinds label.checked { background: var(--surface-elevated); color: var(--text-primary); box-shadow: var(--shadow-node); }
+.quick-kinds label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.quick-kinds input { position: absolute; opacity: 0; width: 0; height: 0; }
+.quick-error { margin: 0; font-size: 12px; color: var(--danger-text); overflow-wrap: anywhere; }
+.quick-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-secondary); }
+.quick-foot .btn { height: 28px; font-size: 12.5px; }
+.quick-foot .btn:disabled { opacity: 0.45; cursor: default; }

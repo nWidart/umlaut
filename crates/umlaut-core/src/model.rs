@@ -145,6 +145,10 @@ pub struct Element {
     /// Ids this element extends / implements, from clauses and from `<|--` / `<|..` statements.
     pub extends: Vec<String>,
     pub implements: Vec<String>,
+    /// A note without an alias of its own (an attached note): its id is generated, so nothing can
+    /// link to it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub anonymous: bool,
     /// Syntax of the first declaration; `None` for implicit elements.
     #[serde(skip)]
     pub decl: Option<DeclSyntax>,
@@ -334,6 +338,7 @@ pub struct Relation {
     pub from_card: Option<String>,
     pub to_card: Option<String>,
     pub arrow: String,
+    /// False for `extends` / `implements` clauses and note links, which their element's editor owns.
     pub editable: bool,
     pub hidden: bool,
     /// Layout hint written in the arrow: `up`, `down`, `left` or `right`.
@@ -798,6 +803,7 @@ impl Builder<'_> {
                 position: None,
                 extends: Vec::new(),
                 implements: Vec::new(),
+                anonymous: false,
                 decl: None,
             });
         }
@@ -1027,6 +1033,7 @@ impl Builder<'_> {
         }
         let i = self.index[&id];
         self.model.elements[i].text = Some(text);
+        self.model.elements[i].anonymous = child(node, ALIAS).is_none();
         if self.model.elements[i].decl.is_none() {
             let keyword = tokens(node)
                 .next()
@@ -1158,6 +1165,19 @@ impl Builder<'_> {
     }
 
     fn finish(mut self) -> Model {
+        // A statement linking a note (`N .. A`) belongs to the note: its editor owns it.
+        let notes: HashSet<String> = self
+            .model
+            .elements
+            .iter()
+            .filter(|e| e.kind == ElementKind::Note)
+            .map(|e| e.id.clone())
+            .collect();
+        for r in &mut self.model.relations {
+            if notes.contains(&r.from) || notes.contains(&r.to) {
+                r.editable = false;
+            }
+        }
         for r in &self.model.relations {
             let Some((child, parent)) = r.supertype() else {
                 continue;

@@ -137,6 +137,11 @@ export function edgePoint(page: Page, key: string) {
   }, key);
 }
 
+type Box = { x: number; y: number; width: number; height: number };
+/** Whether two boxes (as boundingBox returns them) overlap. */
+export const overlaps = (a: Box, b: Box) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 export async function center(locator: Locator) {
   const b = (await locator.boundingBox())!;
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };

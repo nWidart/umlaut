@@ -1,4 +1,4 @@
-import { dialog, edgePoint, expect, expectNotInSource, expectSource, open, relationKey, test } from './helpers';
+import { center, dialog, drag, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, node, open, overlaps, P, relationKey, test } from './helpers';
 
 async function selectEdge(page: import('@playwright/test').Page, from: string, to: string) {
   const key = await relationKey(page, from, to);
@@ -57,6 +57,7 @@ test('the relation editor sets type, cardinalities, label and direction', async 
   await expect(d.locator('.meaning')).toHaveText('CrateService navigates to CrateRepository');
   await expect(d.getByLabel('Label', { exact: true })).toHaveCount(0); // on demand only
   await expect(d.getByRole('button', { name: 'Swap ends' }).locator('svg')).toHaveCount(1);
+  await expect(d.getByLabel('Type', { exact: true }).locator('option').first()).toContainText('Inheritance');
   await d.getByLabel('Type', { exact: true }).selectOption('composition');
   await expect(d.locator('.meaning')).toHaveText('CrateRepository is composed of CrateService');
   await d.getByRole('button', { name: '+ Cardinalities' }).click();
@@ -80,6 +81,96 @@ test('a relation declared on the class opens the class editor', async ({ page })
   await expect(dialog(page).locator('.chip').getByRole('button', { name: 'Remove Shipment' })).toBeVisible();
 });
 
+test('a note link has no type buttons, ignores number keys and opens its note’s editor from either end', async ({ page }) => {
+  await open(page);
+  for (const [from, to] of [['n2', 'Shipment'], ['Shipment', 'n2']]) {
+    if (from === 'Shipment') {
+      await page.evaluate(() => window.__umlaut.setText(window.__umlaut.getText().replace('n2 .. Shipment', 'Shipment .. n2')));
+      await expect.poll(() => relationKey(page, from, to).catch(() => null)).not.toBeNull();
+    }
+    await selectEdge(page, from, to);
+    await expect(page.locator('.edge-toolbar button:has(> svg.relation-preview)')).toHaveCount(0);
+    await expect(page.locator('.edge-toolbar')).toContainText('note link');
+    await page.keyboard.press('3');
+    await page.keyboard.press('Enter');
+    await expect(dialog(page).locator('h1')).toHaveText('Edit note');
+    await expect(dialog(page).getByLabel('Text', { exact: true })).toHaveValue('Marker Interface');
+    await expectSource(page, `            ${from} .. ${to}\n`);
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toHaveCount(0);
+  }
+});
+
+test('the edge toolbar stays inside the canvas, off the classes it connects and off the canvas controls', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 220 0\n@enduml\n");
+  const key = await relationKey(page, 'A', 'B');
+  const toolbar = page.locator('.edge-toolbar');
+  const inside = async () => {
+    const t = (await toolbar.boundingBox())!, c = (await page.locator('.react-flow').boundingBox())!;
+    return t.x >= c.x && t.y >= c.y && t.x + t.width <= c.x + c.width && t.y + t.height <= c.y + c.height;
+  };
+  let p = await edgePoint(page, key);
+  await page.mouse.click(p.x, p.y);
+  await expect(toolbar).toBeVisible();
+  const t = (await toolbar.boundingBox())!;
+  for (const id of ['A', 'B']) {
+    expect(overlaps(t, (await node(page, id).boundingBox())!), `toolbar over ${id}`).toBe(false);
+  }
+  expect(await inside()).toBe(true);
+
+  // Panned so the edge sits by the canvas's left side, next to the source pane.
+  const c = (await page.locator('.react-flow').boundingBox())!;
+  const from = await emptyCanvas(page);
+  await drag(page, from, { x: from.x - (p.x - c.x) + 30, y: from.y });
+  p = await edgePoint(page, key);
+  expect(p.x - c.x).toBeLessThan(60);
+  await expect(toolbar).toBeVisible();
+  expect(await inside()).toBe(true);
+
+  // On a narrow canvas, with room between the classes, the edge moved so the toolbar's usual spot
+  // above it is under the viewport pill (then top-left) or the dock, or the edge is at the very
+  // bottom: the toolbar keeps clear of every canvas control (pills, dock), so its buttons take
+  // the clicks, and stays near its edge.
+  await page.evaluate(() => window.__umlaut.setText("@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 600 0\n@enduml\n"));
+  await expect.poll(() => page.evaluate(() => window.__umlaut.model()!.elements.find((e) => e.id === 'B')!.position?.[0])).toBe(600);
+  await page.setViewportSize({ width: 800, height: 650 });
+  const pill = page.locator('.viewport-pill'), dock = page.getByRole('toolbar', { name: 'Create' });
+  const controls = page.locator('[data-canvas-control]');
+  await expect.poll(async () => (await pill.boundingBox())!.y - (await page.locator('.react-flow').boundingBox())!.y).toBeLessThan(30);
+  const wide = await relationKey(page, 'A', 'B');
+  p = await edgePoint(page, wide);
+  await page.mouse.click(p.x, p.y);
+  const flow = (await page.locator('.react-flow').boundingBox())!;
+  const [pr, dr] = [(await pill.boundingBox())!, (await dock.boundingBox())!];
+  for (const { where, target, button, arrow } of [
+    { where: 'below the pill', target: { x: pr.x + pr.width / 2, y: pr.y + pr.height + 20 }, button: /^Composition/, arrow: 'A --* B' },
+    { where: 'in the dock', target: { x: dr.x + dr.width / 2, y: dr.y + 15 }, button: /^Aggregation/, arrow: 'A --o B' },
+    { where: 'at the bottom', target: { x: dr.x + dr.width / 2, y: flow.y + flow.height - 4 }, button: /^Inheritance/, arrow: 'A --|> B' },
+  ]) {
+    // Rewrites the two layout lines (the relation, and so its selection, stay) so the edge's
+    // middle is at `target` on screen.
+    await page.evaluate(({ x, y }) => {
+      const vp = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform);
+      const r = document.querySelector('.react-flow')!.getBoundingClientRect();
+      const h = document.querySelector('.react-flow__node[data-id="A"]')!.getBoundingClientRect().height / vp.a;
+      const fx = (x - r.left - vp.e) / vp.a, fy = (y - r.top - vp.f) / vp.a - h / 2;
+      const text = window.__umlaut.getText(), at = text.indexOf("' @pos A");
+      window.__umlaut.edit(at, text.indexOf('@enduml'), `' @pos A ${Math.round(fx - 300)} ${Math.round(fy)}\n' @pos B ${Math.round(fx + 190)} ${Math.round(fy)}\n`);
+    }, target);
+    // (The edge is redrawn on the way: it can be missing for a moment.)
+    await expect.poll(async () => Math.abs((await edgePoint(page, wide).catch(() => ({ y: Infinity }))).y - target.y)).toBeLessThan(2);
+    await expect(page.locator(`.react-flow__edge[data-id="${wide}"]`)).toHaveClass(/selected/);
+    const t = (await toolbar.boundingBox())!;
+    for (const c of await controls.all()) expect(overlaps(t, (await c.boundingBox())!), `toolbar under a control, edge ${where}`).toBe(false);
+    // Just past whatever control is in the way, not across the canvas: the gap from the toolbar
+    // to the edge's middle, both ways.
+    const gap = Math.hypot(Math.max(t.x - target.x, 0, target.x - t.x - t.width), Math.max(t.y - target.y, 0, target.y - t.y - t.height));
+    expect(gap, `toolbar far from the edge, edge ${where}`).toBeLessThan(100);
+    await toolbar.getByRole('button', { name: button }).click();
+    await expectSource(page, `${arrow}\n`);
+  }
+});
+
 test('the relation menu changes the type', async ({ page }) => {
   await open(page);
   const key = await relationKey(page, 'CrateRepository', 'CrateService');
@@ -87,6 +178,9 @@ test('the relation menu changes the type', async ({ page }) => {
   await page.mouse.click(p.x, p.y, { button: 'right' });
   const items = page.locator('.ctx-menu .ctx-item');
   await expect(items.filter({ hasText: 'composition' })).toBeVisible();
+  // UML names, as the edge toolbar and the relation editor use.
+  await expect(items.filter({ hasText: 'Inheritance' })).toBeVisible();
+  await expect(items.filter({ hasText: 'extension' })).toHaveCount(0);
   await items.filter({ hasText: 'aggregation' }).click();
   await expectSource(page, '            CrateRepository o-- CrateService\n');
 });
@@ -108,4 +202,61 @@ test('a selected relation stays the same relation when the source changes around
   // Keys act on the relation that was selected, not on whatever now sits at its old index.
   await page.keyboard.press('3');
   await expectSource(page, 'PalletRepository ..> CrateService\n            CrateRepository *-- CrateService');
+});
+
+test('Connect to… (R or the palette) adds a relation of the last used type to the picked element (never a note), in one undo step, and selects it, named by short names; links to notes are plain', async ({ page }) => {
+  await open(page);
+  const picker = page.getByRole('dialog', { name: 'Connect to' });
+  await node(page, `${P}.entity.Vessel`).click();
+  await page.keyboard.press('r');
+  await expect(picker.getByRole('combobox')).toBeFocused();
+  await expect(picker.getByRole('combobox')).toHaveAttribute('placeholder', 'Connect Vessel to…');
+  // Every element but the one connected from and the notes, listed before any query.
+  const count = await page.evaluate(() => window.__umlaut.model()!.elements.filter((e) => e.kind !== 'note').length);
+  await expect(picker.getByRole('option')).toHaveCount(count - 1);
+  await expect(picker.locator('.palette-label').getByText('Vessel', { exact: true })).toHaveCount(0);
+  await expect(picker.locator('.palette-label').getByText('Marker Interface')).toHaveCount(0);
+  await page.keyboard.type('TankService');
+  await page.keyboard.press('Enter');
+  await expect(picker).toHaveCount(0);
+  await expectSource(page, 'Vessel --> TankService\n');
+  const key = await relationKey(page, 'entity.Vessel', 'TankService');
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveClass(/selected/);
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveAttribute('aria-label', 'Relation from Vessel to TankService');
+  await page.keyboard.press('3');
+  await expectSource(page, 'Vessel --* TankService\n');
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectNotInSource(page, 'Vessel --> TankService');
+
+  // From the palette, with the type used last.
+  await node(page, `${P}.entity.Pallet`).click();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('connect');
+  await page.keyboard.press('Enter');
+  await expect(picker.getByRole('combobox')).toBeFocused();
+  await page.keyboard.type('VesselService');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Pallet *-- VesselService\n');
+  await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveAccessibleName(/^Composition/);
+
+  // Dragged onto a note, the link is plain whatever the last type; from a note, the hint and the
+  // preview line say so, and a drop on empty canvas creates nothing.
+  const vessel = node(page, `${P}.entity.Vessel`), n2 = node(page, `${P}.entity.n2`);
+  await vessel.hover();
+  await drag(page, await center(vessel.locator('.react-flow__handle-bottom')), await center(n2));
+  await expectSource(page, 'Vessel .. n2\n');
+  const before = await page.evaluate(() => window.__umlaut.getText());
+  await n2.hover();
+  const start = await center(n2.locator('.react-flow__handle-bottom')), end = await emptyCanvas(page);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(end.x, end.y, { steps: 12 });
+  await expect(page.locator('.hint-pill')).toHaveText('Release on a class to link this note');
+  await expect(page.locator('.uml-connection-line')).toHaveAttribute('stroke-dasharray', /\d/);
+  await expect(page.locator('.uml-connection-line')).not.toHaveAttribute('marker-start', /./);
+  await expect(page.locator('.uml-connection-line')).not.toHaveAttribute('marker-end', /./);
+  await page.mouse.up();
+  await expect(page.locator('.quick-create')).toHaveCount(0);
+  expect(await page.evaluate(() => window.__umlaut.getText())).toBe(before);
 });

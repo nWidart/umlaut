@@ -9,7 +9,8 @@ export type ElementNode = Node<{ el: Element }, 'element'>;
 export type PackageNode = Node<{
   pkg: Package;
   label: string;
-  dropTarget: boolean;
+  /** A dragged class or package tab is over this frame; `refused`: the core refuses the move. */
+  drop: 'target' | 'refused' | null;
   /** Selected package: this frame's package or one of the outer packages named in its label. */
   selectedPkg: string | null;
   /** Nothing inside: the frame surrounds a placeholder. */
@@ -56,11 +57,13 @@ function MemberText({ text }: { text: string }) {
 }
 
 // Edges are routed independently of handles; handles are only grips to start a connection.
-function Handles() {
+/** Connection handles. Edges are drawn between them, so a node that starts no connection keeps
+ *  them, hidden. */
+function Handles({ connectable = true }: { connectable?: boolean }) {
   return (
     <>
       {[Position.Top, Position.Right, Position.Bottom, Position.Left].map((p) => (
-        <Handle key={p} id={p} type="source" position={p} className="uml-handle" />
+        <Handle key={p} id={p} type="source" position={p} className={connectable ? 'uml-handle' : 'uml-handle hidden'} isConnectable={connectable} />
       ))}
     </>
   );
@@ -68,7 +71,7 @@ function Handles() {
 
 const stop = (e: MouseEvent) => e.stopPropagation();
 
-export function ElementNodeView({ data: { el }, width, height, selected }: NodeProps<ElementNode>) {
+export function ElementNodeView({ data: { el }, width, height, selected, isConnectable }: NodeProps<ElementNode>) {
   const { openEditor, openKindMenu } = useInteraction();
   if (el.kind === 'note') {
     return (
@@ -78,7 +81,7 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
         title="Double-click to edit"
         onDoubleClick={(e) => { stop(e); openEditor(el.id); }}
       >
-        <Handles />
+        <Handles connectable={isConnectable} />
         {el.text}
       </div>
     );
@@ -127,12 +130,12 @@ export function ElementNodeView({ data: { el }, width, height, selected }: NodeP
   );
 }
 
-export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, dropTarget, selectedPkg, empty, depth }, width, height }: NodeProps<PackageNode>) {
+export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, drop, selectedPkg, empty, depth }, width, height }: NodeProps<PackageNode>) {
   const segments = labelSegments(pkg, label);
   const selected = segments.some((s) => s.id === selectedPkg);
   return (
     <div
-      className={`uml-package tint-${depth % 3}${dropTarget ? ' drop-target' : ''}${selected ? ' selected' : ''}`}
+      className={`uml-package tint-${depth % 3}${drop ? ` drop-${drop}` : ''}${selected ? ' selected' : ''}`}
       data-depth={depth}
       style={{ width, height }}
     >

@@ -27,6 +27,7 @@ export interface Element {
   position: [number, number] | null; // from a "' @pos <id> x y" line
   extends: string[]; // ids, from clauses and `<|--` statements
   implements: string[];
+  anonymous?: true; // a note without an alias of its own (attached): nothing can link to it
 }
 
 export interface Package {
@@ -65,7 +66,7 @@ export interface Relation {
   fromCard: string | null;
   toCard: string | null;
   arrow: string; // raw arrow text, e.g. "<--", "*-", "..|>"
-  editable: boolean; // false for `implements` / `extends` clauses
+  editable: boolean; // false for `implements` / `extends` clauses and note links (owned by the note)
   hidden: boolean; // `-[hidden]-`: layout-only, not drawn
   direction: 'up' | 'down' | 'left' | 'right' | null; // layout hint written in the arrow
   range: Range;

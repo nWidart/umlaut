@@ -6,7 +6,7 @@ import type { XYPosition } from '@xyflow/react';
 import type { MenuItem } from './ContextMenu';
 import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
-import { KIND_ARROWS, kindLabel } from './edges';
+import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
 import type { IconKind } from './icons';
 import type { Interaction } from './interaction';
 import { EDITABLE_KINDS, type Element, type ElementKind, type Model, type Package, type Range, type Relation } from './model';
@@ -28,6 +28,14 @@ export interface AppCommands extends Interaction {
   newNote(at: CanvasPoint | null, attachTo?: string): void;
   deleteElements(ids: string[]): void;
   moveTo(id: string, pkg: string | null): void;
+  /** Selects an element, centres the view on it at a readable zoom and shows it in the source. */
+  goToElement(id: string): void;
+  /** Selects a package and centres the view on its frame, like goToElement. */
+  goToPackage(id: string): void;
+  /** Opens the palette as a picker of the elements to connect `from` to. */
+  pickConnectTarget(from: string): void;
+  /** Adds a relation of the last used kind from `from` to `to` (one undo step) and selects it. */
+  connect(from: string, to: string): void;
   showInSource(range: Range): void;
   autoLayout(): void;
   fit(): void;
@@ -102,6 +110,11 @@ const oneNote = (c: ActionContext) => {
   return el?.kind === 'note' ? el : undefined;
 };
 
+/** What `from` can be connected to with "Connect to…": the other elements but notes, which are
+ *  linked from their own editor. */
+export const connectTargets = (model: Model | null, from: string) =>
+  (model?.elements ?? []).filter((e) => e.id !== from && e.kind !== 'note');
+
 /** The kinds most diagrams use: one click (or key) away in the dock and the canvas menu. */
 export const COMMON_KINDS: ElementKind[] = ['class', 'interface', 'abstract_class', 'enum'];
 /** The other kinds, behind "More types". */
@@ -139,8 +152,8 @@ const classKindActions = ELEMENT_KINDS.map(([kind, name]): Action => ({
 const relationKindActions = EDITABLE_KINDS.map((kind, i): Action => ({
   id: `relation.kind.${kind}`,
   group: 'Relation',
-  label: `Change type to ${kindLabel(kind)}`,
-  menuLabel: `${KIND_ARROWS[kind].padEnd(5, ' ')} ${kindLabel(kind)}`,
+  label: `Change type to ${RELATION_NAMES[kind].toLowerCase()}`,
+  menuLabel: `${KIND_ARROWS[kind].padEnd(5, ' ')} ${RELATION_NAMES[kind]}`,
   keys: [String(i + 1)],
   checked: (c) => c.relation?.kind === kind,
   enabled: (c) => !!c.relation?.editable && c.relation.kind !== kind,
@@ -191,7 +204,7 @@ export const ACTIONS: ActionSource[] = [
   // Relation actions come first: with a relation selected, its Enter / ⌫ win.
   {
     id: 'relation.edit', group: 'Relation', keys: ['Enter', 'F2'],
-    label: (c) => (c.relation?.arrow === 'of' ? 'Edit note…' : 'Edit…'),
+    label: (c) => (c.relation && isNoteLink(c.relation) ? 'Edit note…' : 'Edit…'),
     enabled: (c) => !!c.relation,
     run: (c) => c.app.openRelationEditor(c.relation!.key),
   },
@@ -234,13 +247,23 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.openEditor(one(c)!.id),
   },
-  ...classKindActions,
-  moveToActions,
+  {
+    id: 'class.connect', group: 'Class', label: 'Connect to…', keys: ['R'],
+    enabled: (c) => !!oneClass(c) && connectTargets(c.model, one(c)!.id).length > 0,
+    run: (c) => c.app.pickConnectTarget(one(c)!.id),
+  },
   {
     // Before note.new: with one class selected, N attaches the new note to it.
     id: 'class.addNote', group: 'Class', label: 'Add note…', icon: 'note', keys: ['N'],
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.newNote(null, one(c)!.id),
+  },
+  {
+    // Before package.create: with elements selected, P wraps them.
+    id: 'package.wrap', group: 'Class', keys: ['P'],
+    label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package…` : 'Wrap in new package…'),
+    enabled: (c) => c.elements.length > 0 && c.elements.every((e) => e.declared),
+    run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
   },
   {
     id: 'class.showInSource', group: 'Class', label: 'Show in source',
@@ -253,6 +276,9 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => c.elements.length > 0 && !oneNote(c),
     run: (c) => c.app.deleteElements(c.elements.map((e) => e.id)),
   },
+  // After the actions above, which the palette lists first for a selected class.
+  ...classKindActions,
+  moveToActions,
 
   {
     id: 'package.edit', group: 'Package', label: 'Rename or move…', keys: ['Enter', 'F2'],
@@ -270,13 +296,6 @@ export const ACTIONS: ActionSource[] = [
     label: (c) => (c.package && !isEmptyPackage(c, c.package) ? 'Delete (only when empty)' : 'Delete'),
     enabled: (c) => !!c.package && !c.elements.length && !c.relation && isEmptyPackage(c, c.package),
     run: (c) => c.app.deletePackage(c.package!.id),
-  },
-  {
-    // Before package.create: with elements selected, P wraps them.
-    id: 'package.wrap', group: 'Class', keys: ['P'],
-    label: (c) => (c.elements.length > 1 ? `Wrap ${c.elements.length} in new package…` : 'Wrap in new package…'),
-    enabled: (c) => c.elements.length > 0 && c.elements.every((e) => e.declared),
-    run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
   },
 
   ...newActions,

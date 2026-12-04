@@ -1,5 +1,6 @@
 use umlaut_core::{
-    Attach, NoteSpec, add_note, analyze, apply, delete_element, note_spec, update_note,
+    Attach, NoteSpec, RelationKind, RelationRef, add_note, add_relation, analyze, apply,
+    delete_element, note_spec, set_relation_kind, update_note,
 };
 
 const SRC: &str = "@startuml\npackage p {\n  class A\n  class B\n}\nclass C\n@enduml\n";
@@ -72,6 +73,54 @@ fn floating_note_in_a_package_with_links() {
         .collect();
     linked.sort();
     assert_eq!(linked, ["C", "p.A"]);
+
+    // A link belongs to the note: its kind is not the canvas's to change, from either side.
+    let flipped = format!("{out}C .. Hint\n");
+    let m = analyze(&flipped);
+    let links: Vec<_> = m
+        .relations
+        .iter()
+        .filter(|r| r.from == "p.Hint" || r.to == "p.Hint")
+        .collect();
+    assert_eq!(links.len(), 3);
+    for r in links {
+        assert!(!r.editable, "{r:?}");
+        assert!(
+            set_relation_kind(&flipped, &RelationRef::from(r), RelationKind::Composition).is_err()
+        );
+    }
+}
+
+#[test]
+fn canvas_links_to_notes_are_plain_and_need_a_name() {
+    let (out, _) = add(SRC, None, &floating("t", Some("N"), &[]), None);
+    for (from, to) in [("C", "N"), ("N", "C")] {
+        let linked = apply(
+            &out,
+            &add_relation(&out, from, to, RelationKind::Composition).unwrap(),
+        );
+        assert!(linked.contains(&format!("\n{from} .. {to}\n")), "{linked}");
+    }
+
+    // An alias of its own may look like a generated id.
+    let (out, _) = add(SRC, None, &floating("t", Some("__notebook"), &[]), None);
+    assert!(!analyze(&out).element("__notebook").unwrap().anonymous);
+    assert_eq!(
+        note_spec(&out, "__notebook").unwrap().alias.as_deref(),
+        Some("__notebook")
+    );
+    let linked = apply(
+        &out,
+        &add_relation(&out, "C", "__notebook", RelationKind::Link).unwrap(),
+    );
+    assert!(linked.contains("\nC .. __notebook\n"), "{linked}");
+
+    let (out, id) = add(SRC, None, &attached("t", "C", "right"), None);
+    assert!(analyze(&out).element(&id).unwrap().anonymous);
+    for (from, to) in [("C", id.as_str()), (id.as_str(), "C")] {
+        let e = add_relation(&out, from, to, RelationKind::Association).unwrap_err();
+        assert!(e.0.contains("make it a floating note"), "{e:?}");
+    }
 }
 
 #[test]

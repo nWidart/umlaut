@@ -1,4 +1,15 @@
 import { center, drag, emptyCanvas, emptyPointIn, expect, expectSource, frame, header, node, open, P, source, test } from './helpers';
+import type { Page } from '@playwright/test';
+
+/** Keydowns dispatched together, with no frame in between: `focus` is the focused element. */
+type Key = [target: 'focus' | 'source', init: KeyboardEventInit];
+const keys = (page: Page, list: Key[]) => page.evaluate((list) => {
+  for (const [target, init] of list) {
+    const el = target === 'source' ? document.querySelector('.cm-content')! : document.activeElement!;
+    el.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  }
+}, list);
+const right = (repeat: boolean): Key => ['focus', { key: 'ArrowRight', repeat }];
 
 test('dragging a class stores its position as one layout line', async ({ page }) => {
   await open(page);
@@ -9,6 +20,98 @@ test('dragging a class stores its position as one layout line', async ({ page })
   const text = await source(page);
   expect(text.match(/' @pos /g)).toHaveLength(1);
   expect(text.endsWith(`\n@enduml\n`)).toBe(true);
+});
+
+test('arrow keys move the selected class, written at once from the current text, one undo step per burst of presses', async ({ page }) => {
+  await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 300 0\n@enduml\n");
+  const undo = page.getByRole('button', { name: 'Undo' }), redo = page.getByRole('button', { name: 'Redo' });
+  const h = await header(page, 'A');
+  await page.mouse.click(h.x, h.y);
+  // On a fresh diagram, undo right after the first press takes it back.
+  await expect(undo).toBeDisabled();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(redo).toBeEnabled();
+  await expect(undo).toBeDisabled();
+  expect(await source(page)).toContain("' @pos A 0 0\n");
+
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+  await expectSource(page, "' @pos A 15 0\n");
+  await page.waitForTimeout(600); // a pause ends the burst
+  await page.keyboard.press('Shift+ArrowDown');
+  await expectSource(page, "' @pos A 15 20\n");
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, "' @pos A 15 0\n");
+  // A press right after an undo moves from the undone position.
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.press('ArrowLeft');
+  await expectSource(page, "' @pos A -5 0\n");
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, "' @pos A 0 0\n");
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expectSource(page, "' @pos A -5 0\n");
+
+  // Moving other boxes starts a new undo step, however soon.
+  await page.keyboard.press('ArrowRight');
+  const hb = await header(page, 'B');
+  await page.keyboard.down('ControlOrMeta');
+  await page.mouse.click(hb.x, hb.y);
+  await page.keyboard.up('ControlOrMeta');
+  await page.keyboard.press('ArrowRight');
+  await expectSource(page, "' @pos A 5 0\n' @pos B 305 0\n");
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, "' @pos A 0 0\n' @pos B 300 0\n");
+
+  // Saved at once: the browser's back button right after a press keeps it.
+  await page.getByRole('button', { name: 'Library', exact: true }).click();
+  await page.getByRole('button', { name: 'Open Harbor' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  const a = await header(page, 'A');
+  await page.mouse.click(a.x, a.y);
+  await page.keyboard.press('ArrowLeft');
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'Open Harbor' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Harbor' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expectSource(page, "' @pos A -5 0\n");
+
+  // A press right after typing in the source, before it is parsed, moves from the typed position.
+  const b2 = await header(page, 'B');
+  await page.mouse.click(b2.x, b2.y);
+  // One task, so the 150 ms parse cannot run between the edit and the press.
+  await page.evaluate(() => {
+    const text = window.__umlaut.getText(), at = text.indexOf("' @pos B 300 0");
+    window.__umlaut.edit(at, at + "' @pos B 300 0".length, "' @pos B 300 40");
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }));
+  });
+  await expectSource(page, "' @pos B 305 40\n");
+});
+
+test('held arrow keys never write after a later change: a delete or an undo in the source', async ({ page }) => {
+  // Key repeats are written on the next frame; a change made before then drops them.
+  await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
+  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // After a delete (of a laid-out class, with no layout line of its own)...
+  const la = await header(page, 'A');
+  await page.mouse.click(la.x, la.y);
+  await page.keyboard.press('ArrowRight');
+  await expectSource(page, "' @pos A ");
+  await keys(page, [right(true), ['focus', { key: 'Delete' }]]);
+  await frames();
+  expect(await source(page)).not.toContain('A');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, 'class A\n');
+  expect((await source(page)).match(/' @pos A /g)).toHaveLength(1);
+  // ...nor after an undo in the source pane.
+  const before = await source(page);
+  const ra = await header(page, 'A');
+  await page.mouse.click(ra.x, ra.y);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => source(page)).not.toBe(before);
+  const mac = await page.evaluate(() => navigator.platform.startsWith('Mac'));
+  await keys(page, [right(true), ['source', { key: 'z', metaKey: mac, ctrlKey: !mac }]]);
+  await frames();
+  expect(await source(page)).toBe(before);
 });
 
 test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {
@@ -33,16 +136,37 @@ test('dragging a package tab moves everything in it in one edit', async ({ page 
   await expect.poll(() => source(page)).not.toContain('@pos'); // one undo step
 });
 
-test('dropping a class on a package frame moves its declaration there', async ({ page }) => {
+test('dropping a class on a package frame moves its declaration there; a refused drop puts it back', async ({ page }) => {
   await open(page);
   const id = `${P}.entity.Vessel`;
+  const hint = page.locator('.hint-pill');
+  // `repository` uses Vessel before `service` starts, so PlantUML refuses Vessel in `service`.
+  const before = await source(page);
+  const box = async () => {
+    const b = (await node(page, id).boundingBox())!;
+    return [Math.round(b.x), Math.round(b.y)];
+  };
+  const start = await box();
+  const refused = await emptyPointIn(page, `${P}.service`);
+  const grab = await header(page, id);
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(refused.x, refused.y, { steps: 15 });
+  await expect(frame(page, `${P}.service`).locator('.uml-package')).toHaveClass(/drop-refused/);
+  await expect(hint).toContainText(`Can't move into ${P}.service: PlantUML rejects declaring`);
+  await expect(hint).not.toContainText('not possible');
+  await page.mouse.up();
+  await expect(page.locator('.toast')).toContainText('declare it before its first use');
+  await expect.poll(box).toEqual(start);
+  expect(await source(page)).toBe(before);
+
   const target = (await frame(page, `${P}.repository`).boundingBox())!;
   const h = await header(page, id);
   await page.mouse.move(h.x, h.y);
   await page.mouse.down();
   await page.mouse.move(target.x + 40, target.y + target.height - 12, { steps: 15 });
   await expect(frame(page, `${P}.repository`).locator('.uml-package')).toHaveClass(/drop-target/);
-  await expect(page.locator('.hint-pill')).toContainText(`Drop to move into ${P}.repository`);
+  await expect(hint).toContainText(`Drop to move into ${P}.repository`);
   await page.mouse.up();
   await expectSource(page, 'package "repository" {\n            entity Vessel\n');
   await expect(node(page, `${P}.repository.Vessel`)).toBeVisible();
@@ -56,6 +180,71 @@ test('dragging from a handle onto another class adds a relation and selects it',
   await drag(page, await center(handle), await center(node(page, `${P}.service.CrateService`)));
   await expectSource(page, '            TerminalBerthService --> CrateService\n');
   await expect(page.locator('.edge-toolbar')).toBeVisible();
+});
+
+test('dropping a connection on empty canvas names a new element; Enter or Create adds it and the relation as one undo step, Escape adds nothing; the popover stays on screen', async ({ page }) => {
+  await open(page);
+  const before = await source(page);
+  const fromId = `${P}.gateway.TerminalBerthService`;
+  const quick = page.getByRole('dialog', { name: 'New element connected from TerminalBerthService' });
+  const connectToEmpty = async (at?: { x: number; y: number }) => {
+    await node(page, fromId).hover();
+    const start = await center(node(page, fromId).locator('.react-flow__handle-bottom'));
+    const end = at ?? await emptyCanvas(page);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 12 });
+    // The preview line carries the marker of the relation it will add (directed association).
+    await expect(page.locator('.uml-connection-line')).toHaveAttribute('marker-end', 'url(#uml-arrow-accent)');
+    await page.mouse.up();
+    await expect(quick.getByLabel('Name')).toBeFocused();
+  };
+
+  await connectToEmpty();
+  await page.keyboard.type('Berth');
+  await page.keyboard.press('Escape');
+  await expect(quick).toHaveCount(0);
+  expect(await source(page)).toBe(before);
+
+  await connectToEmpty();
+  await page.keyboard.type('Berth-1'); // the core refuses it, inline
+  await expect(quick.getByRole('alert')).toContainText('is not a valid name');
+  await quick.getByLabel('Name').fill('Berth');
+  await expect(quick.getByRole('alert')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
+  await expect(quick.getByRole('radio', { name: 'Interface' })).toBeChecked();
+  await page.keyboard.press('Enter');
+  await expect(quick).toHaveCount(0);
+  await expectSource(page, 'interface Berth\n', 'TerminalBerthService --> Berth\n');
+  await expect(node(page, 'Berth')).toHaveClass(/selected/);
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => source(page)).toBe(before);
+
+  // Dropped by the bottom-right corner: on screen with the error line shown and after a resize.
+  await page.setViewportSize({ width: 1100, height: 700 });
+  const corner = await page.evaluate(() => {
+    const b = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+    for (let d = 24; d < 400; d += 8) {
+      if (document.elementFromPoint(b.right - d, b.bottom - d)?.classList.contains('react-flow__pane')) return { x: b.right - d, y: b.bottom - d };
+    }
+    throw new Error('no empty corner');
+  });
+  const onScreen = async () => {
+    const q = (await quick.boundingBox())!, v = page.viewportSize()!;
+    return q.x >= 0 && q.y >= 0 && q.x + q.width <= v.width && q.y + q.height <= v.height;
+  };
+  await connectToEmpty(corner);
+  await page.keyboard.type('Berth one'); // as typed: the core says why spaces are refused
+  await expect(quick.getByRole('alert')).toContainText('`Berth one` is not a valid name');
+  expect(await onScreen()).toBe(true);
+  await page.setViewportSize({ width: 900, height: 560 });
+  await expect.poll(onScreen).toBe(true);
+  await quick.getByLabel('Name').fill(' Berth ');
+  await quick.getByRole('button', { name: 'Create' }).click();
+  await expect(quick).toHaveCount(0);
+  await expectSource(page, 'class Berth\n', 'TerminalBerthService --> Berth\n');
 });
 
 test('double-clicking empty canvas starts a new class', async ({ page }) => {

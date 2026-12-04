@@ -7,7 +7,10 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::model::{Model, Relation, RelationKind, RelationRef, Utf16Map, analyze, split_arrow};
+use crate::model::{
+    Element, ElementKind, Model, Relation, RelationKind, RelationRef, Utf16Map, analyze,
+    split_arrow,
+};
 use crate::parser::{is_word_char, line_end};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -268,6 +271,8 @@ pub(crate) fn insert_point(
 
 /// Adds `from <arrow> to`, preferring the package of `from` and short names. Each candidate is
 /// verified by re-analysis: it must resolve to exactly these two elements and create nothing.
+/// A link to a note is always a plain `..` link, whatever `kind` asks; an attached note has no
+/// name to link to, so linking one is refused.
 pub fn add_relation(
     src: &str,
     from: &str,
@@ -275,8 +280,19 @@ pub fn add_relation(
     kind: RelationKind,
 ) -> Result<Vec<TextEdit>, EditError> {
     let model = analyze(src);
-    let Some(f) = model.element(from).filter(|_| model.element(to).is_some()) else {
+    let (Some(f), Some(t)) = (model.element(from), model.element(to)) else {
         return err("unknown element");
+    };
+    let is_note = |e: &Element| e.kind == ElementKind::Note;
+    if f.anonymous || t.anonymous {
+        return err(
+            "can't link to an attached note, which has no name: make it a floating note first",
+        );
+    }
+    let kind = if is_note(f) || is_note(t) {
+        RelationKind::Link
+    } else {
+        kind
     };
     let arrow = canonical_arrow(kind)?;
 

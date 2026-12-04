@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { COMMON_KINDS, MORE_KINDS, actionsFor, hintOf, isEnabled, labelOf, type Action, type ActionContext } from './actions';
 import { ELEMENT_KINDS } from './EditorDialog';
-import { Chevron, KindIcon } from './icons';
+import { ChevronUpIcon, KindIcon } from './icons';
 import type { ElementKind } from './model';
 
 const NAMES = new Map(ELEMENT_KINDS);
@@ -16,10 +16,12 @@ interface ButtonProps {
   action: Action;
   context: ActionContext;
   className?: string;
+  /** Shown after the label, also when labels are hidden. */
+  badge?: ReactNode;
 }
 
 /** A dock button that runs `action`; its key binding shows in the tooltip. */
-function DockButton({ icon, label, name, action, context, className }: ButtonProps) {
+function DockButton({ icon, label, name, action, context, className, badge }: ButtonProps) {
   const key = action.keys?.[0];
   return (
     <button
@@ -32,6 +34,7 @@ function DockButton({ icon, label, name, action, context, className }: ButtonPro
     >
       {icon}
       <span className="dock-label">{label}</span>
+      {badge}
     </button>
   );
 }
@@ -92,7 +95,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
   const wrapping = isEnabled(wrap, context);
 
   return (
-    <div className="canvas-dock" role="toolbar" aria-label="Create">
+    <div className="canvas-dock" role="toolbar" aria-label="Create" data-canvas-control>
       {COMMON_KINDS.map(kindButton)}
       {recent && kindButton(recent)}
       <div
@@ -112,7 +115,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
           disabled={!context.model}
           onClick={() => setOpen((o) => !o)}
         >
-          <Chevron open />
+          <ChevronUpIcon />
         </button>
         {open && (
           <div className="dock-popover" role="menu" aria-label="More types">
@@ -150,7 +153,8 @@ export function CanvasDock({ context }: { context: ActionContext }) {
       />
       <DockButton
         icon={<KindIcon kind="package" size={18} />}
-        label={wrapping ? `Wrap (${context.elements.length})` : 'Package'}
+        label={wrapping ? 'Wrap' : 'Package'}
+        badge={wrapping && <span className="dock-badge">{context.elements.length}</span>}
         name={wrapping ? labelOf(wrap, context) : 'Package'}
         action={wrapping ? wrap : action('package.create')}
         context={context}

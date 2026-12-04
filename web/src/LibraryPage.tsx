@@ -435,7 +435,7 @@ export function LibraryPage({ host }: { host: Host }) {
               {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
           </label>
-          <div className="segmented" role="group" aria-label="View">
+          <div className="view-toggle" role="group" aria-label="View">
             <button aria-pressed={view === 'grid'} aria-label="Grid" title="Grid" onClick={() => setView('grid')}><GridIcon /></button>
             <button aria-pressed={view === 'list'} aria-label="List" title="List" onClick={() => setView('list')}><ListIcon /></button>
           </div>
@@ -608,11 +608,12 @@ function DiagramCard(props: ItemProps & { showFolder: boolean }) {
       <button className="card-open" onClick={onOpen} aria-label={`Open ${name}`}>
         <Thumbnail preview={preview} />
       </button>
-      <div className="card-body">
+      {/* The whole card opens the diagram; the button above is its keyboard and screen-reader way in. */}
+      <div className="card-body" onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onOpen(); }}>
         <div className="card-text">
           <span className="card-name" title={entry.path}>{name}</span>
           <span className="card-meta">
-            {showFolder && parentOf(entry.path) && <span className="card-folder"><FolderIcon />{baseName(parentOf(entry.path))}</span>}
+            {showFolder && parentOf(entry.path) && <span className="card-folder"><FolderIcon /><span>{baseName(parentOf(entry.path))}</span></span>}
             <span title={exactly(time)}>{sort === 'created' ? `Created ${when(time)}` : `Edited ${when(time)}`}</span>
             {badge && <span className={`card-badge${preview?.errors ? ' error' : ''}`}>{badge}</span>}
           </span>
