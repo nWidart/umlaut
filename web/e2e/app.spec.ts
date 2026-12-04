@@ -42,8 +42,8 @@ test('the source pane resizes, collapses and remembers it', async ({ page }) => 
   const before = (await pane.boundingBox())!.width;
   const splitter = page.locator('.splitter');
   const s = await center(splitter);
-  await drag(page, s, { x: s.x + 120, y: s.y });
-  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 80);
+  await drag(page, s, { x: s.x + 60, y: s.y });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(before + 40);
 
   await drag(page, await center(splitter), { x: 40, y: s.y });
   await expect.poll(async () => (await pane.boundingBox())!.width).toBe(0);
@@ -58,13 +58,17 @@ test('the source pane resizes, collapses and remembers it', async ({ page }) => 
   await page.keyboard.press('ControlOrMeta+\\');
   await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(200);
 
-  // A narrower window clamps the pane so the canvas keeps at least half; widening brings it back.
-  await drag(page, await center(splitter), { x: 760, y: s.y });
-  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(700);
+  // Beside the docked inspector the canvas keeps 480px; a narrower window clamps the pane further,
+  // and widening brings it back.
+  const canvas = page.locator('.canvas');
+  await drag(page, await center(splitter), { x: 900, y: s.y });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(600);
   const wide = (await pane.boundingBox())!.width;
+  expect((await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(480);
   await page.setViewportSize({ width: 1050, height: 1000 });
   await expect.poll(async () => (await pane.boundingBox())!.width).toBeLessThanOrEqual(525);
-  expect((await page.locator('.canvas').boundingBox())!.width).toBeGreaterThanOrEqual(520);
+  expect((await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(480);
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toBeVisible();
   await page.setViewportSize({ width: 1600, height: 1000 });
   await expect.poll(async () => (await pane.boundingBox())!.width).toBe(wide);
 });
@@ -103,6 +107,37 @@ test('a narrow window shows the source and the canvas as tabs that keep the sele
   await expect(canvas).toBeVisible();
 });
 
+test('the inspector docks beside the canvas, hides to a rail, and floats over a canvas too narrow for it', async ({ page }) => {
+  await open(page);
+  const inspector = page.getByRole('complementary', { name: 'Inspector' });
+  const rail = page.getByRole('button', { name: 'Show inspector' });
+  const canvas = page.locator('.canvas');
+  await expect(inspector).toBeVisible();
+  await expect(rail).toHaveCount(0);
+  const docked = (await canvas.boundingBox())!.width;
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+  await expect(inspector).toHaveCount(0);
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThan(docked + 200);
+  await page.keyboard.press('ControlOrMeta+i');
+  await expect(inspector).toBeVisible();
+
+  // Too narrow to dock it: a rail, whose button shows it over the canvas, which keeps its width.
+  await page.setViewportSize({ width: 900, height: 800 });
+  await expect(inspector).toHaveCount(0);
+  const narrow = (await canvas.boundingBox())!.width;
+  expect(narrow).toBeGreaterThanOrEqual(480);
+  await rail.click();
+  await expect(inspector).toBeVisible();
+  expect((await canvas.boundingBox())!.width).toBe(narrow);
+  const i = (await inspector.boundingBox())!, c = (await canvas.boundingBox())!;
+  expect(i.x).toBeLessThan(c.x + c.width); // over the canvas
+  await inspector.getByRole('button', { name: 'Hide inspector' }).click();
+  await expect(inspector).toHaveCount(0);
+  // Widened again, it docks: it was never closed.
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect(inspector).toBeVisible();
+});
+
 test('auto layout writes a position for every element', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Auto layout' }).click();
@@ -128,6 +163,6 @@ test('the splitter is a hairline with a wider grip, accented while hovered', asy
   await page.mouse.move(s.x + 4, s.y);
   await expect.poll(() => splitter.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(before);
   const width = (await pane.boundingBox())!.width;
-  await drag(page, { x: s.x + 4, y: s.y }, { x: s.x + 104, y: s.y });
-  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(width + 80);
+  await drag(page, { x: s.x + 4, y: s.y }, { x: s.x + 64, y: s.y });
+  await expect.poll(async () => (await pane.boundingBox())!.width).toBeGreaterThan(width + 40);
 });

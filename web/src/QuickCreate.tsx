@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { COMMON_KINDS } from './actions';
 import * as core from './core';
-import { join, shortName } from './EditorDialog';
+import { join, shortName } from './names';
 import { KIND_LABELS, KindIcon } from './icons';
 import type { ElementKind, RelationKind } from './model';
 import { TextInput } from './TextInput';
-import { sequence, type Step } from './textEdits';
+import { refusal, type Step } from './textEdits';
 
 /** A connection dropped on empty canvas: create an element there, connected from `from`. */
 export interface QuickCreateRequest {
@@ -48,15 +48,7 @@ export function QuickCreate({ request, getText, onCreate, onClose }: Props) {
   ], [pkg, kind, name, anchor, from, id, relation]);
 
   // Dry run, so the core's reason (invalid name, already exists) shows before Enter.
-  const error = useMemo(() => {
-    if (!name) return null;
-    try {
-      sequence(getText(), steps);
-      return null;
-    } catch (e) {
-      return e instanceof Error ? e.message : String(e);
-    }
-  }, [name, steps, getText]);
+  const error = useMemo(() => (name ? refusal(getText(), steps) : null), [name, steps, getText]);
 
   // Keep the whole popover on screen: after every render (the error line changes its height)
   // and when the window resizes.

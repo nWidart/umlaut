@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionsFor, connectTargets, hintOf, isEnabled, labelOf, matchesKey, type ActionContext } from './actions';
-import { elementLabel, shortName } from './EditorDialog';
+import { elementLabel, shortName } from './names';
 import { fuzzyMatch } from './fuzzy';
 import { KindIcon, SearchIcon, type IconKind } from './icons';
 import type { Element } from './model';

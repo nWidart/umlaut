@@ -1,4 +1,4 @@
-import { center, dialog, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, menu, node, open, P, paletteOption, segment, source, test } from './helpers';
+import { center, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, inspector, menu, node, open, P, paletteOption, segment, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** `a` and `a.b` only hold `a.b.c`: drawn as one frame labelled `a.b.c`. */
@@ -13,26 +13,28 @@ Bar --> a.b.c.Foo
 
 const tab = (page: Page, pkg: string) => frame(page, pkg).locator('.uml-package-tab');
 const item = (page: Page, text: string | RegExp) => page.locator('.ctx-item', { hasText: text });
+const nameField = (page: Page) => inspector(page).getByLabel('Name', { exact: true });
 
-test('creates an empty package from the canvas menu, drawn where it was asked for', async ({ page }) => {
+test('creates an empty package from the canvas menu, drawn where it was asked for and named in the inspector', async ({ page }) => {
   await open(page);
   const before = await source(page);
   const at = await emptyCanvas(page);
   await page.mouse.click(at.x, at.y, { button: 'right' });
-  await item(page, 'New package…').click();
-  const d = dialog(page);
-  await expect(d.locator('h1')).toHaveText('New package');
-  await expect(d.getByLabel('Name', { exact: true })).toBeFocused();
-  await page.keyboard.type('billing');
-  await d.getByRole('button', { name: 'Create' }).click();
-  await expect(d).toHaveCount(0);
+  await item(page, 'New package').click();
+  await expectSource(page, '@startuml\npackage "newpackage" {\n}\n');
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.type('billing'); // replaces the selected name
+  await page.keyboard.press('Enter');
   await expectSource(page, '@startuml\npackage "billing" {\n}\n', "' @pos billing ");
   await expect(frame(page, 'billing')).toBeVisible();
   await expect(frame(page, 'billing')).toContainText('empty');
   // Created where the menu was opened.
   const box = (await frame(page, 'billing').boundingBox())!;
   expect(Math.abs(box.x + box.width / 2 - at.x)).toBeLessThan(40);
-  await page.keyboard.press('ControlOrMeta+z'); // one undo step
+  // Creating and naming are one undo step each.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, '@startuml\npackage "newpackage" {\n}\n');
+  await page.keyboard.press('ControlOrMeta+z');
   await expect.poll(() => source(page)).toBe(before);
 });
 
@@ -42,13 +44,11 @@ test('wraps the selected classes in a new package', async ({ page }) => {
   await node(page, `${P}.service.VesselService`).click({ modifiers: ['ControlOrMeta'] });
   const h = await header(page, `${P}.service.VesselService`);
   await page.mouse.click(h.x, h.y, { button: 'right' });
-  await item(page, 'Wrap 2 in new package…').click();
-  const d = dialog(page);
-  await expect(d.locator('h1')).toHaveText('New package with 2 classes');
-  await expect(d.locator('.context-line')).toContainText(P); // their common package
-  await d.getByLabel('Name', { exact: true }).fill('identity');
-  await expect(d.locator('.preview pre')).toContainText('entity Vessel');
-  await d.getByRole('button', { name: 'Create' }).click();
+  await item(page, 'Wrap 2 in new package').click();
+  await expect(inspector(page).getByLabel('Parent package')).toHaveValue(P); // their common package
+  await expect(nameField(page)).toBeFocused();
+  await nameField(page).fill('identity');
+  await page.keyboard.press('Enter');
   await expectSource(page, '        package "identity" {\n            class VesselService\n            entity Vessel\n        }\n');
   await expect(node(page, `${P}.identity.Vessel`)).toBeVisible();
   await expect(frame(page, `${P}.identity`)).toBeVisible();
@@ -56,15 +56,17 @@ test('wraps the selected classes in a new package', async ({ page }) => {
 
 test('double-clicking a package tab renames the package and every qualified name', async ({ page }) => {
   await open(page);
+  const before = await source(page);
   await tab(page, `${P}.entity`).dblclick();
-  const d = dialog(page);
-  await expect(d.locator('h1')).toHaveText('Edit package entity');
-  const name = d.getByLabel('Name', { exact: true });
+  const name = nameField(page);
+  await expect(name).toBeFocused();
+  await expect(inspector(page).getByRole('heading')).toHaveText('entity');
   await name.fill('service');
-  await expect(d.getByRole('alert')).toContainText('already exists');
-  await expect(d.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await expect(inspector(page).getByRole('alert')).toContainText('already exists');
+  await page.keyboard.press('Enter');
+  expect(await source(page)).toBe(before);
   await name.fill('model');
-  await d.getByRole('button', { name: 'Save' }).click();
+  await page.keyboard.press('Enter');
   await expectSource(page, '        package "model" { \n');
   await expect(node(page, `${P}.model.Crate`)).toBeVisible();
   await expect(frame(page, `${P}.model`)).toBeVisible();
@@ -74,26 +76,25 @@ test('renames one level of a dotted package name from its tab segment', async ({
   await open(page, DOTTED);
   await expect(tab(page, 'a.b.c')).toHaveText('a.b.c');
   await segment(page, 'a.b').dblclick();
-  const d = dialog(page);
-  await expect(d.locator('h1')).toHaveText('Edit package b');
-  await expect(d.locator('.context-line')).toContainText('in a');
-  await d.getByLabel('Name', { exact: true }).fill('x');
-  await d.getByRole('button', { name: 'Save' }).click();
+  await expect(inspector(page).getByRole('heading')).toHaveText('b');
+  await expect(inspector(page).getByLabel('Parent package')).toHaveValue('a');
+  await nameField(page).fill('x');
+  await page.keyboard.press('Enter');
   await expectSource(page, 'package "a.x.c" {\n', 'Bar --> a.x.c.Foo\n');
   await expect(tab(page, 'a.x.c')).toHaveText('a.x.c');
 });
 
-test('a click selects a package; Enter edits it and Backspace deletes it when empty', async ({ page }) => {
+test('a click selects a package; Enter moves the keyboard to its name and Backspace deletes it when empty', async ({ page }) => {
   await open(page, `@startuml\nclass A\npackage empty {\n}\n' @pos empty 300 40\n@enduml\n`);
   await tab(page, 'empty').click();
   await expect(frame(page, 'empty').locator('.uml-package')).toHaveClass(/selected/);
   await expect(page.locator('.hint-pill')).toContainText('Package empty');
   await page.keyboard.press('Enter');
-  await expect(dialog(page).locator('h1')).toHaveText('Edit package empty');
-  await page.keyboard.press('Escape');
-  await expect(dialog(page)).toHaveCount(0);
+  await expect(nameField(page)).toBeFocused();
+  await expect(nameField(page)).toHaveValue('empty');
+  await page.keyboard.press('Escape'); // leaves the unchanged field
+  await expect(nameField(page)).not.toBeFocused();
   await expect(frame(page, 'empty').locator('.uml-package')).toHaveClass(/selected/); // still selected
-  await page.evaluate(() => new Promise(requestAnimationFrame)); // the app has seen the dialog close
   await page.keyboard.press('Backspace');
   await expectNotInSource(page, 'package empty');
   await expectNotInSource(page, '@pos empty');
@@ -160,17 +161,14 @@ test('dragging a package tab onto another frame moves the package into it; a ref
   expect(await source(page)).not.toContain('@pos');
 });
 
-test('the package dialog moves a package into another one', async ({ page }) => {
+test('the package inspector moves a package into another one', async ({ page }) => {
   await open(page);
-  await tab(page, `${P}.gateway`).dblclick();
-  const d = dialog(page);
-  await d.getByRole('button', { name: 'change' }).click();
-  const parent = d.getByLabel('Parent package', { exact: true });
+  await tab(page, `${P}.gateway`).click();
+  const parent = inspector(page).getByLabel('Parent package', { exact: true });
   await expect(parent.locator('option', { hasText: `${P}.gateway` })).toHaveCount(0); // not into itself
   await parent.selectOption('org.example.harbor');
-  await d.getByRole('button', { name: 'Save' }).click();
-  await expect(d).toHaveCount(0);
   await expect(node(page, 'org.example.harbor.gateway.TerminalManifestService')).toBeVisible();
+  await expect(inspector(page).getByRole('heading')).toHaveText('gateway'); // still selected
 });
 
 test('a class dropped on an empty package moves into it', async ({ page }) => {
@@ -185,11 +183,8 @@ test('a class dropped on an empty package moves into it', async ({ page }) => {
 test('the dock’s Wrap button creates a package inside the selected classes’ package', async ({ page }) => {
   await open(page);
   await node(page, `${P}.repository.CrateRepository`).click();
-  await page.getByRole('button', { name: 'Wrap in new package…' }).click();
-  const d = dialog(page);
-  await expect(d.locator('h1')).toHaveText('New package with 1 class');
-  await expect(d.locator('.context-line')).toContainText(`${P}.repository`);
-  await d.getByRole('button', { name: 'Create' }).click();
+  await page.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'Wrap in new package' }).click();
+  await expect(inspector(page).getByLabel('Parent package')).toHaveValue(`${P}.repository`);
   await expect(node(page, `${P}.repository.newpackage.CrateRepository`)).toBeVisible();
 });
 
@@ -198,7 +193,7 @@ test('the command palette offers the actions on the selected package', async ({ 
   await tab(page, `${P}.entity`).click();
   await page.keyboard.press('ControlOrMeta+k');
   const palette = page.locator('dialog.palette[open]');
-  await expect(paletteOption(page, 'Package', 'Rename or move…')).toContainText('↵');
+  await expect(paletteOption(page, 'Package', 'Rename or move')).toContainText('↵');
   await page.keyboard.type('move package to diagram root');
   await expect(palette.locator('.palette-label').first()).toHaveText('Move package to diagram root');
   await expect(palette.getByRole('option').first().locator('.palette-group')).toHaveText('Package');

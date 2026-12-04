@@ -1,4 +1,4 @@
-import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, nameField, node, open, P, paletteOption, relationKey, source, test } from './helpers';
+import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, nameField, node, open, P, paletteOption, relationKey, source, test, viewSettled, HARBOR } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** Keydowns dispatched together, with no frame in between: `focus` is the focused element. */
@@ -66,6 +66,7 @@ test('arrow keys move the selected class, written at once from the current text,
   await page.getByRole('button', { name: 'Library', exact: true }).click();
   await page.getByRole('button', { name: 'Open Harbor' }).click();
   await page.waitForFunction(() => window.__umlaut?.ready());
+  await viewSettled(page); // the first fit moves the classes
   const a = await header(page, 'A');
   await page.mouse.click(a.x, a.y);
   await page.keyboard.press('ArrowLeft');
@@ -261,7 +262,7 @@ test('dropping a class on a package frame moves its declaration there; a refused
 });
 
 test('dragging from a handle onto another class adds a relation and selects it', async ({ page }) => {
-  await open(page);
+  await open(page, HARBOR, { inspector: false }); // a canvas wide enough for close-up cards
   const fromNode = node(page, `${P}.gateway.TerminalBerthService`);
   await fromNode.hover();
   const handle = fromNode.locator('.react-flow__handle-bottom');
@@ -271,7 +272,7 @@ test('dragging from a handle onto another class adds a relation and selects it',
 });
 
 test('dropping a connection on empty canvas names a new element; Enter or Create adds it and the relation as one undo step, Escape adds nothing; the popover stays on screen', async ({ page }) => {
-  await open(page);
+  await open(page, HARBOR, { inspector: false }); // a canvas wide enough for close-up cards
   const before = await source(page);
   const fromId = `${P}.gateway.TerminalBerthService`;
   const quick = page.getByRole('dialog', { name: 'New element connected from TerminalBerthService' });
@@ -314,7 +315,8 @@ test('dropping a connection on empty canvas names a new element; Enter or Create
   await page.setViewportSize({ width: 1100, height: 700 });
   const corner = await page.evaluate(() => {
     const b = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
-    for (let d = 24; d < 400; d += 8) {
+    // Just past xyflow's auto-pan margin (40px), so the view holds still under the drag.
+    for (let d = 48; d < 400; d += 8) {
       if (document.elementFromPoint(b.right - d, b.bottom - d)?.classList.contains('react-flow__pane')) return { x: b.right - d, y: b.bottom - d };
     }
     throw new Error('no empty corner');
@@ -370,7 +372,7 @@ test('hovering a class fades the edges that do not touch it', async ({ page }) =
 });
 
 test('focus mode fades what is not related to the selection, then what is not within two steps, until it is cleared; F, the toolbar, menu and palette step it', async ({ page }) => {
-  await open(page);
+  await open(page, HARBOR, { inspector: false }); // a canvas wide enough for close-up cards
   const id = `${P}.service.CrateService`;
   const { related, twoSteps, touching } = await page.evaluate((id) => {
     const rels = window.__umlaut.model()!.relations.filter((r) => !r.hidden);
@@ -386,7 +388,8 @@ test('focus mode fades what is not related to the selection, then what is not wi
   const faintNodes = page.locator('.react-flow__node-element.faint');
   const dimmedEdges = page.locator('.react-flow__edge-path.dimmed');
   const hint = page.locator('.hint-pill');
-  const focusButton = page.locator('.selection-toolbar').getByRole('button', { name: 'Focus' });
+  // On the class bar for one class, on the selection's toolbar for several.
+  const focusButton = page.locator('.selection-toolbar, .class-bar').getByRole('button', { name: 'Focus' });
   const selectClass = async () => {
     await header(page, id).then((p) => page.mouse.click(p.x, p.y));
     await page.mouse.move(5, 300); // off the class, which would fade edges as hovered

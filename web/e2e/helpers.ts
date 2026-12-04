@@ -49,7 +49,9 @@ export const SAMPLE_URL = '/#/edit/Harbor.puml';
 
 /** Adds `text` (the harbor diagram by default) to a fresh browser's library as Harbor.puml and
  *  opens it in the editor. */
-export async function openSample(page: Page, text = HARBOR) {
+export async function openSample(page: Page, text = HARBOR, { inspector = true } = {}) {
+  // The inspector takes room from the canvas; tests of the canvas alone can do without it.
+  if (!inspector) await page.addInitScript(() => localStorage.setItem('umlaut.inspector', 'closed'));
   // Creates the library database before the app's scripts run, with the diagram in it, so the
   // editor loads once instead of after a visit to the library page. Writing inside the upgrade
   // means the app's own open waits for it, and later navigations (reloads) leave the database be.
@@ -69,8 +71,8 @@ export async function openSample(page: Page, text = HARBOR) {
 }
 
 /** Opens the app on the harbor diagram, or on `source` when given. */
-export async function open(page: Page, source = HARBOR) {
-  await openSample(page, source);
+export async function open(page: Page, source = HARBOR, options: { inspector?: boolean } = {}) {
+  await openSample(page, source, options);
   // Wait until every element is drawn (laid out, if it has no position).
   await expect
     .poll(() =>
@@ -81,7 +83,12 @@ export async function open(page: Page, source = HARBOR) {
       }),
     )
     .toBe(true);
-  // Layout and fit-to-view settle over a few frames; wait until the view stops moving.
+  // Layout and fit-to-view settle over a few frames.
+  await viewSettled(page);
+}
+
+/** Waits until the view stops moving (a fit or zoom animates). */
+export async function viewSettled(page: Page) {
   let last = '', same = 0;
   await expect
     .poll(async () => {
@@ -108,7 +115,10 @@ export const node = (page: Page, id: string) => page.locator(`.react-flow__node[
 export const frame = (page: Page, pkg: string) => page.locator(`.react-flow__node[data-id="pkg:${pkg}"]`);
 /** The segment of a package tab that stands for `pkg` (a dotted tab names several packages). */
 export const segment = (page: Page, pkg: string) => page.locator(`.uml-package-tab [data-pkg="${pkg}"]`);
-export const dialog = (page: Page) => page.locator('dialog[open]');
+/** The inspector panel (docked or floating, not its rail). */
+export const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
+/** The field editing a class's name in place on the canvas. */
+export const inlineName = (page: Page) => page.locator('.uml-inline-name');
 export const menu = (page: Page) => page.locator('.ctx-menu').first();
 
 /** A command palette option by its group and exact label. Without a query the option sits under
@@ -217,7 +227,9 @@ export async function nameNew(page: Page, name: string) {
   await expect(nameField(page)).toHaveCount(0);
 }
 
-export async function openClassEditor(page: Page, id: string) {
-  await node(page, id).locator('.uml-class').dblclick();
-  await expect(dialog(page)).toBeVisible();
+/** Double-clicks a class beside its name: it is selected, with its name field focused in the inspector. */
+export async function inspectClass(page: Page, id: string) {
+  const h = await header(page, id);
+  await page.mouse.dblclick(h.x, h.y);
+  await expect(inspector(page).getByLabel('Name', { exact: true })).toBeFocused();
 }

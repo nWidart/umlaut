@@ -1,4 +1,4 @@
-import { center, dialog, drag, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, node, open, overlaps, P, relationKey, test } from './helpers';
+import { center, drag, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, inspector, node, open, overlaps, P, relationKey, test, viewSettled } from './helpers';
 
 async function selectEdge(page: import('@playwright/test').Page, from: string, to: string) {
   const key = await relationKey(page, from, to);
@@ -47,7 +47,7 @@ test('number keys change the type of the selected relation, which the toolbar pu
 test('swap reverses the ends', async ({ page }) => {
   await open(page);
   await selectEdge(page, 'CrateRepository', 'CrateService');
-  await page.getByRole('button', { name: 'Swap ends' }).click();
+  await page.locator('.edge-toolbar').getByRole('button', { name: 'Swap ends' }).click();
   await expectSource(page, '            CrateService <-- CrateRepository\n');
 });
 
@@ -58,27 +58,35 @@ test('Backspace deletes the selected relation', async ({ page }) => {
   await expectNotInSource(page, 'CrateRepository <-- CrateService');
 });
 
-test('the relation editor sets type, cardinalities, label and direction; a label gives the sentence its verb', async ({ page }) => {
+test('the relation inspector sets type, cardinalities, label and direction, one undo step each; a label gives the sentence its verb', async ({ page }) => {
   await open(page);
   const key = await relationKey(page, 'CrateRepository', 'CrateService');
   const p = await edgePoint(page, key);
   await page.mouse.dblclick(p.x, p.y);
-  const d = dialog(page);
+  const d = inspector(page);
+  await expect(d.getByLabel('Type', { exact: true })).toBeFocused();
   await expect(d.locator('.meaning')).toHaveText('CrateService navigates to CrateRepository');
   await expect(d.getByLabel('Label', { exact: true })).toHaveCount(0); // on demand only
   await expect(d.getByRole('button', { name: 'Swap ends' }).locator('svg')).toHaveCount(1);
   await expect(d.getByLabel('Type', { exact: true }).locator('option').first()).toContainText('Inheritance');
   await d.getByLabel('Type', { exact: true }).selectOption('composition');
+  await expectSource(page, '            CrateRepository *-- CrateService\n');
   await expect(d.locator('.meaning')).toHaveText('CrateRepository is composed of CrateService');
   await d.getByRole('button', { name: '+ Cardinalities' }).click();
   await page.keyboard.type('1');
-  await d.getByLabel('Cardinality at CrateService').fill('*');
+  await d.getByLabel('Cardinality at CrateService').fill('*'); // the first one is written as it loses focus
   await d.getByRole('button', { name: '+ Label' }).click();
   await page.keyboard.type('owns');
+  await page.keyboard.press('Enter');
   await expect(d.locator('.meaning')).toHaveText('CrateRepository owns CrateService (composition)');
   await d.getByRole('button', { name: '+ Layout direction' }).click();
   await d.locator('.segmented label', { hasText: 'Left' }).click();
-  await d.getByRole('button', { name: 'Save' }).click();
+  await expectSource(page, '            CrateRepository "1" *-left- "*" CrateService : owns\n');
+  for (const step of ['"1" *-- "*" CrateService : owns', '"1" *-- "*" CrateService', '"1" *-- CrateService', '*-- CrateService']) {
+    await page.keyboard.press('ControlOrMeta+z');
+    await expectSource(page, `            CrateRepository ${step}\n`);
+  }
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ControlOrMeta+Shift+z');
   await expectSource(page, '            CrateRepository "1" *-left- "*" CrateService : owns\n');
 
   // The toolbar says it too, class names in bold; a label pointing left reads right to left.
@@ -90,15 +98,15 @@ test('the relation editor sets type, cardinalities, label and direction; a label
   await expect(page.locator(`.react-flow__edge[data-id="${owned}"]`)).toHaveAttribute('aria-label', 'CrateService owns CrateRepository (composition)');
 });
 
-test('a relation declared on the class reads as a sentence and opens the class editor', async ({ page }) => {
+test('a relation declared on the class reads as a sentence and shows the class in the inspector', async ({ page }) => {
   await open(page);
   await selectEdge(page, 'entity.Crate', 'Shipment');
   await expect(page.locator('.edge-sentence')).toHaveText('Crate implements Shipment');
   const p = await edgePoint(page, await relationKey(page, 'entity.Crate', 'Shipment'));
   await page.mouse.dblclick(p.x, p.y);
-  await expect(page.locator('dialog[open] h1')).toHaveText('Edit Crate');
-  await expect(dialog(page).locator('.chip')).toHaveText(['Shipment']);
-  await expect(dialog(page).locator('.chip').getByRole('button', { name: 'Remove Shipment' })).toBeVisible();
+  await expect(inspector(page).getByLabel('Name', { exact: true })).toHaveValue('Crate');
+  await expect(inspector(page).locator('.chip')).toHaveText(['Shipment']);
+  await expect(inspector(page).locator('.chip').getByRole('button', { name: 'Remove Shipment' })).toBeVisible();
 });
 
 test('a note link has no type buttons, ignores number keys and opens its note’s editor from either end', async ({ page }) => {
@@ -114,11 +122,12 @@ test('a note link has no type buttons, ignores number keys and opens its note’
     await expect(page.locator('.edge-sentence')).toHaveCount(0);
     await page.keyboard.press('3');
     await page.keyboard.press('Enter');
-    await expect(dialog(page).locator('h1')).toHaveText('Edit note');
-    await expect(dialog(page).getByLabel('Text', { exact: true })).toHaveValue('Marker Interface');
+    const text = inspector(page).getByLabel('Text', { exact: true });
+    await expect(text).toBeFocused();
+    await expect(text).toHaveValue('Marker Interface');
     await expectSource(page, `            ${from} .. ${to}\n`);
     await page.keyboard.press('Escape');
-    await expect(dialog(page)).toHaveCount(0);
+    await expect(text).not.toBeFocused();
   }
 });
 
@@ -158,6 +167,9 @@ test('the edge toolbar stays inside the canvas, off the classes it connects and 
   const pill = page.locator('.viewport-pill'), dock = page.getByRole('toolbar', { name: 'Create' });
   const controls = page.locator('[data-canvas-control]');
   await expect.poll(async () => (await pill.boundingBox())!.y - (await page.locator('.react-flow').boundingBox())!.y).toBeLessThan(30);
+  // Centred, so the drags below start inside the window wherever the view was left.
+  await page.getByRole('button', { name: 'Fit view', exact: true }).click();
+  await viewSettled(page);
   const wide = await relationKey(page, 'A', 'B');
   p = await edgePoint(page, wide);
   await page.mouse.click(p.x, p.y);

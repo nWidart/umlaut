@@ -213,8 +213,21 @@ fn members_edit_add_and_create_body() {
     );
     assert!(out.contains("entity Vessel {\n                -name: String\n            }\n"));
 
+    // Deleting the only member takes the body with it, unless the body holds more (a comment).
     let out = run(FIXTURE, umlaut_core::set_member(FIXTURE, &terminal, 0, ""));
-    assert!(out.contains("class TerminalBerthService {\n            }"));
+    assert!(out.contains("class TerminalBerthService\n"), "{out}");
+    let commented = FIXTURE.replace(
+        "+getBerthWithCrates(berthNumber): Future<Berth>\n",
+        "+getBerthWithCrates(berthNumber): Future<Berth>\n                ' keep\n",
+    );
+    let out = run(
+        &commented,
+        umlaut_core::set_member(&commented, &terminal, 0, ""),
+    );
+    assert!(
+        out.contains("class TerminalBerthService {\n                ' keep\n            }"),
+        "{out}"
+    );
 }
 
 #[test]

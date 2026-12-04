@@ -92,9 +92,9 @@ test('with a class selected, its actions appear, everyday ones first, and run on
   await openPalette(page);
   // The everyday actions come first; one row per kind and per package after them.
   const classLabels = await palette(page).getByRole('group', { name: 'Class' }).locator('.palette-label').allTextContents();
-  expect(classLabels.slice(0, 8)).toEqual(['Edit…', 'Connect to…', 'Add note…', 'Wrap in new package…', 'Duplicate', 'Copy', 'Show in source', 'Delete']);
-  expect(classLabels.slice(8).filter((l) => !/^(Change kind|Move) to /.test(l))).toEqual([]);
-  await expect(paletteOption(page, 'Class', 'Edit…')).toContainText('↵');
+  expect(classLabels.slice(0, 10)).toEqual(['Rename', 'Edit in inspector', 'Add member', 'Connect to…', 'Add note', 'Wrap in new package', 'Duplicate', 'Copy', 'Show in source', 'Delete']);
+  expect(classLabels.slice(10).filter((l) => !/^(Change kind|Move) to /.test(l))).toEqual([]);
+  await expect(paletteOption(page, 'Class', 'Rename')).toContainText('↵');
   await expect(paletteOption(page, 'Class', 'Delete')).toContainText('⌫');
   // The current kind is not offered.
   await expect(options(page).filter({ hasText: 'Change kind to entity' })).toHaveCount(0);

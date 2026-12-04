@@ -1,0 +1,252 @@
+import { emptyCanvas, expect, nameNew, expectNotInSource, expectSource, header, inlineName, inspectClass, inspector, node, open, P, source, test } from './helpers';
+import type { Page } from '@playwright/test';
+
+/** Selects a class by a click beside its name; the inspector shows it. */
+async function select(page: Page, id: string) {
+  const h = await header(page, id);
+  await page.mouse.click(h.x, h.y);
+  await expect(node(page, id)).toHaveClass(/selected/);
+}
+
+test('a class named on its node gets its kind and members in the inspector, one undo step each', async ({ page }) => {
+  await open(page);
+  const before = await source(page);
+  const at = await emptyCanvas(page);
+  await page.mouse.dblclick(at.x, at.y);
+  await nameNew(page, 'VoyageExporter');
+  await expectSource(page, 'class VoyageExporter\n');
+  const ins = inspector(page);
+  await ins.getByRole('combobox', { name: 'Kind', exact: true }).click();
+  await ins.getByRole('option', { name: 'Interface' }).click();
+  await ins.getByLabel('New member').click();
+  await page.keyboard.type('+export(id: Long): Manifest');
+  await page.keyboard.press('Enter'); // written; the field empties for the next one
+  await page.keyboard.type('+count(): int');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'interface VoyageExporter {\n    +export(id: Long): Manifest\n    +count(): int\n}\n');
+  await expect(node(page, 'VoyageExporter')).toBeVisible();
+  // ⌘Z in a field without a change of its own undoes the diagram, one edit at a time.
+  for (const step of ['interface VoyageExporter {\n    +export(id: Long): Manifest\n}\n', 'interface VoyageExporter\n', 'class VoyageExporter\n']) {
+    await page.keyboard.press('ControlOrMeta+z');
+    await expectSource(page, step);
+  }
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => source(page)).toBe(before);
+});
+
+test('shows only essential fields until more are asked for', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.entity.Vessel`);
+  const ins = inspector(page);
+  await expect(ins.getByLabel('Name', { exact: true })).toHaveValue('Vessel');
+  await expect(ins.getByLabel('Type parameters', { exact: true })).toHaveCount(0);
+  await expect(ins.getByLabel('Extends', { exact: true })).toHaveCount(0);
+  await ins.getByRole('button', { name: '+ Type parameters' }).click();
+  await expect(ins.getByLabel('Type parameters', { exact: true })).toBeFocused();
+  await expect(ins.getByRole('button', { name: '+ Type parameters' })).toHaveCount(0);
+  await ins.getByRole('button', { name: 'Remove type parameters' }).click();
+  await expect(ins.getByLabel('Type parameters', { exact: true })).toHaveCount(0);
+});
+
+test('fields with a value are shown from the start', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.repository.CrateRepository`);
+  await expect(inspector(page).getByLabel('Type parameters', { exact: true })).toHaveValue('Crate');
+});
+
+test('offers to create a missing type named in the type parameters', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.repository.CrateRepository`);
+  const ins = inspector(page);
+  await ins.getByLabel('Type parameters', { exact: true }).fill('Crate, Voyage');
+  await page.keyboard.press('Tab'); // leaving the field writes it
+  await expectSource(page, 'class CrateRepository<Crate, Voyage>');
+  // Type-parameter mentions are fine to leave unresolved, so they start collapsed.
+  await ins.locator('.refs-quiet summary').click();
+  const missing = ins.locator('.ref.missing', { hasText: 'Voyage' });
+  await missing.getByLabel('Kind of Voyage').selectOption('entity');
+  await missing.getByRole('button', { name: 'Create Voyage' }).click();
+  await expectSource(page, '            entity Voyage\n');
+  await expect(node(page, `${P}.repository.Voyage`)).toBeVisible();
+});
+
+test('a refused name shows why under the field and is not written', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.repository.CrateRepository`);
+  const before = await source(page);
+  const name = inspector(page).getByLabel('Name', { exact: true });
+  await name.fill('Crate-Repo');
+  await expect(inspector(page).getByRole('alert')).toContainText('not a valid name');
+  await name.fill('PalletRepository');
+  await expect(inspector(page).getByRole('alert')).toContainText('already exists');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(name).toHaveValue('PalletRepository'); // kept, to fix
+  await expect(inspector(page).getByRole('alert')).toContainText('already exists');
+  expect(await source(page)).toBe(before);
+  await name.fill('CrateStore');
+  await expect(inspector(page).getByRole('alert')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'class CrateStore<Crate>\n');
+});
+
+test('a field is written when it loses focus, Escape drops its change, and each field is one undo step', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.entity.Vessel`);
+  const ins = inspector(page);
+  await ins.getByRole('button', { name: 'change' }).click();
+  await expect(ins.getByLabel('Package', { exact: true })).toBeFocused();
+  await ins.getByLabel('Package', { exact: true }).selectOption(`${P}.repository`);
+  await expectSource(page, 'package "repository" {\n            entity Vessel\n', 'VesselRepository *- Vessel\n');
+  const name = ins.getByLabel('Name', { exact: true });
+  await name.fill('Changed');
+  await page.keyboard.press('Escape');
+  await expect(name).toHaveValue('Vessel');
+  await name.fill('Identity');
+  // Clicking the canvas moves focus away first: the name is written, then the selection clears.
+  const at = await emptyCanvas(page);
+  await page.mouse.click(at.x, at.y);
+  await expectSource(page, 'package "repository" {\n            entity Identity\n', 'VesselRepository *- Identity\n');
+  await expectNotInSource(page, 'Changed');
+  await expect(node(page, `${P}.repository.Identity`)).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, 'package "repository" {\n            entity Vessel\n');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, '            entity Vessel\n        }\n        package "repository" {');
+});
+
+test('edits extends and implements, creating a missing interface', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.entity.Vessel`);
+  const ins = inspector(page);
+  await ins.getByRole('button', { name: '+ Implements' }).click();
+  await page.keyboard.type('Shipment');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'entity Vessel implements Shipment\n');
+  await page.keyboard.type('Auditable');
+  await page.keyboard.press('Enter');
+  const missing = ins.locator('.ref.missing', { hasText: 'Auditable' });
+  await expect(missing).toContainText('Auditable is not in the diagram');
+  await expect(missing.getByLabel('Kind of Auditable')).toHaveValue('interface');
+  await missing.getByRole('button', { name: 'Create Auditable' }).click();
+  await expectSource(page, 'entity Vessel implements Shipment, Auditable\n', 'interface Auditable\n');
+  await expect(missing).toHaveCount(0);
+});
+
+test('members: Enter writes a line, Backspace on an empty line removes it, Alt+arrows reorder, one undo step each', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.gateway.TerminalBerthService`);
+  const ins = inspector(page);
+  const rows = ins.locator('.members li:not(.new-member) input');
+  await ins.getByLabel('New member').click();
+  await page.keyboard.type('-cache: Map');
+  await page.keyboard.press('Enter');
+  await expect(rows).toHaveCount(2);
+  await page.keyboard.press('ArrowUp');
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(rows.first()).toHaveValue('-cache: Map');
+  await expect(rows.first()).toBeFocused();
+  await ins.getByRole('button', { name: 'Visibility of member 1' }).click();
+  await expectSource(page, 'class TerminalBerthService {\n                #cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n            }');
+  await rows.nth(1).fill('');
+  await page.keyboard.press('Backspace');
+  await expectSource(page, 'class TerminalBerthService {\n                #cache: Map\n            }');
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, '                #cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, '                -cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n');
+});
+
+test('library types are mentioned quietly, collapsed', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.gateway.TerminalManifestService`);
+  const quiet = inspector(page).locator('.refs-quiet');
+  await expect(quiet).toContainText('2 types not in the diagram: Future, Manifest');
+  await expect(quiet).not.toHaveAttribute('open', '');
+});
+
+test('Enter on a selected class edits its name in place: Escape cancels, Enter renames in one undo step', async ({ page }) => {
+  await open(page);
+  await select(page, `${P}.entity.Crate`);
+  const before = await source(page);
+  await page.keyboard.press('Enter');
+  const field = node(page, `${P}.entity.Crate`).locator('.uml-inline-name');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Crate');
+  await page.keyboard.type('Box');
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveCount(0);
+  expect(await source(page)).toBe(before);
+
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Box-1');
+  await expect(page.getByRole('alert')).toContainText('not a valid name');
+  await page.keyboard.press('Enter'); // refused: stays open
+  await expect(inlineName(page)).toBeFocused();
+  await inlineName(page).fill('Box');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'entity Box implements Shipment\n');
+  await expect(node(page, `${P}.entity.Box`)).toHaveClass(/selected/);
+  await expect(inspector(page).getByLabel('Name', { exact: true })).toHaveValue('Box');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(() => source(page)).toBe(before);
+});
+
+test('double-clicking a member edits it in place; emptied, it is deleted', async ({ page }) => {
+  await open(page, '@startuml\nclass Carrier {\n    +findByIdWithVoyages(carrierId): Carrier\n    +count(): int\n}\n@enduml\n');
+  await node(page, 'Carrier').locator('.uml-member').first().dblclick();
+  const field = page.getByRole('textbox', { name: 'Member 1', exact: true }).and(page.locator('.uml-inline'));
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('+findByIdWithVoyages(carrierId): Carrier');
+  await page.keyboard.type('+findById(id): Carrier');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'class Carrier {\n    +findById(id): Carrier\n    +count(): int\n}');
+  await node(page, 'Carrier').locator('.uml-member').first().dblclick();
+  await page.keyboard.press('Backspace');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'class Carrier {\n    +count(): int\n}');
+});
+
+test('one selected class shows a bar of its actions; + Member adds members in place until Escape', async ({ page }) => {
+  await open(page);
+  const id = `${P}.entity.Vessel`;
+  const bar = page.getByRole('toolbar', { name: 'Vessel actions' });
+  await expect(bar).toHaveCount(0);
+  await select(page, id);
+  await expect(bar.getByRole('button')).toHaveText(['+ Member', 'Kind', 'Note', 'Wrap', 'Focus', 'Inspect', 'Delete']);
+  await bar.getByRole('button', { name: '+ Member' }).click();
+  const field = page.getByRole('textbox', { name: 'New member', exact: true }).and(page.locator('.uml-inline'));
+  await expect(field).toBeFocused();
+  await expect(bar).toHaveCount(0); // hidden while editing
+  await page.keyboard.type('+name: String');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('+tonnage: int');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'entity Vessel {\n                +name: String\n                +tonnage: int\n            }');
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Inspect' }).click();
+  await expect(inspector(page).getByLabel('Name', { exact: true })).toBeFocused();
+  // Several classes: no bar.
+  await node(page, `${P}.entity.Crate`).click({ modifiers: ['ControlOrMeta'] });
+  await expect(bar).toHaveCount(0);
+});
+
+test('double-clicking a class beside its name moves the keyboard to its inspector; remove buttons there are named icons', async ({ page }) => {
+  await open(page);
+  await inspectClass(page, `${P}.entity.Vessel`);
+  const ins = inspector(page);
+  await expect(ins.getByRole('button', { name: 'Remove member 1' })).toHaveCount(0); // Vessel has no members
+  await ins.getByLabel('New member').fill('+name: String');
+  await page.keyboard.press('Enter');
+  const remove = ins.getByRole('button', { name: 'Remove member 1' });
+  await expect(remove.locator('svg')).toHaveCount(1);
+  await expect(remove).toHaveText('');
+  await ins.getByRole('button', { name: '+ Type parameters' }).click();
+  await expect(ins.getByRole('button', { name: 'Remove type parameters' })).toHaveText('');
+  await remove.click();
+  await expect(ins.getByRole('button', { name: 'Remove member 1' })).toHaveCount(0);
+  await expectSource(page, '            entity Vessel\n');
+});

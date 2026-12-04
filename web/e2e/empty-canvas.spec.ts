@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { dialog, expect, expectSource, header, nameNew, node, openSample, test } from './helpers';
+import { expect, expectSource, header, inspector, nameNew, node, openSample, test } from './helpers';
 
 const EMPTY = '@startuml\n@enduml\n';
 
@@ -11,12 +11,6 @@ async function openText(page: Page, source: string) {
   await openSample(page);
   await page.evaluate((s) => window.__umlaut.setText(s), source);
   await expect.poll(() => page.evaluate(() => window.__umlaut.model()?.elements.length)).toBe(0);
-}
-
-async function create(page: Page, name: string) {
-  await dialog(page).getByLabel('Name', { exact: true }).fill(name);
-  await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(dialog(page)).toHaveCount(0);
 }
 
 test('an empty diagram shows the start prompt', async ({ page }) => {
@@ -45,14 +39,16 @@ for (const [name, keyword] of [['Class', 'class'], ['Interface', 'interface'], [
     await openText(page, EMPTY);
     await button(page, name).focus(); // reachable from the keyboard
     await page.keyboard.press('Enter');
+    await expect(overlay(page)).toHaveCount(0);
     if (keyword === 'package') {
-      await expect(dialog(page).locator('h1')).toHaveText('New package');
-      await create(page, 'Made');
+      // Named in the inspector.
+      await expect(inspector(page).getByLabel('Name', { exact: true })).toBeFocused();
+      await page.keyboard.type('Made');
+      await page.keyboard.press('Enter');
     } else {
-      await nameNew(page, 'Made');
+      await nameNew(page, 'Made'); // named on its node
     }
     await expectSource(page, `${keyword} Made`);
-    await expect(overlay(page)).toHaveCount(0);
   });
 }
 

@@ -100,6 +100,8 @@ export const StarIcon = ({ filled }: { filled: boolean }) => (
 );
 export const UndoIcon = () => <Svg><path d="M5.5 3 2.5 6l3 3" /><path d="M2.5 6h7a4 4 0 0 1 0 8H7" /></Svg>;
 export const RedoIcon = () => <Svg><path d="m10.5 3 3 3-3 3" /><path d="M13.5 6h-7a4 4 0 0 0 0 8H9" /></Svg>;
+/** A panel docked on the right, for the inspector. */
+export const InspectorIcon = () => <Svg><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M9.5 2.5v11M11.25 5.5h.5M11.25 7.5h.5" /></Svg>;
 export const SwapIcon = () => <Svg><path d="M2.5 5.5h11m-3-3 3 3-3 3M13.5 10.5h-11m3-3-3 3 3 3" /></Svg>;
 export const CloseIcon = ({ size = 16 }: { size?: number }) => <Svg size={size}><path d="m4 4 8 8M12 4l-8 8" /></Svg>;
 export const CheckIcon = ({ size = 16 }: { size?: number }) => <Svg size={size}><path d="m3 8.5 3.5 3.5L13 4.5" /></Svg>;

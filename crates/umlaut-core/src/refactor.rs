@@ -683,7 +683,8 @@ fn verify_relation_removed(old: &Model, text: &str) -> Result<(), EditError> {
     Ok(())
 }
 
-/// Replaces member `index` of an element; empty text deletes the member line.
+/// Replaces member `index` of an element; empty text deletes the member line, and the body with
+/// it when that member was all the body held (so adding then deleting a member round-trips).
 pub fn set_member(
     src: &str,
     id: &str,
@@ -704,6 +705,22 @@ pub fn set_member(
         end: member.range.start + current.trim_end().len() as u32,
     };
     let text = text.trim();
+    if text.is_empty() {
+        // The body goes too when that member was all it held.
+        let whole_body = el.members.len() == 1
+            && el
+                .decl
+                .as_ref()
+                .is_some_and(|d| match (d.body_open, d.body_close) {
+                    (Some(open), Some(close)) => {
+                        src[open.end as usize..close.start as usize].trim() == current.trim()
+                    }
+                    _ => false,
+                });
+        if whole_body {
+            return set_members(src, id, &[]);
+        }
+    }
     Ok(if text.is_empty() {
         removal_edits(vec![whole_lines(src, r)])
     } else {
