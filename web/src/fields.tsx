@@ -28,13 +28,21 @@ interface CommitOptions {
   onEnter?(): void;
 }
 
+/** How a field takes its text: one line, one line wrapped in a growing field, or several lines. */
+type CommitMode = 'line' | 'wrap' | 'lines';
+
 /**
  * A field that edits one value of the diagram in place: the change is written when the field
  * loses focus or on Enter (⌘↵ in a multi-line field), as one undoable edit. Escape drops the
  * change. While it holds no change, ⌘Z and ⇧⌘Z undo and redo the diagram, as on the canvas.
  * A change the core refuses stays in the field with the reason under it.
  */
-function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>({ value, steps, select, onEnter }: CommitOptions, multiline: boolean) {
+function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>(
+  { value, steps, select, onEnter }: CommitOptions,
+  mode: CommitMode,
+  /** The caller's keys, run first; preventing the default skips the field's own. */
+  before?: (e: KeyboardEvent<E>) => void,
+) {
   const app = useFieldApp();
   const id = useId();
   // The change, with the value it started from: once the diagram's value changes under it (an
@@ -59,6 +67,8 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>({ value, st
   };
 
   const onKeyDown = (e: KeyboardEvent<E>) => {
+    before?.(e);
+    if (e.defaultPrevented) return;
     if (e.key === 'Escape') {
       if (dirty) {
         e.preventDefault();
@@ -66,7 +76,7 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>({ value, st
       } else {
         e.currentTarget.blur();
       }
-    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && (!multiline || e.metaKey || e.ctrlKey)) {
+    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && (mode !== 'lines' || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       if (save()) onEnter?.();
     } else if (!dirty) {
@@ -89,7 +99,8 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>({ value, st
       'aria-describedby': message ? `${id}-error` : undefined,
       onChange: (e: { target: { value: string } }) => {
         setRefused(null);
-        setEdit({ base: value, text: e.target.value });
+        // A wrapped line stays one line: breaks typed or pasted become spaces.
+        setEdit({ base: value, text: mode === 'wrap' ? e.target.value.replace(/\r?\n/g, ' ') : e.target.value });
       },
       onKeyDown,
       onBlur: () => void save(),
@@ -100,17 +111,47 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>({ value, st
 /** A one-line field written to the diagram on blur or Enter (see useCommit). `onKeyDown` runs
  *  first; preventing the default skips the field's own keys. */
 export function CommitInput({ value, steps, select, onEnter, onKeyDown, ...rest }: Omit<ComponentProps<'input'>, 'value' | 'onChange' | 'select'> & CommitOptions) {
-  const { error, props } = useCommit<HTMLInputElement>({ value, steps, select, onEnter }, false);
+  const { error, props } = useCommit<HTMLInputElement>({ value, steps, select, onEnter }, 'line', onKeyDown);
   return (
     <>
-      <TextInput
-        {...rest}
-        {...props}
-        onKeyDown={(e) => {
-          onKeyDown?.(e);
-          if (!e.defaultPrevented) props.onKeyDown(e);
-        }}
-      />
+      <TextInput {...rest} {...props} />
+      {error}
+    </>
+  );
+}
+
+const FIELD_SIZING = CSS.supports('field-sizing', 'content');
+
+/** Fits a textarea's height to its text, in browsers without `field-sizing: content`. */
+function fitHeight(el: HTMLTextAreaElement) {
+  el.style.height = 'auto';
+  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+}
+
+/** A one-line value in a soft-wrapping field that grows with its text, so long values stay
+ *  readable in a narrow column. Keys as in CommitInput. */
+export function CommitWrapInput({ value, steps, select, onEnter, onKeyDown, ...rest }: Omit<ComponentProps<'textarea'>, 'value' | 'onChange' | 'select'> & CommitOptions) {
+  const { error, props } = useCommit<HTMLTextAreaElement>({ value, steps, select, onEnter }, 'wrap', onKeyDown);
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (!FIELD_SIZING && ref.current) fitHeight(ref.current);
+  }, [props.value]);
+  useEffect(() => {
+    const el = ref.current;
+    if (FIELD_SIZING || !el) return;
+    // Refit on a new width only: the fit itself changes the height.
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fitHeight(el);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <>
+      <TextArea ref={ref} rows={1} {...rest} {...props} />
       {error}
     </>
   );
@@ -118,7 +159,7 @@ export function CommitInput({ value, steps, select, onEnter, onKeyDown, ...rest 
 
 /** A multi-line field written to the diagram on blur or ⌘↵ (see useCommit). */
 export function CommitTextArea({ value, steps, select, ...rest }: Omit<ComponentProps<'textarea'>, 'value' | 'onChange' | 'select'> & CommitOptions) {
-  const { error, props } = useCommit<HTMLTextAreaElement>({ value, steps, select }, true);
+  const { error, props } = useCommit<HTMLTextAreaElement>({ value, steps, select }, 'lines');
   return (
     <>
       <TextArea {...rest} {...props} />
@@ -312,7 +353,8 @@ export function ChipInput({ id, values, onChange, suggestions, placeholder }: {
   );
 }
 
-/** An element kind: a select-only combobox listing each kind with its icon. */
+/** An element kind: a select-only combobox listing each kind with its icon. The button shows
+ *  only the icon, leaving the row to the field beside it; its name says the kind. */
 export function KindPicker({ value, onChange }: { value: ElementKind; onChange(kind: ElementKind): void }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -320,6 +362,7 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const current = Math.max(0, ELEMENT_KINDS.findIndex(([k]) => k === value));
+  const name = `Kind: ${ELEMENT_KINDS[current][1]}`;
 
   // The list is a popover, in the top layer, placed under the button.
   useLayoutEffect(() => {
@@ -377,7 +420,8 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
         type="button"
         className="kind-picker"
         role="combobox"
-        aria-label="Kind"
+        aria-label={name}
+        title={name}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={`${id}-list`}
@@ -388,7 +432,6 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
         onBlur={() => setOpen(false)}
       >
         <KindIcon kind={value} size={18} />
-        <span>{ELEMENT_KINDS[current][1]}</span>
         <Chevron open />
       </button>
       <ul ref={list} id={`${id}-list`} className="kind-list" role="listbox" aria-label="Kinds" popover="manual">

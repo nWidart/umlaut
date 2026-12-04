@@ -510,11 +510,14 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .affix + .field-error, .affix .field-error { margin-top: 4px; }
 
 .members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.members li { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.members li input { flex: 1; width: auto !important; }
+.members li { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
+/* One line that wraps and grows with its text (see CommitWrapInput). */
+.inspector .members li textarea {
+  flex: 1; width: auto; height: auto; min-height: 30px; padding: 5px 8px; line-height: 18px; resize: none; overflow: hidden; overflow-wrap: anywhere; field-sizing: content;
+}
 .members li .field-error { flex-basis: 100%; }
-.members .new-member input { border-style: dashed; background: none; }
-.members .new-member input:focus { border-style: solid; background: var(--bg-chrome); }
+.members .new-member textarea { border-style: dashed; background: none; }
+.members .new-member textarea:focus { border-style: solid; background: var(--bg-chrome); }
 .members .vis { flex: none; width: 26px; height: 30px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--surface-sunken); font-family: var(--mono); color: var(--text-secondary); }
 .members .remove { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 30px; border: 0; background: none; color: var(--text-secondary); border-radius: 6px; }
 .members .remove:hover { background: var(--danger-soft); color: var(--danger-text); }
@@ -549,11 +552,11 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .inspector .segmented label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Progressive disclosure */
-.name-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.name-row { display: flex; flex-wrap: wrap; gap: 4px; }
 .name-row input { flex: 1; width: auto !important; }
 .name-row .field-error { flex-basis: 100%; }
 .kind-picker {
-  flex: none; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 6px;
+  flex: none; display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px 0 5px;
   border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary);
 }
 .kind-picker:focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
@@ -566,10 +569,11 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .kind-list li.active { background: var(--accent-soft); }
 .kind-list li[aria-selected='true'] { font-weight: 600; }
 .context-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
-.context-line code { color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inspector .context-line select { height: 26px; font-size: 12px; flex: 1; }
-button.link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 12px; cursor: pointer; }
-button.link:hover { text-decoration: underline; }
+/* The whole package, wrapped anywhere: its last segments say the most. */
+.package-trigger { min-width: 0; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.package-trigger code { color: var(--text-primary); }
+.package-trigger:hover code { color: var(--accent); text-decoration: underline; }
 .section-head { display: flex; align-items: center; justify-content: space-between; }
 .section-remove { display: inline-flex; align-items: center; border: 0; background: none; color: var(--text-secondary); padding: 3px; border-radius: 4px; }
 .section-remove:hover { background: var(--danger-soft); color: var(--danger-text); }

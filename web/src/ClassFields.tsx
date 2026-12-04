@@ -1,7 +1,8 @@
+import { flushSync } from 'react-dom';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import * as core from './core';
 import {
-  ActionButtons, AddOptions, ChipInput, CommitInput, KindPicker, PackageOptions, Section, TypeRefs, useApply, useSections, type FieldsProps, type RefItem,
+  ActionButtons, AddOptions, ChipInput, CommitInput, CommitWrapInput, KindPicker, PackageOptions, Section, TypeRefs, useApply, useSections, type FieldsProps, type RefItem,
 } from './fields';
 import { CloseIcon } from './icons';
 import { placed, type Place } from './geometry';
@@ -50,7 +51,7 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
   // Members. Row `i` of the list; `texts.length` is the new-member row.
   const texts = el.members.map((m) => m.text);
   const list = useRef<HTMLOListElement>(null);
-  const row = (i: number) => list.current?.querySelector<HTMLInputElement>(i < texts.length ? `[data-row="${i}"]` : '[data-inspect="new-member"]');
+  const row = (i: number) => list.current?.querySelector<HTMLTextAreaElement>(i < texts.length ? `[data-row="${i}"]` : '[data-inspect="new-member"]');
   /** A row to focus once the list is rendered again (after an edit). */
   const focusRow = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -64,7 +65,16 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
     apply(Array.isArray(steps) ? steps : [steps]);
   };
 
-  const memberKeys = (e: KeyboardEvent<HTMLInputElement>, i: number) => {
+  /** Up from the start of row `i` or down from its end goes to the next row (moving within a
+   *  wrapped row otherwise). */
+  const jump = (e: KeyboardEvent<HTMLTextAreaElement>, i: number) => {
+    const { selectionStart: start, selectionEnd: end, value } = e.currentTarget;
+    const up = e.key === 'ArrowUp';
+    if (e.shiftKey || (up ? end !== 0 || i === 0 : start !== value.length)) return;
+    e.preventDefault();
+    row(i + (up ? -1 : 1))?.focus();
+  };
+  const memberKeys = (e: KeyboardEvent<HTMLTextAreaElement>, i: number) => {
     if (e.key === 'Backspace' && e.currentTarget.value === '') {
       e.preventDefault();
       write(setMember(i, ''), Math.max(0, i - 1));
@@ -72,13 +82,12 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
       e.preventDefault();
       const j = i + (e.key === 'ArrowUp' ? -1 : 1);
       if (j >= 0 && j < texts.length) write([setMember(i, texts[j]), setMember(j, texts[i])], j);
-    } else if ((e.key === 'ArrowUp' && i > 0) || e.key === 'ArrowDown') {
-      e.preventDefault();
-      row(i + (e.key === 'ArrowUp' ? -1 : 1))?.focus();
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      jump(e, i);
     }
   };
   /** Several pasted lines become members after row `after` (-1: at the end), in one edit. */
-  const memberPaste = (e: ClipboardEvent<HTMLInputElement>, after: number) => {
+  const memberPaste = (e: ClipboardEvent<HTMLTextAreaElement>, after: number) => {
     const lines = pastedLines(e);
     if (!lines) return;
     e.preventDefault();
@@ -140,6 +149,7 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
     if (apply(steps) && written) setPendingSupers(null);
   };
 
+  const packageButton = useRef<HTMLButtonElement>(null);
   const kindName = el.kind === 'enum' ? 'value' : 'member';
 
   if (!el.declared) {
@@ -165,6 +175,7 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
             id={`${id}-name`}
             data-inspect="name"
             className="mono"
+            title={el.name}
             value={el.name}
             spellCheck={false}
             steps={(name) => [(t) => core.renameElement(t, el.id, name.trim())]}
@@ -177,6 +188,13 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
               aria-label="Package"
               data-section="package"
               value={el.package ?? ''}
+              onBlur={() => sections.hide('package')}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return;
+                e.preventDefault();
+                flushSync(() => sections.hide('package'));
+                packageButton.current?.focus();
+              }}
               onChange={(e) => {
                 const target = e.target.value || null;
                 // The app's move also places the class inside the new package's frame.
@@ -186,10 +204,9 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
               <PackageOptions packages={model.packages} />
             </select>
           ) : (
-            <>
+            <button ref={packageButton} type="button" className="package-trigger" title="Change package" onClick={() => sections.show('package')}>
               in <code>{el.package ?? '(diagram root)'}</code>
-              <button type="button" className="link" onClick={() => sections.show('package')}>change</button>
-            </>
+            </button>
           )}
         </div>
       </div>
@@ -205,7 +222,7 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
                   {visibilityOf(text) || '·'}
                 </button>
               )}
-              <CommitInput
+              <CommitWrapInput
                 data-row={i}
                 className="mono"
                 aria-label={`${el.kind === 'enum' ? 'Value' : 'Member'} ${i + 1}`}
@@ -222,20 +239,15 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
             </li>
           ))}
           <li className="new-member">
-            <CommitInput
+            <CommitWrapInput
               data-inspect="new-member"
               className="mono"
               aria-label={`New ${kindName}`}
               value=""
-              placeholder={el.kind === 'enum' ? '+ Add value' : '+ Add member: +name: Type'}
+              placeholder={el.kind === 'enum' ? '+ Add value' : '+ Add member'}
               spellCheck={false}
               steps={(t) => (t.trim() ? [(x) => core.addMember(x, el.id, t)] : [])}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowUp' && texts.length) {
-                  e.preventDefault();
-                  row(texts.length - 1)?.focus();
-                }
-              }}
+              onKeyDown={(e) => { if (e.key === 'ArrowUp') jump(e, texts.length); }}
               onPaste={(e) => memberPaste(e, -1)}
             />
           </li>

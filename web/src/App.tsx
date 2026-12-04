@@ -1423,8 +1423,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   onKey.current = (e) => {
     if (menu || palette || quick) return false;
     // In the inspector and the class bar, plain keys belong to their controls (Enter on a button,
-    // letters in a select, ⌫ in a field); only ⌘ / Ctrl shortcuts reach the canvas.
-    if ((e.target as HTMLElement).closest?.('.inspector, .class-bar') && !(e.metaKey || e.ctrlKey)) return false;
+    // letters in a select, ⌫ in a field); only ⌘ / Ctrl shortcuts reach the canvas. The event's
+    // path, not its target: a control may remove itself on the key (Escape closing a select).
+    const inPanel = e.composedPath().some((n) => n instanceof Element && n.matches('.inspector, .class-bar'));
+    if (inPanel && !(e.metaKey || e.ctrlKey)) return false;
     const c = contextFor.current();
     const action = actionForKey(e, c, isTyping(e.target));
     if (!action) return false;
