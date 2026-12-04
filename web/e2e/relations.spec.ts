@@ -26,9 +26,22 @@ test('every relation button shows a preview and its number key, names its syntax
   await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveAccessibleName('Directed association (<--) · 7');
 });
 
-test('number keys change the type of the selected relation, which the toolbar puts in a sentence', async ({ page }) => {
+test('hovering a relation highlights it and names it; number keys change the type of the selected one, which the toolbar puts in a sentence', async ({ page }) => {
   await open(page);
+  // Hovering highlights the edge and shows its sentence until it is selected.
+  const key = await relationKey(page, 'CrateRepository', 'CrateService');
+  const path = page.locator(`.react-flow__edge[data-id="${key}"] path.react-flow__edge-path`);
+  const tooltip = page.locator('.edge-tooltip');
+  await expect(path).toHaveCSS('stroke-width', '1.25px');
+  const p = await edgePoint(page, key);
+  await page.mouse.move(p.x, p.y);
+  await expect(tooltip).toHaveText('CrateService navigates to CrateRepository');
+  await expect(path).toHaveCSS('stroke-width', '1.75px');
+  await page.mouse.move(5, 5);
+  await expect(tooltip).toHaveCount(0);
+  await expect(path).toHaveCSS('stroke-width', '1.25px');
   await selectEdge(page, 'CrateRepository', 'CrateService');
+  await expect(tooltip).toHaveCount(0);
   const sentence = page.locator('.edge-sentence');
   await expect(sentence).toHaveText('CrateService navigates to CrateRepository');
   // The whole of an aggregation comes first, wherever its diamond is written.

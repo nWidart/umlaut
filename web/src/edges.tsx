@@ -144,6 +144,26 @@ function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: numbe
   return { x: pick.x, y: Math.min(Math.max(pick.y, MARGIN), Math.max(MARGIN, canvas.h - h - MARGIN)) };
 }
 
+/** The sentence with class names in bold, shared by the toolbar and the hover tooltip. */
+function SentenceText({ sentence }: { sentence: Sentence }) {
+  return (
+    <p className="edge-sentence">
+      <strong>{sentence.subject}</strong> {sentence.verb} <strong>{sentence.object}</strong>
+      {sentence.kind && <span className="edge-sentence-kind"> ({sentence.kind})</span>}
+    </p>
+  );
+}
+
+/** The sentence above the middle of a hovered edge; counter-scaled so it stays readable at any zoom. */
+function EdgeTooltip({ sentence, at }: { sentence: Sentence; at: Pt }) {
+  const zoom = useStore((s) => s.transform[2]);
+  return (
+    <div className="edge-tooltip" role="tooltip" style={{ transform: `translate(${at.x}px, ${at.y}px) scale(${1 / zoom}) translate(-50%, calc(-100% - ${GAP}px))` }}>
+      <SentenceText sentence={sentence} />
+    </div>
+  );
+}
+
 /** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
 function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sentence; at: Pt; ends: [string, string] }) {
   const { setRelationKind, deleteRelation, openRelationEditor, swapRelation } = useInteraction();
@@ -190,12 +210,7 @@ function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sen
       style={{ transform: `translate(${(p.x - tx) / zoom}px, ${(p.y - ty) / zoom}px) scale(${1 / zoom})` }}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {!note && (
-        <p className="edge-sentence">
-          <strong>{sentence.subject}</strong> {sentence.verb} <strong>{sentence.object}</strong>
-          {sentence.kind && <span className="edge-sentence-kind"> ({sentence.kind})</span>}
-        </p>
-      )}
+      {!note && <SentenceText sentence={sentence} />}
       <div className="edge-toolbar-row">
         {rel.editable ? (
           EDITABLE_KINDS.map((k, i) => {
@@ -252,8 +267,11 @@ export function nearEnd(p: Pt, q: Pt): Pt {
 
 export function RelationEdgeView({ id, source, target, data, selected }: EdgeProps<RelationEdge>) {
   if (!data || data.route.length < 2) return null;
-  const { rel, route, highlight, sentence } = data;
-  const dimmed = data.dimmed && !selected;
+  const { rel, route, sentence } = data;
+  const [hovered, setHovered] = useState(false);
+  const highlight = data.highlight || hovered;
+  const dimmed = data.dimmed && !selected && !hovered;
+  const tooltip = hovered && !selected && !isNoteLink(rel);
   const n = route.length;
   const label = (text: string, p: Pt, cls: string) => (
     <div className={`uml-edge-label ${cls}${dimmed ? ' dimmed' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)` }}>
@@ -263,6 +281,8 @@ export function RelationEdgeView({ id, source, target, data, selected }: EdgePro
   const active = selected || highlight;
   return (
     <>
+      {/* Hovering the edge (or its wider hit area) highlights it and, unless selected, names it. */}
+      <g onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
       <BaseEdge
         id={id}
         path={roundedPath(route)}
@@ -278,9 +298,11 @@ export function RelationEdgeView({ id, source, target, data, selected }: EdgePro
           strokeWidth: selected ? 2 : highlight ? 1.75 : 1.25,
         }}
       />
-      {(rel.label || rel.fromCard || rel.toCard || selected) && (
+      </g>
+      {(rel.label || rel.fromCard || rel.toCard || selected || tooltip) && (
         <EdgeLabelRenderer>
           {selected && <EdgeToolbar rel={rel} sentence={sentence} at={midpoint(route)} ends={[source, target]} />}
+          {tooltip && <EdgeTooltip sentence={sentence} at={midpoint(route)} />}
           {rel.label && label(rel.label, midpoint(route), 'main')}
           {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'cardinality')}
           {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'cardinality')}
