@@ -278,7 +278,7 @@ test('the minimap button shows the minimap, and the choice survives a reload', a
   }
 });
 
-test('zoomed out below 50%, cards show only their names at a fixed size on screen, never overlapping (hover shows a hidden one); boxes and routes stay', async ({ page }) => {
+test('zoomed out below 50%, cards show only their names at a fixed size on screen, and no name or package tab overlaps another (hover shows a hidden name); boxes and routes stay', async ({ page }) => {
   await open(page, readFileSync(new URL('../../fixtures/demos/vertical-farm.puml', import.meta.url), 'utf8'));
   const id = 'farm.verdant.domain.model.GrowTray';
   const members = node(page, id).locator('.uml-members').first();
@@ -305,8 +305,10 @@ test('zoomed out below 50%, cards show only their names at a fixed size on scree
   // Names that would overlap a more connected one are hidden, shown again on hover.
   const hiddenNames = () => page.evaluate(() => [...document.querySelectorAll('.uml-name')].filter((e) => getComputedStyle(e).visibility === 'hidden').length);
   await expect.poll(hiddenNames).toBeGreaterThan(0);
+  // Package tabs count too: names give way to them.
   const overlaps = () => page.evaluate(() => {
-    const boxes = [...document.querySelectorAll('.uml-name')].filter((e) => getComputedStyle(e).visibility === 'visible').map((e) => e.getBoundingClientRect());
+    const shown = (e: Element) => getComputedStyle(e).visibility === 'visible' && getComputedStyle(e).opacity !== '0';
+    const boxes = [...document.querySelectorAll('.uml-package-tab, .uml-name')].filter(shown).map((e) => e.getBoundingClientRect());
     return boxes.filter((a, i) => boxes.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length;
   });
   await expect.poll(overlaps).toBe(0);
