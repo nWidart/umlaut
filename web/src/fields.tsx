@@ -353,16 +353,31 @@ export function ChipInput({ id, values, onChange, suggestions, placeholder }: {
   );
 }
 
-/** An element kind: a select-only combobox listing each kind with its icon. The button shows
- *  only the icon, leaving the row to the field beside it; its name says the kind. */
-export function KindPicker({ value, onChange }: { value: ElementKind; onChange(kind: ElementKind): void }) {
+/** One choice of a Picker: its value, its name in the list, and what shows it. */
+export interface PickerOption<T> {
+  value: T;
+  label: string;
+  icon: ReactNode;
+}
+
+/** A select-only combobox listing each option with its icon. The button shows only the
+ *  current option's icon, leaving the row to the field beside it; its name says the option. */
+export function Picker<T>({ value, options, name, listName, onChange }: {
+  value: T;
+  options: PickerOption<T>[];
+  /** What is picked: the button's name and tooltip, followed by the current option. */
+  name: string;
+  /** The list's accessible name. */
+  listName: string;
+  onChange(value: T): void;
+}) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const current = Math.max(0, ELEMENT_KINDS.findIndex(([k]) => k === value));
-  const name = `Kind: ${ELEMENT_KINDS[current][1]}`;
+  const current = Math.max(0, options.findIndex((o) => o.value === value));
+  const label = `${name}: ${options[current].label}`;
 
   // The list is a popover, in the top layer, placed under the button.
   useLayoutEffect(() => {
@@ -389,7 +404,7 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
   };
   const pick = (i: number) => {
     setOpen(false);
-    if (ELEMENT_KINDS[i][0] !== value) onChange(ELEMENT_KINDS[i][0]);
+    if (options[i].value !== value) onChange(options[i].value);
   };
   const keys = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (!open) {
@@ -399,7 +414,7 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
       }
       return;
     }
-    const last = ELEMENT_KINDS.length - 1;
+    const last = options.length - 1;
     const moves: Record<string, number> = { ArrowDown: Math.min(active + 1, last), ArrowUp: Math.max(active - 1, 0), Home: 0, End: last };
     if (e.key in moves) {
       e.preventDefault();
@@ -418,10 +433,10 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
       <button
         ref={button}
         type="button"
-        className="kind-picker"
+        className="picker"
         role="combobox"
-        aria-label={name}
-        title={name}
+        aria-label={label}
+        title={label}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={`${id}-list`}
@@ -431,29 +446,36 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
         onKeyDown={keys}
         onBlur={() => setOpen(false)}
       >
-        <KindIcon kind={value} size={18} />
+        {options[current].icon}
         <Chevron open />
       </button>
-      <ul ref={list} id={`${id}-list`} className="kind-list" role="listbox" aria-label="Kinds" popover="manual">
-        {ELEMENT_KINDS.map(([k, label], i) => (
+      <ul ref={list} id={`${id}-list`} className="picker-list" role="listbox" aria-label={listName} popover="manual">
+        {options.map((o, i) => (
           <li
-            key={k}
+            key={o.label}
             id={`${id}-${i}`}
             data-index={i}
             role="option"
-            aria-selected={k === value}
+            aria-selected={o.value === value}
             className={i === active ? 'active' : undefined}
             onPointerMove={() => i !== active && setActive(i)}
             onMouseDown={(e) => e.preventDefault()} // keeps focus on the button
             onClick={() => pick(i)}
           >
-            <KindIcon kind={k} size={18} />
-            {label}
+            {o.icon}
+            {o.label}
           </li>
         ))}
       </ul>
     </>
   );
+}
+
+const KIND_OPTIONS: PickerOption<ElementKind>[] = ELEMENT_KINDS.map(([value, label]) => ({ value, label, icon: <KindIcon kind={value} size={18} /> }));
+
+/** An element kind, picked from a list of every kind. */
+export function KindPicker({ value, onChange }: { value: ElementKind; onChange(kind: ElementKind): void }) {
+  return <Picker value={value} options={KIND_OPTIONS} name="Kind" listName="Kinds" onChange={onChange} />;
 }
 
 /** A button running a registry action, as its menu item would: disabled when it does not apply,

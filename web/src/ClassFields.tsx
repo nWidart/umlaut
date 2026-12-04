@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import * as core from './core';
 import {
-  ActionButtons, AddOptions, ChipInput, CommitInput, CommitWrapInput, KindPicker, PackageOptions, Section, TypeRefs, useApply, useSections, type FieldsProps, type RefItem,
+  ActionButtons, AddOptions, ChipInput, CommitInput, CommitWrapInput, KindPicker, PackageOptions, Picker, Section, TypeRefs, useApply, useSections, type FieldsProps, type RefItem,
 } from './fields';
 import { CloseIcon } from './icons';
 import { placed, type Place } from './geometry';
@@ -11,8 +11,12 @@ import { VISIBILITY, join, shortName, visibilityOf } from './names';
 import type { Step } from './textEdits';
 
 type Supers = { extends: string[]; implements: string[] };
-/** The visibility button's cycle: each marker, then none. */
-const CYCLE = [...Object.keys(VISIBILITY), ''];
+/** A member's visibility: each marker, then none. */
+const VISIBILITY_OPTIONS = [...Object.entries(VISIBILITY), ['', 'none'] as const].map(([value, label]) => ({
+  value,
+  label,
+  icon: <span className={`vis-mark vis-${label}`} aria-hidden>{value || '·'}</span>,
+}));
 
 const splitList = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -93,9 +97,16 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
     e.preventDefault();
     write(lines.map((line, k): Step => (t) => core.addMember(t, el.id, line, after < 0 ? undefined : after + k)), texts.length + lines.length);
   };
-  const cycleVisibility = (i: number) => {
-    const text = texts[i], current = visibilityOf(text);
-    write(setMember(i, CYCLE[(CYCLE.indexOf(current) + 1) % CYCLE.length] + text.slice(current.length)));
+  const setVisibility = (i: number, marker: string) => {
+    const text = texts[i];
+    write(setMember(i, marker + text.slice(visibilityOf(text).length)));
+  };
+  /** A member row shows its text without the marker its visibility picker shows. */
+  const marker = (i: number) => (el.kind === 'enum' ? '' : visibilityOf(texts[i]));
+  /** Row `i` written as `typed`: a marker typed there replaces the picker's, else the picker's stays. */
+  const memberText = (i: number, typed: string) => {
+    const text = typed.trim();
+    return !text || visibilityOf(text) ? text : marker(i) + text;
   };
 
   // Type names the class mentions, and how they resolve.
@@ -215,29 +226,36 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
       <div className="field members-field">
         <span className="label">{el.kind === 'enum' ? 'Values' : 'Members'}</span>
         <ol className="members" ref={list}>
-          {texts.map((text, i) => (
-            <li key={i}>
-              {el.kind !== 'enum' && (
-                <button type="button" className="vis" title="Visibility: + public, - private, # protected, ~ package" aria-label={`Visibility of member ${i + 1}`} onClick={() => cycleVisibility(i)}>
-                  {visibilityOf(text) || '·'}
+          {texts.map((text, i) => {
+            const mark = marker(i);
+            return (
+              <li key={i}>
+                {el.kind !== 'enum' && (
+                  <Picker
+                    value={mark}
+                    options={VISIBILITY_OPTIONS}
+                    name={`Visibility of member ${i + 1}`}
+                    listName="Visibilities"
+                    onChange={(v) => setVisibility(i, v)}
+                  />
+                )}
+                <CommitWrapInput
+                  data-row={i}
+                  className="mono"
+                  aria-label={`${el.kind === 'enum' ? 'Value' : 'Member'} ${i + 1}`}
+                  value={text.slice(mark.length)}
+                  spellCheck={false}
+                  steps={(t) => [setMember(i, memberText(i, t))]}
+                  onEnter={() => row(i + 1)?.focus()}
+                  onKeyDown={(e) => memberKeys(e, i)}
+                  onPaste={(e) => memberPaste(e, i)}
+                />
+                <button type="button" className="remove" aria-label={`Remove ${kindName} ${i + 1}`} onClick={() => write(setMember(i, ''))}>
+                  <CloseIcon size={14} />
                 </button>
-              )}
-              <CommitWrapInput
-                data-row={i}
-                className="mono"
-                aria-label={`${el.kind === 'enum' ? 'Value' : 'Member'} ${i + 1}`}
-                value={text}
-                spellCheck={false}
-                steps={(t) => [setMember(i, t.trim())]}
-                onEnter={() => row(i + 1)?.focus()}
-                onKeyDown={(e) => memberKeys(e, i)}
-                onPaste={(e) => memberPaste(e, i)}
-              />
-              <button type="button" className="remove" aria-label={`Remove ${kindName} ${i + 1}`} onClick={() => write(setMember(i, ''))}>
-                <CloseIcon size={14} />
-              </button>
-            </li>
-          ))}
+              </li>
+            );
+          })}
           <li className="new-member">
             <CommitWrapInput
               data-inspect="new-member"

@@ -158,7 +158,7 @@ test('long package and type names fit the inspector: nothing overflows its right
   expect(overflowing).toEqual([]);
 });
 
-test('members: Enter writes a line, Backspace on an empty line removes it, Alt+arrows reorder, one undo step each, long lines wrap', async ({ page }) => {
+test('members: Enter writes a line, Backspace on an empty line removes it, Alt+arrows reorder, one undo step each, a row hides the marker its picker shows, long lines wrap', async ({ page }) => {
   await open(page);
   await select(page, `${P}.gateway.TerminalBerthService`);
   const ins = inspector(page);
@@ -170,9 +170,10 @@ test('members: Enter writes a line, Backspace on an empty line removes it, Alt+a
   await page.keyboard.press('ArrowUp');
   await expect(rows.nth(1)).toBeFocused();
   await page.keyboard.press('Alt+ArrowUp');
-  await expect(rows.first()).toHaveValue('-cache: Map');
+  await expect(rows.first()).toHaveValue('cache: Map');
   await expect(rows.first()).toBeFocused();
-  await ins.getByRole('button', { name: 'Visibility of member 1' }).click();
+  await ins.getByRole('combobox', { name: 'Visibility of member 1: private' }).click();
+  await ins.getByRole('option', { name: 'protected' }).click();
   await expectSource(page, 'class TerminalBerthService {\n                #cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n            }');
   await rows.nth(1).fill('');
   await page.keyboard.press('Backspace');
@@ -183,12 +184,18 @@ test('members: Enter writes a line, Backspace on an empty line removes it, Alt+a
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, '                -cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n');
 
-  // A long member wraps and its field grows to show all of it; Enter writes it and goes on.
-  const long = '+getItemsForBranchNumber(branchNumber: String, includeArchived: boolean): List<Item>';
+  // A long member wraps and its field grows to show all of it; Enter writes it, keeping the
+  // picker's marker, and goes on.
+  const long = 'getItemsForBranchNumber(branchNumber: String, includeArchived: boolean): List<Item>';
   await rows.first().fill(long.replace(" String", "\nString")); // a line break becomes a space
   await expect(rows.first()).toHaveValue(long);
   await page.keyboard.press('Enter');
-  await expectSource(page, `                ${long}\n                +getBerthWithCrates`);
+  await expectSource(page, `                -${long}\n                +getBerthWithCrates`);
+  // A marker typed in the row replaces the picker's.
+  await rows.first().fill(`#${long}`);
+  await page.keyboard.press('Enter');
+  await expectSource(page, `                #${long}\n                +getBerthWithCrates`);
+  await expect(rows.first()).toHaveValue(long);
   await expect(rows.nth(1)).toBeFocused();
   const fits = await rows.first().evaluate((el) => ({ height: el.clientHeight, scroll: el.scrollHeight }));
   expect(fits.height).toBeGreaterThan(40);
