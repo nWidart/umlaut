@@ -59,10 +59,37 @@ export const isSeparator = (m: Member) => SEPARATOR.test(m.text);
 /** Member compartments: source order when the class has explicit separators, otherwise
  *  fields then methods (a member with `(` is a method), as PlantUML draws them. Empty
  *  compartments are left out: a class without members is drawn as its header alone. */
-export function compartments(el: Element): Member[][] {
+function compartments(el: Element): Member[][] {
   if (el.members.some(isSeparator)) return [el.members];
   return [el.members.filter((m) => !m.text.includes('(')), el.members.filter((m) => m.text.includes('('))].filter((ms) => ms.length);
 }
+
+/** Most member lines a class shows unless it is selected; the last one then counts the rest. */
+export const MAX_LINES = 12;
+
+/** Drawn compartments, and how many members the closing "more" line stands for (0: none). */
+export interface Shown { lists: Member[][]; more: number }
+
+/** The member compartments drawn: all of them when `all`, otherwise at most MAX_LINES lines,
+ *  the last of which says how many members are left out. */
+export function shownCompartments(el: Element, all = false): Shown {
+  const lists = compartments(el);
+  const total = lists.reduce((n, ms) => n + ms.length, 0);
+  if (all || total <= MAX_LINES) return { lists, more: 0 };
+  const shown: Member[][] = [];
+  let budget = MAX_LINES - 1;
+  for (const ms of lists) {
+    if (!budget) break;
+    shown.push(ms.slice(0, budget));
+    budget -= shown[shown.length - 1].length;
+  }
+  return { lists: shown, more: total - (MAX_LINES - 1) };
+}
+
+/** Lines of each drawn compartment: the "more" line closes the last one. */
+export const lineCounts = ({ lists, more }: Shown) => lists.map((ms, i) => ms.length + (more && i === lists.length - 1 ? 1 : 0));
+
+export const moreText = (more: number) => `… ${more} more`;
 
 /** Height of a compartment of `lines` members, with its 1px divider. */
 export const compartmentHeight = (lines: number) => 1 + 2 * COMP_PAD + lines * LINE_H;
@@ -75,7 +102,9 @@ export const stereoText = (el: Element) => (el.stereotypes.length ? `«${el.ster
 /** Interfaces and abstract classes have italic names. */
 export const italicName = (el: Element) => el.kind === 'interface' || el.kind === 'abstract_class';
 
-export function elementSize(el: Element): Size {
+/** The box of `el`; a class with many members is cut to MAX_LINES lines unless `all`. Its width
+ *  fits every member either way, so showing them all only makes it taller. */
+export function elementSize(el: Element, all = false): Size {
   if (el.kind === 'note') {
     const lines = (el.text ?? '').split('\n');
     const text = Math.max(...lines.map((l) => textWidth(l, FONTS.note)));
@@ -93,7 +122,7 @@ export function elementSize(el: Element): Size {
   return {
     // +1: subpixel text widths round up in layout, never clip.
     width: Math.max(110, Math.ceil(Math.max(title, stereo, members) + 2 * BORDER + 1)),
-    height: 2 * BORDER + headerHeight(el) + compartments(el).reduce((h, ms) => h + compartmentHeight(ms.length), 0),
+    height: 2 * BORDER + headerHeight(el) + lineCounts(shownCompartments(el, all)).reduce((h, n) => h + compartmentHeight(n), 0),
   };
 }
 

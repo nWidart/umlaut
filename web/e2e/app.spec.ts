@@ -145,6 +145,23 @@ test('auto layout writes a position for every element', async ({ page }) => {
   await expectSource(page, `' @pos ${P}.entity.Crate `);
 });
 
+test('layout packs unrelated classes into rows and lays a chain of tall classes side by side', async ({ page }) => {
+  const fields = Array.from({ length: 12 }, (_, i) => `    +f${i}: int\n`).join('');
+  const loose = Array.from({ length: 9 }, (_, i) => `  class L${i}\n`).join('');
+  await open(page, `@startuml\npackage loose {\n${loose}}\npackage chain {\n${['A', 'B', 'C'].map((n) => `  class ${n} {\n${fields}  }\n`).join('')}}\nchain.A --> chain.B\nchain.B --> chain.C\nchain.C --> chain.A\n@enduml\n`);
+  const boxes = async (ids: string[]) => Promise.all(ids.map(async (id) => (await node(page, id).boundingBox())!));
+  const rows = new Set((await boxes(Array.from({ length: 9 }, (_, i) => `loose.L${i}`))).map((b) => Math.round(b.y)));
+  expect(rows.size).toBeGreaterThan(1);
+  expect(rows.size).toBeLessThan(9);
+  // Side by side: each starts right of the one before it, and they share their height.
+  const chain = (await boxes(['chain.A', 'chain.B', 'chain.C'])).sort((a, b) => a.x - b.x);
+  for (let i = 1; i < 3; i++) {
+    expect(chain[i].x).toBeGreaterThan(chain[i - 1].x + chain[i - 1].width);
+    expect(chain[i].y).toBeLessThan(chain[i - 1].y + chain[i - 1].height);
+    expect(chain[i - 1].y).toBeLessThan(chain[i].y + chain[i].height);
+  }
+});
+
 test('the browser loads no desktop code', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (r) => requests.push(r.url()));

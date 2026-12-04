@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type CSSProperties, type MouseEvent, type Po
 import { Handle, NodeToolbar, Position, type Node, type NodeProps } from '@xyflow/react';
 import * as core from './core';
 import type { Element, Package } from './model';
-import { compartmentHeight, compartments, italicName, stereoText } from './geometry';
+import { compartmentHeight, elementSize, italicName, lineCounts, moreText, shownCompartments, stereoText } from './geometry';
 import { FolderIcon, KIND_LABELS, KindIcon, kindColor } from './icons';
 import { InlineName, useNaming } from './InlineName';
 import { useInteraction, type InlineTarget, type Selection } from './interaction';
@@ -173,10 +173,14 @@ export function ElementNodeView({ data: { el, editing }, width, height, selected
     );
   }
   const stereo = stereoText(el);
+  // Selected (or with a member being edited), a cut class shows every member, drawn past its box.
+  const all = selected || editing?.part === 'member';
+  const shown = shownCompartments(el, all);
+  const lines = lineCounts(shown);
   return (
     <div
       className={`uml-class${selected ? ' selected' : ''}${el.declared ? '' : ' implicit'}`}
-      style={{ width, height, '--kind': kindColor(el.kind) } as CSSProperties}
+      style={{ width, height: all ? elementSize(el, true).height : height, '--kind': kindColor(el.kind) } as CSSProperties}
       title="Double-click a name or member to edit it here, elsewhere to edit in the inspector"
       // The name and each member are edited in place; the rest of the box opens the inspector.
       onDoubleClick={(e) => {
@@ -216,8 +220,8 @@ export function ElementNodeView({ data: { el, editing }, width, height, selected
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>
-      {compartments(el).map((members, ci) => (
-        <div key={ci} className="uml-members" style={{ height: compartmentHeight(members.length) }}>
+      {shown.lists.map((members, ci) => (
+        <div key={ci} className="uml-members" style={{ height: compartmentHeight(lines[ci]) }}>
           {members.map((m) => {
             const index = el.members.indexOf(m);
             const sep = m.text.match(SEPARATOR);
@@ -239,6 +243,7 @@ export function ElementNodeView({ data: { el, editing }, width, height, selected
               <div key={index} className="uml-member" data-member={index}><MemberText text={m.text} /></div>
             );
           })}
+          {shown.more > 0 && ci === shown.lists.length - 1 && <div className="uml-member uml-more">{moreText(shown.more)}</div>}
         </div>
       ))}
     </div>

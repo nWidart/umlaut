@@ -260,6 +260,26 @@ test('double-clicking a member edits it in place; emptied, it is deleted', async
   await expectSource(page, 'class Carrier {\n    +count(): int\n}');
 });
 
+test('a class with over 12 members shows 11 and a count of the rest; selected, it shows them all past its box, where they edit in place', async ({ page }) => {
+  const fields = Array.from({ length: 20 }, (_, i) => `    +f${i}: int\n`).join('');
+  await open(page, `@startuml\nclass Crate {\n${fields}}\n@enduml\n`);
+  const crate = node(page, 'Crate');
+  const members = crate.locator('.uml-member');
+  await expect(members).toHaveCount(12);
+  await expect(members.last()).toHaveText('\u2026 9 more');
+  const box = (await crate.boundingBox())!.height;
+  await select(page, 'Crate');
+  await expect(members).toHaveCount(20);
+  // The node keeps its size (frames and routes stay); the card is drawn past it.
+  expect((await crate.boundingBox())!.height).toBe(box);
+  expect((await crate.locator('.uml-class').boundingBox())!.height).toBeGreaterThan(box * 1.5);
+  await members.last().dblclick();
+  await expect(page.getByRole('textbox', { name: 'Member 20', exact: true }).and(page.locator('.uml-inline'))).toBeFocused();
+  await page.keyboard.type('+last: int');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '    +f18: int\n    +last: int\n}');
+});
+
 test('one selected class shows a bar of its actions; + Member adds members in place until Escape', async ({ page }) => {
   await open(page);
   const id = `${P}.entity.Vessel`;

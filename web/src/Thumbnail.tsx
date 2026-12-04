@@ -2,10 +2,10 @@
 // out as the canvas lays them out (saved positions, ELK for the rest), drawn as one small SVG.
 import { memo, useEffect, useState, type CSSProperties, type RefObject } from 'react';
 import * as core from './core';
-import { COMP_PAD, FONTS, LINE_H, compartmentHeight, compartments, elementSize, headerHeight, packageFrames, tabRect, textWidth, type Rect } from './geometry';
+import { COMP_PAD, FONTS, LINE_H, compartmentHeight, elementSize, headerHeight, moreText, packageFrames, shownCompartments, tabRect, textWidth, type Rect } from './geometry';
 import { kindColor } from './icons';
 import { elkLayout } from './layout';
-import type { ElementKind } from './model';
+import type { ElementKind, Element as UmlElement } from './model';
 
 interface Box extends Rect {
   name: string;
@@ -35,6 +35,14 @@ function exit(r: Rect, px: number, py: number): [number, number] {
   return [cx + dx * t, cy + dy * t];
 }
 
+/** Text widths of the member lines drawn in each compartment, the "more" line included. */
+function shownMemberWidths(el: UmlElement): number[][] {
+  const { lists, more } = shownCompartments(el);
+  const widths = lists.map((ms) => ms.map((m) => textWidth(m.text, FONTS.member)));
+  if (more) widths[widths.length - 1].push(textWidth(moreText(more), FONTS.member));
+  return widths;
+}
+
 async function build(text: string): Promise<Preview> {
   await core.loadCore();
   const model = core.parse(text);
@@ -53,7 +61,7 @@ async function build(text: string): Promise<Preview> {
     const note = e.kind === 'note';
     const members = note
       ? [(e.text ?? '').split('\n').map((l) => textWidth(l, FONTS.note))]
-      : compartments(e).map((ms) => ms.map((m) => textWidth(m.text, FONTS.member)));
+      : shownMemberWidths(e);
     return { ...rect, name: e.name, kind: e.kind, head: note ? 0 : headerHeight(e), members };
   });
   const frames = packageFrames(model.packages, model.elements, rects).map((f) => ({ rect: f.rect, tab: tabRect(f) }));
