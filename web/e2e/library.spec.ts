@@ -1,7 +1,7 @@
 // The library in the browser (src/LibraryPage.tsx over src/browserLibrary.ts): every test starts
 // with a fresh browser, whose library holds only the example diagrams.
 import type { Page } from '@playwright/test';
-import { expect, source, test } from './helpers';
+import { center, expect, source, test } from './helpers';
 
 const cards = (page: Page) => page.locator('.card-name');
 const EXAMPLES = ['Vertical farm', 'Visitor pattern', 'State pattern', 'Decorator pattern'];
@@ -106,7 +106,8 @@ test('the open diagram renames from the toolbar; the library and address follow,
   await expect(cards(page)).toHaveText(['Greenhouse', 'Visitor pattern', 'State pattern', 'Decorator pattern']);
 });
 
-test('search looks in names and text; stars and sorting', async ({ page }) => {
+test('search looks in names and text and says what the text matched; back from a diagram the library is as left; stars and sorting', async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 500 });
   await openLibrary(page);
   await create(page, 'New diagram', 'Zebra');
   await page.waitForFunction(() => window.__umlaut?.ready());
@@ -118,6 +119,45 @@ test('search looks in names and text; stars and sorting', async ({ page }) => {
   await page.keyboard.press('/');
   await page.keyboard.type('peristalticpump');
   await expect(cards(page)).toHaveText(['Vertical farm']);
+  await expect(page.locator('.card .item-match')).toHaveText('matches PeristalticPumpDriver');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await expect(page.locator('.lib-table .item-match')).toHaveText('matches PeristalticPumpDriver');
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  // A class rather than the comment that mentions "grow trays" first.
+  await page.getByLabel('Search').fill('tray');
+  await expect(page.locator('.card', { hasText: 'Vertical farm' }).locator('.item-match')).toHaveText('matches GrowTray');
+
+  // A matched name opens the diagram there: its class selected and centred; a member's line is
+  // selected in the source.
+  for (const [query, symbol, line] of [['tray', 'GrowTray', null], ['yieldgrams', 'yieldGrams', '+harvest(yieldGrams: int)']]) {
+    await page.getByLabel('Search').fill(query);
+    await page.getByRole('button', { name: `Open Vertical farm at ${symbol}` }).click();
+    await page.waitForFunction(() => window.__umlaut?.ready());
+    const node = page.locator('.react-flow__node.selected');
+    await expect(node).toHaveAttribute('data-id', /\.GrowTray$/);
+    if (line) await expect(page.locator('.cm-activeLine')).toHaveText(line);
+    await expect.poll(async () => {
+      const [n, c] = await Promise.all([center(node), center(page.locator('.react-flow'))]);
+      return Math.hypot(n.x - c.x, n.y - c.y);
+    }).toBeLessThan(2);
+    await page.getByRole('button', { name: 'Library' }).click();
+  }
+
+  // Every name holds an "e": nothing to explain. Back from the last one, the search, the scroll
+  // and the focused card are as they were.
+  await page.getByLabel('Search').fill('e');
+  await expect(cards(page)).toHaveCount(5);
+  await expect(page.locator('.item-match')).toHaveCount(0);
+  const content = page.locator('.lib-content');
+  await content.evaluate((e) => { e.scrollTop = e.scrollHeight; });
+  const scrolled = await content.evaluate((e) => e.scrollTop);
+  expect(scrolled).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Open Zebra' }).press('Enter');
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await page.getByRole('button', { name: 'Library' }).click();
+  await expect(page.getByLabel('Search')).toHaveValue('e');
+  await expect(page.getByRole('button', { name: 'Open Zebra' })).toBeFocused();
+  expect(await content.evaluate((e) => e.scrollTop)).toBe(scrolled);
   await page.getByLabel('Search').fill('nothing like this');
   await expect(page.getByRole('heading', { name: 'No diagrams match “nothing like this”' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear search' }).click();

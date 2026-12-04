@@ -3,6 +3,7 @@ import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StringStream }
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view';
 import { RangeSetBuilder } from '@codemirror/state';
 import { classHighlighter, tags as t } from '@lezer/highlight';
+import { NAME_CHAR } from './library';
 
 const KEYWORDS = new Set([
   'package', 'namespace', 'class', 'abstract', 'interface', 'enum', 'annotation', 'entity', 'record',
@@ -64,7 +65,7 @@ const plantuml = StreamLanguage.define<State>({
       stream.pos += arrow[0].length;
       return 'operator';
     }
-    if (stream.eatWhile(/[\w$]/)) return KEYWORDS.has(stream.current()) ? 'keyword' : null;
+    if (stream.eatWhile(NAME_CHAR)) return KEYWORDS.has(stream.current()) ? 'keyword' : null;
     if (stream.eat(/[{}]/)) return 'brace';
     stream.next();
     return null;

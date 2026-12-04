@@ -76,15 +76,27 @@ async function build(text: string): Promise<Preview> {
 
 // One layout at a time. The latest preview of each diagram is kept, so coming back to the library
 // draws nothing again unless the diagram changed.
-const cache = new Map<string, { text: string; preview: Promise<Preview | null> }>();
+interface Drawing {
+  text: string;
+  preview: Promise<Preview | null>;
+  /** Set once the preview is drawn. */
+  done?: Preview | null;
+}
+const cache = new Map<string, Drawing>();
 let queue: Promise<unknown> = Promise.resolve();
 function previewOf(path: string, text: string): Promise<Preview | null> {
   const hit = cache.get(path);
   if (hit?.text === text) return hit.preview;
-  const preview = queue.then(() => build(text)).catch(() => null);
-  queue = preview;
-  cache.set(path, { text, preview });
-  return preview;
+  const drawing: Drawing = { text, preview: queue.then(() => build(text)).catch(() => null).then((p) => { drawing.done = p; return p; }) };
+  queue = drawing.preview;
+  cache.set(path, drawing);
+  return drawing.preview;
+}
+/** The preview of `text` if it is already drawn, so a card shows it from its first render (and
+ *  keeps its height, which the library's scroll restoration relies on). */
+function drawn(path: string, text: string | null): { text: string; p: Preview | null } | null {
+  const hit = cache.get(path);
+  return hit?.text === text && hit.done !== undefined ? { text, p: hit.done } : null;
 }
 
 /** Whether `ref`'s element has come near the viewport (once true, stays true). */
@@ -104,7 +116,7 @@ function useSeen(ref: RefObject<Element | null>): boolean {
  *  until then, null when there is none (text too large to load, or not a diagram). */
 export function usePreview(path: string, text: string | null, ref: RefObject<Element | null>): Preview | null | undefined {
   const seen = useSeen(ref);
-  const [preview, setPreview] = useState<{ text: string; p: Preview | null } | null>(null);
+  const [preview, setPreview] = useState<{ text: string; p: Preview | null } | null>(() => drawn(path, text));
   useEffect(() => {
     if (text === null || !seen) return;
     let live = true;

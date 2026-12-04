@@ -63,10 +63,10 @@ export async function createTauriHost(): Promise<Host> {
     void invoke('set_dirty', { dirty: d });
   };
 
-  const load = (file: Loaded | null) => {
+  const load = (file: Loaded | null, focus?: string) => {
     path = file?.path ?? null;
     saved = file?.text ?? BLANK;
-    doc = { id: ++docId, text: saved, name: file?.name ?? 'Untitled', save: 'saved', renamable: !!file };
+    doc = { id: ++docId, text: saved, name: file?.name ?? 'Untitled', save: 'saved', renamable: !!file, focus };
     dirty = false; // the Rust side resets it with the file
     notify();
   };
@@ -123,10 +123,10 @@ export async function createTauriHost(): Promise<Host> {
     }
   };
 
-  const openDiagram = async (p: string) => {
+  const openDiagram = async (p: string, focus?: string) => {
     if (!(await confirmDiscard())) return;
     try {
-      load(await invoke<Loaded>('library_open', { path: p }));
+      load(await invoke<Loaded>('library_open', { path: p }), focus);
     } catch (e) {
       await showError(e);
     }
@@ -199,7 +199,7 @@ export async function createTauriHost(): Promise<Host> {
       return () => { if (workspace === w) workspace = null; };
     },
     textChanged: (t) => setDirty(t !== saved),
-    openDiagram: (p) => serial(() => openDiagram(p)),
+    openDiagram: (p, focus) => serial(() => openDiagram(p, focus)),
     showLibrary: () => serial(showLibrary),
     // Errors go back to the caller, which shows them by the name, not in a dialog.
     renameDocument: (name) => run(async () => {

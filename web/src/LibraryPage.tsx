@@ -6,7 +6,7 @@ import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
 import type { Host } from './host';
 import { Chevron, DiagramIcon, FolderIcon, GridIcon, ImportIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, StarIcon } from './icons';
 import {
-  EXTENSIONS, SORTS, TEMPLATES, baseName, displayName, extensionOf, isDiagramFile, isInside, joinPath, matches, nameError, parentOf, sortEntries,
+  EXTENSIONS, SORTS, TEMPLATES, baseName, displayName, extensionOf, isDiagramFile, isInside, joinPath, matchedSymbols, matches, nameError, parentOf, sortEntries,
   type LibraryEntry, type Listing, type SortKey, type Template,
 } from './library';
 import { useStored } from './stored';
@@ -29,8 +29,9 @@ const DOTTED = EXTENSIONS.map((e) => `.${e}`);
 /** Whether a drag carries files from the file manager. */
 export const carriesFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes('Files');
 
-/** Where the library was left, so coming back from a diagram returns there. */
-let lastScope: Scope = { kind: 'all' };
+/** Where the library was left, so coming back from a diagram returns there: the scope, the
+ *  search, how far the diagrams were scrolled and which diagram was opened (focused again). */
+const left: { scope: Scope; query: string; scroll: number; opened: string | null } = { scope: { kind: 'all' }, query: '', scroll: 0, opened: null };
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -55,8 +56,8 @@ export function LibraryPage({ host }: { host: Host }) {
   const lib = host.library;
   const [listing, setListing] = useState<Listing | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [scope, setScopeState] = useState<Scope>(lastScope);
-  const [query, setQuery] = useState('');
+  const [scope, setScopeState] = useState<Scope>(left.scope);
+  const [query, setQuery] = useState(left.query);
   const [sort, setSort] = useStored<SortKey>('umlaut.library.sort', SORTS.map((s) => s.key), 'modified');
   const [view, setView] = useStored<View>('umlaut.library.view', ['grid', 'list'], 'grid');
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -68,11 +69,21 @@ export function LibraryPage({ host }: { host: Host }) {
   const [fileDrag, setFileDrag] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const content = useRef<HTMLDivElement>(null);
 
   const setScope = (s: Scope) => {
-    lastScope = s;
+    left.scope = s;
     setScopeState(s);
     setQuery('');
+  };
+
+  /** Shows a diagram in the editor (at the class or member `focus`), remembering where the
+   *  library was left. */
+  const openDiagram = (path: string, focus?: string) => {
+    left.query = query;
+    left.scroll = content.current?.scrollTop ?? 0;
+    left.opened = path;
+    host.openDiagram(path, focus);
   };
 
   const reload = useCallback(async () => {
@@ -102,6 +113,15 @@ export function LibraryPage({ host }: { host: Host }) {
     }
     await reload();
   }, [reload, showToast]);
+
+  // Back from a diagram: scrolled as it was, with the diagram's card focused.
+  const restored = useRef(false);
+  useLayoutEffect(() => {
+    if (!listing || restored.current || !content.current) return;
+    restored.current = true;
+    content.current.scrollTop = left.scroll;
+    if (left.opened) content.current.querySelector<HTMLElement>(`[data-open="${CSS.escape(left.opened)}"]`)?.focus();
+  }, [listing]);
 
   const entries = useMemo(() => listing?.entries ?? [], [listing]);
   const starred = useMemo(() => new Set(listing?.starred ?? []), [listing]);
@@ -135,9 +155,14 @@ export function LibraryPage({ host }: { host: Host }) {
     };
     return sortEntries(diagrams.filter((e) => inScope(e) && (!searching || matches(e, query))), sort);
   }, [diagrams, current.kind, folder, starred, searching, query, sort]);
+  /** What the search found in each shown diagram's text rather than its name. */
+  const matched = useMemo(
+    () => new Map(searching ? shownDiagrams.map((d) => [d.path, matchedSymbols(d, query)]) : []),
+    [shownDiagrams, searching, query],
+  );
   const shownFolders = folder !== null && !searching ? children.get(folder) ?? [] : [];
 
-  const open = (e: LibraryEntry) => (e.kind === 'folder' ? setScope({ kind: 'folder', path: e.path }) : host.openDiagram(e.path));
+  const open = (e: LibraryEntry) => (e.kind === 'folder' ? setScope({ kind: 'folder', path: e.path }) : openDiagram(e.path));
   /** Shows the star at once; only a failure re-reads the library. */
   const toggleStar = (e: LibraryEntry) => {
     const on = !starred.has(e.path);
@@ -226,7 +251,7 @@ export function LibraryPage({ host }: { host: Host }) {
       }
     }
     if (imported.length === 1 && !skipped && !failure) {
-      host.openDiagram(imported[0]);
+      openDiagram(imported[0]);
       return;
     }
     const notes = [
@@ -278,7 +303,7 @@ export function LibraryPage({ host }: { host: Host }) {
     try {
       switch (d.kind) {
         case 'new-diagram':
-          host.openDiagram(await lib.createDiagram(d.folder, value, template.text));
+          openDiagram(await lib.createDiagram(d.folder, value, template.text));
           return null; // the editor replaces the library
         case 'new-folder':
           await lib.createFolder(joinPath(d.parent, value));
@@ -425,7 +450,7 @@ export function LibraryPage({ host }: { host: Host }) {
           </div>
         </div>
 
-        <div className="lib-content">
+        <div className="lib-content" ref={content}>
           {loadError ? (
             <div className="lib-empty">
               <h2>The library could not be opened</h2>
@@ -475,6 +500,8 @@ export function LibraryPage({ host }: { host: Host }) {
                         entry={d}
                         starred={starred.has(d.path)}
                         showFolder={folder === null || searching}
+                        matched={matched.get(d.path) ?? []}
+                        onOpenAt={(m) => openDiagram(d.path, m)}
                         sort={sort}
                         onOpen={() => open(d)}
                         onStar={() => toggleStar(d)}
@@ -514,6 +541,8 @@ export function LibraryPage({ host }: { host: Host }) {
                     key={d.path}
                     entry={d}
                     starred={starred.has(d.path)}
+                    matched={matched.get(d.path) ?? []}
+                    onOpenAt={(m) => openDiagram(d.path, m)}
                     sort={sort}
                     onOpen={() => open(d)}
                     onStar={() => toggleStar(d)}
@@ -557,6 +586,10 @@ export function LibraryPage({ host }: { host: Host }) {
 interface ItemProps {
   entry: LibraryEntry;
   starred: boolean;
+  /** What a search found in the diagram's text rather than its name. */
+  matched: string[];
+  /** Opens the diagram at one of `matched`. */
+  onOpenAt(symbol: string): void;
   sort: SortKey;
   onOpen(): void;
   onStar(): void;
@@ -576,6 +609,22 @@ function useItem<T extends HTMLElement>({ entry, sort, onMenu }: ItemProps) {
   };
 }
 
+/** "matches `GrowTray`": why a search found a diagram whose name does not say; each name opens
+ *  the diagram there. */
+function Matched({ name, symbols, onOpenAt }: { name: string; symbols: string[]; onOpenAt(symbol: string): void }) {
+  if (!symbols.length) return null;
+  return (
+    <span className="item-match">
+      matches {symbols.map((m, i) => (
+        <span key={m}>
+          {i > 0 && ', '}
+          <button className="match-link" aria-label={`Open ${name} at ${m}`} title={`Open at ${m}`} onClick={() => onOpenAt(m)}><code>{m}</code></button>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** "3 errors" or "12 classes"; null while the preview is not drawn or for an empty diagram. */
 function summary(preview: Preview | null | undefined): string | null {
   if (!preview) return null;
@@ -584,18 +633,19 @@ function summary(preview: Preview | null | undefined): string | null {
 }
 
 function DiagramCard(props: ItemProps & { showFolder: boolean }) {
-  const { entry, starred, showFolder, sort, onOpen, onStar, onMenu, drag } = props;
+  const { entry, starred, matched, showFolder, sort, onOpen, onOpenAt, onStar, onMenu, drag } = props;
   const { ref, preview, time, name, onContextMenu } = useItem<HTMLLIElement>(props);
   const badge = summary(preview);
   return (
     <li ref={ref} className="card" onContextMenu={onContextMenu} {...drag}>
-      <button className="card-open" onClick={onOpen} aria-label={`Open ${name}`}>
+      <button className="card-open" onClick={onOpen} aria-label={`Open ${name}`} data-open={entry.path}>
         <Thumbnail preview={preview} />
       </button>
       {/* The whole card opens the diagram; the button above is its keyboard and screen-reader way in. */}
       <div className="card-body" onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) onOpen(); }}>
         <div className="card-text">
           <span className="card-name" title={entry.path}>{name}</span>
+          <Matched name={name} symbols={matched} onOpenAt={onOpenAt} />
           <span className="card-meta">
             {showFolder && parentOf(entry.path) && <span className="card-folder"><FolderIcon /><span>{baseName(parentOf(entry.path))}</span></span>}
             <span title={exactly(time)}>{sort === 'created' ? `Created ${when(time)}` : `Edited ${when(time)}`}</span>
@@ -610,12 +660,15 @@ function DiagramCard(props: ItemProps & { showFolder: boolean }) {
 }
 
 function DiagramRow(props: ItemProps) {
-  const { entry, starred, onOpen, onStar, onMenu, drag } = props;
+  const { entry, starred, matched, onOpen, onOpenAt, onStar, onMenu, drag } = props;
   const { ref, preview, time, name, onContextMenu } = useItem<HTMLTableRowElement>(props);
   return (
     <tr ref={ref} onContextMenu={onContextMenu}>
       <td className="col-name">
-        <button className="row-open" onClick={onOpen} {...drag}><DiagramIcon /><span>{name}</span></button>
+        <div className="row-name">
+          <button className="row-open" onClick={onOpen} data-open={entry.path} {...drag}><DiagramIcon /><span>{name}</span></button>
+          <Matched name={name} symbols={matched} onOpenAt={onOpenAt} />
+        </div>
       </td>
       <td className="muted-cell">{parentOf(entry.path) || '—'}</td>
       <td className="col-num">{preview?.errors ? <span className="error-text">{summary(preview)}</span> : preview ? preview.count : '—'}</td>
@@ -674,6 +727,13 @@ function EmptyState({ searching, query, scope, onNew, onClear }: { searching: bo
       <div className="lib-empty-actions"><button className="btn primary" onClick={onNew}><PlusIcon />New diagram</button></div>
     </div>
   );
+}
+
+function TemplateThumbnail({ template }: { template: Template }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Template names cannot clash with library paths, which never hold a colon.
+  const preview = usePreview(`template:${template.name}`, template.text, ref);
+  return <div ref={ref} className="template-thumb"><Thumbnail preview={preview} /></div>;
 }
 
 /** The small dialogs: name a new diagram or folder, rename, move, confirm a deletion. */
@@ -756,6 +816,7 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
                 <input type="radio" name="template" checked={t === template} onChange={() => setTemplate(t)} />
                 <span className="template-name">{t.name}</span>
                 <span className="template-desc">{t.description}</span>
+                <TemplateThumbnail template={t} />
               </label>
             ))}
           </fieldset>
