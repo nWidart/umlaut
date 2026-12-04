@@ -34,7 +34,7 @@ import { elkLayout } from './layout';
 import type { Element, ElementKind, Model, Package, Range, RelationKind, TextEdit } from './model';
 import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
-import { midpoint, type RouteInput } from './routing';
+import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { useTheme } from './theme';
@@ -1057,9 +1057,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     replaceText: (text) => editor.current?.applyEdits([[diffEdit(getText(), text)]]),
   }), [host, getText]);
 
-  // Browser-test hook, dev server only: read or replace the whole source.
+  // Browser-test hook, dev server and e2e build only: read or replace the whole source.
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!import.meta.env.DEV && import.meta.env.MODE !== 'e2e') return;
     const w = window as unknown as { __umlaut?: object };
     w.__umlaut = {
       getText,
@@ -1068,6 +1068,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       edit: (start: number, end: number, insert: string) => editor.current?.applyEdits([[{ start, end, insert }]]),
       ready: () => ready && modelRef.current !== null,
       model: () => modelRef.current,
+      // The router itself, to time it in the page.
+      computeRoutes,
     };
   }, [getText, ready]);
 

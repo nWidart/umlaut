@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { test as base, expect as baseExpect, type Locator, type Page } from '@playwright/test';
 import type { Model } from '../src/model';
+import type { computeRoutes } from '../src/routing';
 
 /** Playwright's expect, with `expect.poll` probing every 50 ms by default instead of backing off
  *  to 1 s: the app answers within a frame or two (or the 150 ms reparse pause), and a probe is a
@@ -36,6 +37,7 @@ interface Hook {
   edit(start: number, end: number, insert: string): void;
   ready(): boolean;
   model(): Model | null;
+  computeRoutes: typeof computeRoutes;
 }
 declare global {
   interface Window {

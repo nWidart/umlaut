@@ -2,6 +2,7 @@
 /.tools
 node_modules
 /web/dist
+/web/dist-e2e
 /web/src/wasm
 /web/test-results
 /web/playwright-report
