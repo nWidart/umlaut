@@ -187,6 +187,7 @@ test('renames the open file from the toolbar, refusing a taken name; Save writes
 
 test('exports go where the save dialog says, beside the diagram by default', async ({ page }) => {
   await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  await expect(classes(page)).toHaveText(['Alpha']); // laid out, so the picture has it
   for (const [item, file] of [['Download SVG', '/d/out é.svg'], ['Download .puml', '/d/copy.puml']]) {
     await answer(page, file);
     await page.getByRole('button', { name: 'Export' }).click();
