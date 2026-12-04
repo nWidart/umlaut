@@ -535,7 +535,9 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .members li .field-error { flex-basis: 100%; }
 .members .new-member textarea { border-style: dashed; background: none; }
 .members .new-member textarea:focus { border-style: solid; background: var(--bg-chrome); }
-.members .vis { flex: none; width: 26px; height: 30px; border: 1px solid var(--border-node); border-radius: 6px; background: var(--surface-sunken); font-family: var(--mono); color: var(--text-secondary); }
+/* A visibility marker, in the member's color (see .vis-public…); a dot stands for none. */
+.vis-mark { width: 12px; text-align: center; font-family: var(--mono); font-weight: 600; }
+.vis-none { color: var(--text-secondary); }
 .members .remove { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 30px; border: 0; background: none; color: var(--text-secondary); border-radius: 6px; }
 .members .remove:hover { background: var(--danger-soft); color: var(--danger-text); }
 
@@ -574,19 +576,19 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .name-row { display: flex; flex-wrap: wrap; gap: 4px; }
 .name-row input { flex: 1; width: auto !important; }
 .name-row .field-error { flex-basis: 100%; }
-.kind-picker {
+.picker {
   flex: none; display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 0 4px 0 5px;
   border: 1px solid var(--border-node); border-radius: 6px; background: var(--bg-chrome); color: var(--text-primary);
 }
-.kind-picker:focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
-.kind-picker > svg { color: var(--text-secondary); }
-.kind-list {
+.picker:focus-visible { outline: 3px solid var(--accent-ring); border-color: var(--accent); }
+.picker > svg { color: var(--text-secondary); }
+.picker-list {
   inset: auto; margin: 0; padding: 4px; list-style: none; max-height: min(340px, 60vh); overflow: auto; font-size: 13px;
   border: 1px solid var(--border-node); border-radius: 8px; background: var(--surface-elevated); color: var(--text-primary); box-shadow: var(--shadow-pop);
 }
-.kind-list li { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 6px; border-radius: 5px; cursor: pointer; }
-.kind-list li.active { background: var(--accent-soft); }
-.kind-list li[aria-selected='true'] { font-weight: 600; }
+.picker-list li { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 6px; border-radius: 5px; cursor: pointer; }
+.picker-list li.active { background: var(--accent-soft); }
+.picker-list li[aria-selected='true'] { font-weight: 600; }
 .context-line { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-secondary); }
 .inspector .context-line select { height: 26px; font-size: 12px; flex: 1; }
 /* The whole package, wrapped anywhere: its last segments say the most. */
