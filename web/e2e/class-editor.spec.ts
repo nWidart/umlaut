@@ -141,6 +141,23 @@ test('edits extends and implements, creating a missing interface', async ({ page
   await expect(missing).toHaveCount(0);
 });
 
+test('long package and type names fit the inspector: nothing overflows its right edge', async ({ page }) => {
+  const pkg = 'com.example.logistics.harbor.operations.scheduling.internal.berths';
+  await open(page, `@startuml\npackage "${pkg}" {\n  class BerthAllocationCoordinator\n}\n@enduml\n`);
+  await select(page, `${pkg}.BerthAllocationCoordinator`);
+  const ins = inspector(page);
+  await ins.getByRole('button', { name: '+ Implements' }).click();
+  // A type in another package: its chip and its card show the full name.
+  await page.keyboard.type('com.example.logistics.harbor.operations.compliance.AuditableAllocationPolicyContract');
+  await page.keyboard.press('Enter');
+  await expect(ins.locator('.ref.missing')).toBeVisible();
+  const overflowing = await ins.locator('.inspector-body').evaluate((body) => {
+    const right = body.getBoundingClientRect().right;
+    return [...body.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > right + 0.5).map((e) => e.outerHTML.slice(0, 80));
+  });
+  expect(overflowing).toEqual([]);
+});
+
 test('members: Enter writes a line, Backspace on an empty line removes it, Alt+arrows reorder, one undo step each, long lines wrap', async ({ page }) => {
   await open(page);
   await select(page, `${P}.gateway.TerminalBerthService`);

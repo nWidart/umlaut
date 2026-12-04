@@ -35,7 +35,7 @@ import type { Element, ElementKind, Model, Package, Range, RelationKind, TextEdi
 import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { midpoint, type RouteInput } from './routing';
-import { Splitter, ViewTabs, paneLayout, useSourcePane, useWindowWidth } from './Splitter';
+import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { useTheme } from './theme';
 import { useToast } from './toast';
@@ -199,9 +199,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const far = useStore((s) => s.transform[2] < FAR_ZOOM);
   const win = useWindowWidth();
   const { stored: storedPane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane(win);
-  const inspector = useInspector(win, !narrow && sourceShown);
+  const besideSource = !narrow && sourceShown;
+  const inspector = useInspector(win, besideSource);
   const showInspector = inspector.show;
-  const { pane, max: paneMax } = paneLayout(storedPane, win, inspector.mode === 'docked');
+  const { pane, paneMax, inspector: inspectorSize } = layout({ pane: storedPane, inspector: inspector.width }, win, inspector.mode, besideSource);
   const { theme } = useTheme();
   const [exportOptions, setExportOptions] = useState<ExportOptions>({ background: theme, scale: 2, embedFonts: false });
 
@@ -1707,6 +1708,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
               focus={focusReq}
               onFocused={clearFocus}
               floating={inspector.mode === 'floating'}
+              size={inspectorSize}
+              onResize={inspector.setWidth}
               onClose={inspector.hide}
             />
           </ErrorBoundary>

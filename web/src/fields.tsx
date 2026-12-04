@@ -323,8 +323,8 @@ export function ChipInput({ id, values, onChange, suggestions, placeholder }: {
   return (
     <div className="chips">
       {values.map((v) => (
-        <span key={v} className="chip mono">
-          {v}
+        <span key={v} className="chip mono" title={v}>
+          <span>{v}</span>
           <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}><CloseIcon size={12} /></button>
         </span>
       ))}
