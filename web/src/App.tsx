@@ -38,6 +38,11 @@ import { ViewportPill } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
 
+/** Direction of each arrow key, in flow coordinates. */
+const ARROWS: Record<string, { x: number; y: number }> = {
+  ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 },
+};
+
 /** Fit the diagram, never past 100%: a small diagram stays at its natural size. */
 const FIT = { padding: 0.08, maxZoom: 1 };
 
@@ -120,7 +125,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   /** Element to select as soon as its node exists (after it was created or renamed). */
   const pendingSelect = useRef<string | null>(null);
   const pending = useRef<number | undefined>(undefined);
-  const { fitView, screenToFlowPosition, setCenter, getZoom, getInternalNode } = useReactFlow();
+  const { fitView, screenToFlowPosition, setCenter, getZoom } = useReactFlow();
   /** The element a connection is being dragged from. */
   const connecting = useConnection((c) => (c.inProgress ? c.fromNode.id : null));
 
@@ -132,15 +137,19 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     return m;
   }, [relationIds]);
 
-  const reparse = useCallback((text: string) => {
-    if (!ready) return;
+  /** Parses `text` into the model shown; returns it, or null when parsing failed. */
+  const reparse = useCallback((text: string): Model | null => {
+    if (!ready) return null;
     try {
       const m = parse(text);
       setModel(m);
+      modelRef.current = m; // for handlers that run before the next render
       editor.current?.setDiagnostics(m.diagnostics); // now, while the editor still holds `text`
       setParseError(null);
+      return m;
     } catch (e) {
       setParseError(e instanceof Error ? e.message : String(e)); // keep the last good model on screen
+      return null;
     }
   }, [ready, parse]);
 
@@ -149,32 +158,34 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   }, [showToast]);
   useEffect(() => { if (ready && editor.current) reparse(editor.current.getText()); }, [ready, reparse]);
 
-  const onTextChange = useCallback((text: string, changes: ChangeDesc) => {
+  const onTextChange = useCallback((text: string, changes: ChangeDesc, fromHistory: boolean) => {
     relationIds.map(changes);
     host.textChanged(text);
     clearTimeout(pending.current);
-    pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
+    pending.current = undefined;
+    // Typing is parsed once it pauses; an undo or redo at once, so the canvas acts on its result.
+    if (fromHistory) reparse(text);
+    else pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
   }, [host, reparse, relationIds]);
 
   /** Runs core commands on the live text as one undoable edit and re-parses immediately.
    *  Returns the new model, or null when a command refused (the reason is shown as a toast). */
-  const runEdit = useCallback((steps: Step | Step[], nudge = false): Model | null => {
+  /** `nudge`: a move by arrow keys, naming the boxes moved (see EditorHandle.applyEdits). */
+  const runEdit = useCallback((steps: Step | Step[], nudge?: string): Model | null => {
     if (!ready || !editor.current) return null;
     try {
       const { batches, text } = sequence(editor.current.getText(), Array.isArray(steps) ? steps : [steps]);
       editor.current.applyEdits(batches, nudge);
       clearTimeout(pending.current);
       pending.current = undefined;
-      const m = parse(text);
-      setModel(m);
-      editor.current?.setDiagnostics(m.diagnostics);
-      setParseError(null);
-      return m;
+      return reparse(text);
     } catch (e) {
-      showToast(e instanceof Error ? e.message : String(e));
+      // Core refusals are phrased to follow a colon; on their own they start a sentence.
+      const message = e instanceof Error ? e.message : String(e);
+      showToast(message.charAt(0).toUpperCase() + message.slice(1));
       return null;
     }
-  }, [ready, showToast, parse]);
+  }, [ready, showToast, reparse]);
 
   // ELK places elements that have no "' @pos" line yet.
   useEffect(() => {
@@ -331,22 +342,37 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     runEdit((text) => core.setPositions(text, positions));
   }, [runEdit]);
 
-  // Arrow keys on a focused, selected node move the selection (xyflow does it, before this
-  // handler). Each press is written at once; the editor's history joins a burst into one undo step.
-  const onNudgeKey = (e: ReactKeyboardEvent) => {
-    if (!e.key.startsWith('Arrow') || !(e.target as HTMLElement).closest('.react-flow__node, .react-flow__nodesselection')) return;
+  // Arrow keys on a focused, selected node move the selection: xyflow moves its own copy of the
+  // nodes (and prevents the default), and the same step is written here, from the positions in
+  // the text. A press is written at once; key repeats are written together, once per frame. The
+  // editor's history joins the presses of a burst on the same boxes into one undo step.
+  const nudge = useRef<{ ids: string[]; key: string; dx: number; dy: number; frame: number } | null>(null);
+  const writeNudge = useCallback(() => {
+    const n = nudge.current;
+    if (!n) return;
+    cancelAnimationFrame(n.frame);
+    nudge.current = null;
     const m = modelRef.current;
     if (!m) return;
-    const stored = new Map(m.elements.map((el) => [el.id, el.position ?? fallbackRef.current.get(el.id)]));
-    // xyflow has moved its own copy of the nodes; ours follows when the text is parsed.
-    const moved = nodesRef.current.filter((n) => n.selected).flatMap((n): [string, [number, number]][] => {
-      const p = getInternalNode(n.id)?.position;
-      const was = stored.get(n.id);
-      if (!p || !was) return [];
-      const at: [number, number] = [Math.round(p.x), Math.round(p.y)];
-      return was[0] === at[0] && was[1] === at[1] ? [] : [[n.id, at]];
-    });
-    if (moved.length) runEdit((t) => core.setPositions(t, Object.fromEntries(moved)), true);
+    const positions = Object.fromEntries(n.ids.flatMap((id): [string, [number, number]][] => {
+      const p = m.elements.find((e) => e.id === id)?.position ?? fallbackRef.current.get(id);
+      return p ? [[id, [Math.round(p[0] + n.dx), Math.round(p[1] + n.dy)]]] : [];
+    }));
+    runEdit((t) => core.setPositions(t, positions), n.key);
+  }, [runEdit]);
+  const onNudgeKey = (e: ReactKeyboardEvent) => {
+    const dir = ARROWS[e.key];
+    if (!dir || !e.isDefaultPrevented() || !(e.target as HTMLElement).closest('.react-flow__node, .react-flow__nodesselection')) return;
+    const ids = nodesRef.current.filter((n) => n.selected).map((n) => n.id);
+    if (!ids.length) return;
+    const key = ids.join('\n');
+    if (nudge.current && nudge.current.key !== key) writeNudge();
+    const n = (nudge.current ??= { ids, key, dx: 0, dy: 0, frame: 0 });
+    const step = e.shiftKey ? 20 : 5; // as xyflow moves
+    n.dx += dir.x * step;
+    n.dy += dir.y * step;
+    if (!e.repeat) writeNudge();
+    else n.frame ||= requestAnimationFrame(writeNudge);
   };
 
   const selectPackage = useCallback((id: string | null) => {
@@ -816,8 +842,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
-    undo: () => editor.current?.undo(),
-    redo: () => editor.current?.redo(),
+    undo: () => { writeNudge(); editor.current?.undo(); },
+    redo: () => { writeNudge(); editor.current?.redo(); },
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },

@@ -23,7 +23,6 @@ test('arrow keys move the selected class, written at once, one undo step per bur
   await expect(redo).toBeEnabled();
   await expect(undo).toBeDisabled();
   expect(await source(page)).toContain("' @pos A 0 0\n");
-  await expect.poll(() => page.evaluate(() => window.__umlaut.model()!.elements.find((e) => e.id === 'A')!.position)).toEqual([0, 0]);
 
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
   await expectSource(page, "' @pos A 15 0\n");
@@ -32,10 +31,25 @@ test('arrow keys move the selected class, written at once, one undo step per bur
   await expectSource(page, "' @pos A 15 20\n");
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, "' @pos A 15 0\n");
+  // A press right after an undo moves from the undone position.
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.keyboard.press('ArrowLeft');
+  await expectSource(page, "' @pos A -5 0\n");
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, "' @pos A 0 0\n");
   await page.keyboard.press('ControlOrMeta+Shift+z');
-  await expectSource(page, "' @pos A 15 0\n");
+  await expectSource(page, "' @pos A -5 0\n");
+
+  // Moving other boxes starts a new undo step, however soon.
+  await page.keyboard.press('ArrowRight');
+  const hb = await header(page, 'B');
+  await page.keyboard.down('ControlOrMeta');
+  await page.mouse.click(hb.x, hb.y);
+  await page.keyboard.up('ControlOrMeta');
+  await page.keyboard.press('ArrowRight');
+  await expectSource(page, "' @pos A 5 0\n' @pos B 305 0\n");
+  await page.keyboard.press('ControlOrMeta+z');
+  await expectSource(page, "' @pos A 0 0\n' @pos B 300 0\n");
 
   // Saved at once: the browser's back button right after a press keeps it.
   await page.getByRole('button', { name: 'Library', exact: true }).click();
@@ -48,7 +62,7 @@ test('arrow keys move the selected class, written at once, one undo step per bur
   await expect(page.getByRole('button', { name: 'Open Harbor' })).toBeVisible();
   await page.getByRole('button', { name: 'Open Harbor' }).click();
   await page.waitForFunction(() => window.__umlaut?.ready());
-  await expectSource(page, "' @pos A 10 0\n");
+  await expectSource(page, "' @pos A -5 0\n");
 });
 
 test('dragging a class past the edge of its package keeps it in that package', async ({ page }) => {

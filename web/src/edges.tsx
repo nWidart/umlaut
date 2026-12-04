@@ -75,10 +75,10 @@ const overlapArea = (a: Rect, b: Rect) =>
 
 /**
  * Where the toolbar goes, in screen px within the canvas: above the middle of the edge, else below
- * it, beside it, above or below the edge's classes, or just above or below a canvas control,
- * whichever first stays inside the canvas without covering those classes or the canvas `controls`
- * (which would take its clicks); else wherever inside it covers the least of the controls. Slid
- * sideways to stay inside the canvas.
+ * it, beside it, above or below the edge's classes, or just above or below a canvas control (the
+ * nearest first), whichever first stays inside the canvas without covering those classes or the
+ * canvas `controls` (which would take its clicks); else wherever inside it covers the least of the
+ * controls. Slid sideways to stay inside the canvas.
  */
 function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: number; h: number }, ends: Rect[], controls: Rect[]): { x: number; y: number } {
   const { w, h } = size;
@@ -93,7 +93,9 @@ function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: numbe
     rect(at.x - GAP - w, at.y - h / 2),
     rect(centred, top - GAP - h),
     rect(centred, bottom + GAP),
-    ...controls.flatMap((c) => [rect(centred, c.y - GAP - h), rect(centred, c.y + c.h + GAP)]),
+    // Nearest the edge first: past the control in the way, not past one across the canvas.
+    ...controls.flatMap((c) => [rect(centred, c.y - GAP - h), rect(centred, c.y + c.h + GAP)])
+      .sort((a, b) => Math.abs(a.y + h / 2 - at.y) - Math.abs(b.y + h / 2 - at.y)),
   ];
   const inside = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN;
   // Lower is better; leaving the canvas is worse than any cover.

@@ -127,10 +127,10 @@ test('the edge toolbar stays inside the canvas, off the classes it connects and 
   await expect(toolbar).toBeVisible();
   expect(await inside()).toBe(true);
 
-  // On a narrow canvas, with room between the classes, panned so the toolbar's usual spot above
-  // the edge is under the viewport pill (then top-left) or the dock, or the edge is at the very
+  // On a narrow canvas, with room between the classes, the edge moved so the toolbar's usual spot
+  // above it is under the viewport pill (then top-left) or the dock, or the edge is at the very
   // bottom: the toolbar keeps clear of every canvas control (pills, dock), so its buttons take
-  // the clicks.
+  // the clicks, and stays near its edge.
   await page.evaluate(() => window.__umlaut.setText("@startuml\nclass A\nclass B\nA --> B\n' @pos A 0 0\n' @pos B 600 0\n@enduml\n"));
   await expect.poll(() => page.evaluate(() => window.__umlaut.model()!.elements.find((e) => e.id === 'B')!.position?.[0])).toBe(600);
   await page.setViewportSize({ width: 800, height: 650 });
@@ -142,16 +142,28 @@ test('the edge toolbar stays inside the canvas, off the classes it connects and 
   await page.mouse.click(p.x, p.y);
   const flow = (await page.locator('.react-flow').boundingBox())!;
   const [pr, dr] = [(await pill.boundingBox())!, (await dock.boundingBox())!];
-  // Where the edge's middle goes; `off` grabs empty canvas above or below the edge, away from the control.
-  for (const { where, target, off, button, arrow } of [
-    { where: 'below the pill', target: { x: pr.x + pr.width / 2, y: pr.y + pr.height + 20 }, off: 100, button: /^Composition/, arrow: 'A --* B' },
-    { where: 'in the dock', target: { x: dr.x + dr.width / 2, y: dr.y + 15 }, off: -100, button: /^Aggregation/, arrow: 'A --o B' },
-    { where: 'at the bottom', target: { x: dr.x + dr.width / 2, y: flow.y + flow.height - 4 }, off: -100, button: /^Inheritance/, arrow: 'A --|> B' },
+  for (const { where, target, button, arrow } of [
+    { where: 'below the pill', target: { x: pr.x + pr.width / 2, y: pr.y + pr.height + 20 }, button: /^Composition/, arrow: 'A --* B' },
+    { where: 'in the dock', target: { x: dr.x + dr.width / 2, y: dr.y + 15 }, button: /^Aggregation/, arrow: 'A --o B' },
+    { where: 'at the bottom', target: { x: dr.x + dr.width / 2, y: flow.y + flow.height - 4 }, button: /^Inheritance/, arrow: 'A --|> B' },
   ]) {
-    p = await edgePoint(page, wide);
-    await drag(page, { x: p.x, y: p.y + off }, { x: target.x, y: target.y + off });
+    // Rewrites the two layout lines (the relation, and so its selection, stay) so the edge's
+    // middle is at `target` on screen.
+    await page.evaluate(({ x, y }) => {
+      const vp = new DOMMatrix(getComputedStyle(document.querySelector('.react-flow__viewport')!).transform);
+      const r = document.querySelector('.react-flow')!.getBoundingClientRect();
+      const h = document.querySelector('.react-flow__node[data-id="A"]')!.getBoundingClientRect().height / vp.a;
+      const fx = (x - r.left - vp.e) / vp.a, fy = (y - r.top - vp.f) / vp.a - h / 2;
+      const text = window.__umlaut.getText(), at = text.indexOf("' @pos A");
+      window.__umlaut.edit(at, text.indexOf('@enduml'), `' @pos A ${Math.round(fx - 300)} ${Math.round(fy)}\n' @pos B ${Math.round(fx + 190)} ${Math.round(fy)}\n`);
+    }, target);
+    // (The edge is redrawn on the way: it can be missing for a moment.)
+    await expect.poll(async () => Math.abs((await edgePoint(page, wide).catch(() => ({ y: Infinity }))).y - target.y)).toBeLessThan(2);
+    await expect(page.locator(`.react-flow__edge[data-id="${wide}"]`)).toHaveClass(/selected/);
     const t = (await toolbar.boundingBox())!;
     for (const c of await controls.all()) expect(overlaps(t, (await c.boundingBox())!), `toolbar under a control, edge ${where}`).toBe(false);
+    // Just past whatever control is in the way, not across the canvas.
+    expect(Math.abs(t.y + t.height / 2 - target.y), `toolbar far from the edge, edge ${where}`).toBeLessThan(120);
     await toolbar.getByRole('button', { name: button }).click();
     await expectSource(page, `${arrow}\n`);
   }

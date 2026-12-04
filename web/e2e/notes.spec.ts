@@ -1,4 +1,4 @@
-import { dialog, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, paletteOption, source, test } from './helpers';
+import { center, dialog, drag, emptyCanvas, expect, expectNotInSource, expectSource, header, node, open, P, paletteOption, source, test } from './helpers';
 import type { Page } from '@playwright/test';
 
 const N2 = `${P}.entity.n2`; // note "Marker Interface" as n2, linked to Shipment
@@ -35,7 +35,7 @@ test('double-clicking a note edits its text; several lines become a block', asyn
   await expectSource(page, '            note as n2\n              Marker interface\n              for every document\n            end note\n            n2 .. Shipment\n');
 });
 
-test('a note attached to a class from its menu, without connection handles, then made floating and linked', async ({ page }) => {
+test('a note attached to a class from its menu, without connection handles and refusing links, then made floating and linked', async ({ page }) => {
   // B sits where a note beside A would go.
   await open(page, "@startuml\nclass A\nclass B\n' @pos A 0 0\n' @pos B 150 0\n@enduml\n");
   const h = await header(page, 'A');
@@ -50,6 +50,11 @@ test('a note attached to a class from its menu, without connection handles, then
   await noteNode.hover();
   await expect(noteNode.locator('.react-flow__handle')).toHaveCount(4);
   for (const h of await noteNode.locator('.react-flow__handle').all()) await expect(h).toBeHidden();
+  // Nothing links to it: a connection dropped on it says why, as a sentence.
+  await node(page, 'B').hover();
+  await drag(page, await center(node(page, 'B').locator('.react-flow__handle-bottom')), await center(noteNode));
+  await expect(page.locator('.toast')).toHaveText("Can't link to an attached note, which has no name: make it a floating note first");
+  await expectNotInSource(page, ' .. ');
   const note = (await noteNode.boundingBox())!;
   for (const id of ['A', 'B']) {
     const b = (await node(page, id).boundingBox())!;

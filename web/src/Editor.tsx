@@ -9,9 +9,10 @@ import { plantumlSupport } from './pumlLang';
 export interface EditorHandle {
   getText(): string;
   /** Applies edit batches as one undoable transaction; each batch is relative to the text after
-   *  the previous batches. Its own undo step, unless it is a `nudge` (a move by arrow keys) that
-   *  joins a burst of them. */
-  applyEdits(batches: TextEdit[][], nudge?: boolean): void;
+   *  the previous batches. Its own undo step, unless it is a `nudge` (a move by arrow keys, given
+   *  as a key naming the boxes moved) that goes on from the previous edit, a nudge of the same
+   *  boxes: the history joins a burst of those. */
+  applyEdits(batches: TextEdit[][], nudge?: string): void;
   select(range: Range): void;
   /** Shows diagnostics of the current text inline; they follow later edits until replaced. */
   setDiagnostics(diagnostics: Diagnostic[]): void;
@@ -22,8 +23,9 @@ export interface EditorHandle {
 interface Props {
   ref: Ref<EditorHandle>;
   initial: string;
-  /** After every change to the text, with what changed (to map positions through it). */
-  onChange(text: string, changes: ChangeDesc): void;
+  /** After every change to the text, with what changed (to map positions through it), and
+   *  whether it is an undo or redo. */
+  onChange(text: string, changes: ChangeDesc, fromHistory: boolean): void;
   /** Cursor moved by the user (not by `select`). Offset in UTF-16 code units. */
   onCursor?(offset: number): void;
   /** Whether undo / redo are possible, after every change. */
@@ -73,6 +75,8 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
   onCursorRef.current = onCursor;
   const onHistoryRef = useRef(onHistory);
   onHistoryRef.current = onHistory;
+  /** The boxes the last edit moved by arrow keys; null after any other edit. */
+  const lastNudge = useRef<string | null>(null);
 
   useEffect(() => {
     const v = new EditorView({
@@ -85,7 +89,9 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         lintGutter(),
         EditorView.updateListener.of((u) => {
           if (u.docChanged) {
-            onChangeRef.current(u.state.doc.toString(), u.changes);
+            if (!u.transactions.some((tr) => tr.isUserEvent(NUDGE))) lastNudge.current = null;
+            const fromHistory = u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'));
+            onChangeRef.current(u.state.doc.toString(), u.changes, fromHistory);
             onHistoryRef.current?.(undoDepth(u.state) > 0, redoDepth(u.state) > 0);
           }
           if (u.selectionSet && !u.transactions.some((tr) => tr.isUserEvent(CANVAS_SELECT))) {
@@ -106,7 +112,7 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
 
   useImperativeHandle(ref, () => ({
     getText: () => view.current!.state.doc.toString(),
-    applyEdits: (batches, nudge = false) => {
+    applyEdits: (batches, nudge) => {
       const v = view.current!;
       let changes: ChangeSet | null = null;
       let length = v.state.doc.length;
@@ -116,8 +122,12 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         changes = changes ? changes.compose(next) : next;
         length = next.newLength;
       }
+      if (!changes) return;
       // Other canvas edits are never joined, neither to the previous step nor by the next.
-      if (changes) v.dispatch(nudge ? { changes, userEvent: NUDGE } : { changes, userEvent: 'input.canvas', annotations: isolateHistory.of('full') });
+      const goesOn = nudge !== undefined && nudge === lastNudge.current;
+      const isolate = goesOn ? [] : isolateHistory.of(nudge === undefined ? 'full' : 'before');
+      v.dispatch({ changes, userEvent: nudge === undefined ? 'input.canvas' : NUDGE, annotations: isolate });
+      lastNudge.current = nudge ?? null;
     },
     setDiagnostics: (diagnostics) => {
       const v = view.current!;
