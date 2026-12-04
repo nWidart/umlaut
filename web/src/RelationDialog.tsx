@@ -1,6 +1,6 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import * as core from './core';
-import { RELATION_NAMES } from './edges';
+import { RELATION_NAMES, relationSentence, sentenceText } from './edges';
 import { SwapIcon } from './icons';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';
 import { EDITABLE_KINDS, type Model, type Relation, type RelationKind } from './model';
@@ -21,24 +21,6 @@ interface Props {
   getRef(): RelationRef | null;
   onSave(steps: Step[]): boolean;
   onClose(): void;
-}
-
-/** What a relation means, in words, from where its heads are. */
-export function describe(rel: Pick<Relation, 'from' | 'to' | 'kind' | 'leftHead' | 'rightHead'>): string {
-  const [from, to] = [shortName(rel.from), shortName(rel.to)];
-  // The decorated end: parent, whole or target.
-  const [tail_, head] = rel.rightHead !== 'none' || rel.leftHead === 'none' ? [from, to] : [to, from];
-  switch (rel.kind) {
-    case 'extension': return `${tail_} extends ${head}`;
-    case 'implementation': return `${tail_} implements ${head}`;
-    case 'composition': return `${head} is composed of ${tail_}`;
-    case 'aggregation': return `${head} aggregates ${tail_}`;
-    case 'dependency': return `${tail_} depends on ${head}`;
-    case 'directed_association': return `${tail_} navigates to ${head}`;
-    case 'association': return `${from} is associated with ${to}`;
-    case 'link': return `${from} is linked to ${to}`;
-    default: return `${from} relates to ${to}`;
-  }
 }
 
 const toPatch = (r: Relation): core.RelationPatch => ({
@@ -85,7 +67,7 @@ export function RelationDialog({ relationKey, model: liveModel, getText, getRef,
       // The rewritten statement: the first relation from where the old one started.
       const at = mapOffset(batches[0], refOf.current()!.at);
       const after = core.parse(text).relations.filter((r) => r.range.start >= at).sort((a, b) => a.range.start - b.range.start)[0];
-      return { error: null, preview: after ? text.slice(after.range.start, after.range.end) : '', meaning: after ? describe(after) : '' };
+      return { error: null, preview: after ? text.slice(after.range.start, after.range.end) : '', meaning: after ? sentenceText(relationSentence(after, shortName)) : '' };
     } catch (e) {
       return { error: e instanceof Error ? e.message : String(e), preview: '', meaning: '' };
     }

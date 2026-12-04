@@ -22,7 +22,7 @@ import { ELEMENT_KINDS, elementLabel, join, shortName } from './EditorDialog';
 import { FAR_ZOOM, LabelCulling, ZoomVar } from './farZoom';
 import { FOCUS_STEPS, focusDistances, packagesHolding } from './focus';
 import type { Host } from './host';
-import { MarkerDefs, RELATION_NAMES, connectionLine, edgeTypes, isClause, isNoteLink, type RelationEdge } from './edges';
+import { MarkerDefs, RELATION_NAMES, connectionLine, edgeTypes, isClause, isNoteLink, relationSentence, sentenceText, type RelationEdge } from './edges';
 import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Place, type Rect, type Size,
@@ -31,6 +31,7 @@ import { BackIcon, Chevron, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIc
 import { NamingContext, type Naming } from './InlineName';
 import { renderPng, renderSvg, type ExportOptions, type Scene } from './exportImage';
 import { InteractionContext, type Interaction } from './interaction';
+import { NAME_CHAR } from './library';
 import { LibraryPage } from './LibraryPage';
 import { displayName } from './library';
 import { elkLayout } from './layout';
@@ -62,7 +63,7 @@ const LEAVE_DISTANCE = 80;
 
 /** The canvas is one tab stop (see `tabStop`): every other element, and every relation, has
  *  tabIndex -1 and is reached with the keys below, so Tab never walks the whole diagram. Screen
- *  readers name the kind ("Crate, entity"; "Relation from A to B, dependency"). */
+ *  readers name the kind ("Crate, entity"; "Vessel navigates to TankService, directed association"). */
 const NODE_ATTRS = Object.fromEntries(Object.entries(KIND_LABELS).map(([k, name]) => [k, { tabIndex: -1, 'aria-roledescription': name.toLowerCase() }]));
 const EDGE_ATTRS = Object.fromEntries(Object.entries(RELATION_NAMES).map(([k, name]) => [k, { tabIndex: -1, 'aria-roledescription': name.toLowerCase() }]));
 const ALT = isMac ? '⌥' : 'Alt';
@@ -76,6 +77,12 @@ const ARIA: Partial<AriaLabelConfig> = {
 };
 /** Where xyflow handles keys itself: the canvas offers them to the shortcuts first. */
 const XYFLOW_KEYS = '.react-flow__node, .react-flow__edge';
+/** 1-based line of `offset` in `text`. */
+function lineOf(text: string, offset: number): number {
+  let line = 1;
+  for (let i = text.indexOf('\n'); i >= 0 && i < offset; i = text.indexOf('\n', i + 1)) line++;
+  return line;
+}
 const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, height: n.height! });
 
 /** Name for a new element of `kind`: `NewClass`, else `NewClass2`, `NewClass3`… No element has
@@ -113,6 +120,20 @@ function blurEditor() {
   if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
 }
 
+/** The element named `symbol`, else the first with a member that mentions it, with the range to
+ *  select: what a library search matched, found again in the open diagram. */
+function findSymbol(model: Model, symbol: string): { id: string; range: Range } | null {
+  const el = model.elements.find((e) => e.name === symbol);
+  if (el) return { id: el.id, range: el.range };
+  const c = NAME_CHAR.source;
+  const word = new RegExp(`(?<!${c})${symbol.replace(/\$/g, '\\$')}(?!${c})`);
+  for (const e of model.elements) {
+    const m = e.members.find((x) => word.test(x.text));
+    if (m) return { id: e.id, range: m.range };
+  }
+  return null;
+}
+
 /** Deepest package frame containing `p`. */
 function frameAt(frames: PackageFrame[], p: XYPosition): PackageFrame | undefined {
   return frames
@@ -126,13 +147,13 @@ export function App({ host }: { host: Host }) {
   if (!doc) return <LibraryPage host={host} />;
   return (
     <ReactFlowProvider key={doc.id}>
-      <Workspace host={host} initial={doc.text} />
+      <Workspace host={host} initial={doc.text} openAt={doc.focus} />
     </ReactFlowProvider>
   );
 }
 
 // Memoised: the document's name and save state change while it is open, and only DocName shows them.
-const Workspace = memo(function Workspace({ host, initial }: { host: Host; initial: string }) {
+const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Host; initial: string; openAt?: string }) {
   const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState<Model | null>(null);
@@ -201,9 +222,12 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
 
   /** Stable relation keys, following every change to the text (see relationIds.ts). */
   const relationIds = useRef(new RelationIds()).current;
+  /** The text `model` was parsed from, which its ranges point into. */
+  const modelText = useRef('');
   const parse = useCallback((text: string) => {
     const m = core.parse(text);
     relationIds.assign(m.relations, text);
+    modelText.current = text;
     return m;
   }, [relationIds]);
 
@@ -317,13 +341,6 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
     });
     return () => cancelAnimationFrame(frame);
   }, [elementNodes, newName]);
-
-  const fitted = useRef(false);
-  useEffect(() => {
-    if (fitted.current || !elementNodes.length) return;
-    fitted.current = true;
-    requestAnimationFrame(() => fitView(FIT));
-  }, [elementNodes, fitView]);
 
   // Package tabs call this through a stable wrapper (set below once commitPositions exists).
   const grabPackage = useRef<(pkg: string, e: ReactPointerEvent) => void>(() => {});
@@ -461,12 +478,13 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
       const highlight = hovered !== null ? ends.includes(hovered) : ends.some((x) => dist?.get(x) === 0);
       // An end nearer than the last step keeps the other end too.
       const kept = !dist || ends.some((x) => (dist.get(x) ?? Infinity) < focus);
+      const sentence = relationSentence(rel, shortName);
       return {
         id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
         // xyflow's default names the ends by full id ("Edge from org.example…").
-        ariaLabel: `Relation from ${shortName(rel.from)} to ${shortName(rel.to)}`,
+        ariaLabel: sentenceText(sentence),
         domAttributes: EDGE_ATTRS[rel.kind],
-        data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null ? !highlight : !kept },
+        data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null ? !highlight : !kept, sentence },
       };
     });
   }, [visibleRelations, routes, hovered, selectedEdge, focused, focus]);
@@ -1118,14 +1136,15 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
     setCenter(r.x + r.width / 2, r.y + r.height / 2, { zoom: Math.max(getZoom(), 0.85), duration: 200 });
   }, [setCenter, getZoom]);
 
-  /** Selects element `id` alone, on the canvas and in the source; false if there is none. */
-  const selectElement = useCallback((id: string) => {
+  /** Selects element `id` alone, on the canvas and in the source (`range`, else the element);
+   *  false if there is none. */
+  const selectElement = useCallback((id: string, range?: Range) => {
     const el = modelRef.current?.elements.find((e) => e.id === id);
     if (!el) return false;
     setSelectedEdge(null);
     setSelectedPkg(null);
     selectNode(id);
-    select(el.range);
+    select(range ?? el.range);
     return true;
   }, [selectNode, select]);
 
@@ -1140,13 +1159,24 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
     return !!node;
   }, []);
 
-  const goToElement = useCallback((id: string) => {
-    if (!selectElement(id)) return;
+  /** Selects an element and centres the view on it; the source selects `range`, else the element. */
+  const goToElement = useCallback((id: string, range?: Range) => {
+    if (!selectElement(id, range)) return;
     // Keys go to the canvas next, not to the source editor the palette was opened from.
     if (!focusNode(id)) blurEditor();
     const n = nodesRef.current.find((x) => x.id === id);
     if (n) centreOn(rectOf(n));
   }, [selectElement, focusNode, centreOn]);
+
+  // The first view: the whole diagram, or the class or member it was opened at.
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (fitted.current || !elementNodes.length || !model) return;
+    const target = openAt ? findSymbol(model, openAt) : null;
+    if (target && !elementNodes.some((n) => n.id === target.id)) return; // not placed yet
+    fitted.current = true;
+    requestAnimationFrame(() => (target ? goToElement(target.id, target.range) : fitView(FIT)));
+  }, [elementNodes, model, openAt, fitView, goToElement]);
 
   const goToPackage = useCallback((id: string) => {
     blurEditor(); // packages take no focus: the shortcuts then act on the selected package
@@ -1330,6 +1360,8 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
   };
 
   const diagnostics = model?.diagnostics ?? [];
+  // modelText is the text `model` came from: parse sets both together.
+  const diagLines = useMemo(() => (model?.diagnostics ?? []).map((d) => lineOf(modelText.current, d.range.start)), [model]);
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
   // A broken document shows its diagnostics instead: the canvas is not truly empty then.
   const blank = !!model && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
@@ -1432,8 +1464,8 @@ const Workspace = memo(function Workspace({ host, initial }: { host: Host; initi
               <div className="diag-list">
                 {parseError && <div className="diag error">Parse failed: {parseError}</div>}
                 {diagnostics.map((d, i) => (
-                  <button key={i} className={`diag ${d.severity}`} onClick={() => select(d.range)}>
-                    {d.severity}: {d.message}
+                  <button key={i} className={`diag ${d.severity}`} onClick={() => { select(d.range); editor.current?.focus(); }} title={`Go to line ${diagLines[i]}`}>
+                    <span className="diag-line">L{diagLines[i]}</span>{d.severity}: {d.message}
                   </button>
                 ))}
               </div>

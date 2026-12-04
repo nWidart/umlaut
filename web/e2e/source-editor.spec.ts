@@ -25,7 +25,7 @@ test('hides the diagnostics strip when there are none', async ({ page }) => {
   await expect(page.locator('.cm-lintRange-error')).toHaveCount(0);
 });
 
-test('shows diagnostics inline and in a collapsible strip', async ({ page }) => {
+test('shows diagnostics inline and in a collapsible strip, by line; Enter on one focuses its statement in the source', async ({ page }) => {
   await open(page, '@startuml\nenum Color { RED }\nclass A\n@enduml\n');
   // Inline: an underline on the statement and a marker in the gutter.
   const underline = page.locator('.cm-lintRange-error');
@@ -40,17 +40,16 @@ test('shows diagnostics inline and in a collapsible strip', async ({ page }) => 
   await expect(strip.locator('summary')).toHaveText(/Problems\s*1/);
   const entry = strip.locator('.diag.error');
   await expect(entry).toContainText('members on the');
+  await expect(entry.locator('.diag-line')).toHaveText('L2');
   await strip.locator('summary').click();
   await expect(entry).toBeHidden();
   await strip.locator('summary').click();
 
-  // Clicking an entry selects its statement in the source.
-  await entry.click();
+  // Activating an entry selects its statement in the source and moves focus there.
+  await entry.press('Enter');
+  await expect(page.locator('.cm-content')).toBeFocused();
   await expect(page.locator('.cm-selectionBackground').first()).toBeVisible();
-  expect(await page.evaluate(() => {
-    const sel = window.getSelection()?.toString() ?? '';
-    return sel || document.querySelector('.cm-activeLine')?.textContent || '';
-  })).toContain('enum Color');
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('RED');
 
   // Typing before the statement keeps the underline on the offending member; fixing the text clears everything.
   await page.evaluate(() => window.__umlaut.edit(0, 0, "' moved\n"));

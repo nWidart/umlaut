@@ -210,8 +210,9 @@ body.resizing * { pointer-events: none; }
 .editor .cm-editor { height: 100%; font-size: 12.5px; }
 .editor .cm-scroller { font-family: var(--mono); font-variant-ligatures: none; }
 .diagnostics { max-height: 25%; overflow: auto; border-top: 1px solid var(--border-subtle); padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
-.diag { text-align: left; border: 0; background: none; padding: 2px 4px; font-size: 12px; border-radius: 4px; }
+.diag { display: flex; align-items: baseline; text-align: left; border: 0; background: none; padding: 2px 4px; font-size: 12px; border-radius: 4px; }
 .diag:hover { background: var(--surface-hover); }
+.diag-line { flex: none; min-width: 3ch; margin-right: 6px; font-family: var(--mono); font-size: 11px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .diag.error { color: var(--danger-text); }
 .diag.warning { color: var(--warning-text); }
 
@@ -406,6 +407,16 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .edge-toolbar button, .selection-toolbar button {
   display: inline-flex; align-items: center; min-height: 22px; font-family: var(--mono); font-size: 12px; border: 0; background: none; padding: 3px 6px; border-radius: 5px; color: var(--text-secondary); white-space: pre;
 }
+.edge-toolbar { flex-direction: column; gap: 0; }
+.edge-toolbar-row { display: flex; gap: 2px; }
+/* As wide as the buttons, never wider: long class names wrap. */
+.edge-sentence { width: 0; min-width: 100%; box-sizing: border-box; margin: 0; padding: 3px 6px 4px; font-size: 12px; line-height: 16px; color: var(--text-primary); overflow-wrap: anywhere; }
+.edge-sentence strong { font-weight: 600; }
+.edge-sentence-kind { color: var(--text-secondary); }
+.edge-toolbar .keycap {
+  position: absolute; right: 1px; bottom: 0; font: 600 8px/1 var(--sans); color: var(--text-tertiary); border: 0; padding: 0; background: none; pointer-events: none;
+}
+.edge-toolbar button.active .keycap { color: var(--accent-text); }
 .edge-toolbar button:hover, .selection-toolbar button:hover { background: var(--surface-hover); }
 .edge-toolbar button.active, .selection-toolbar button.active { background: var(--accent-soft-strong); color: var(--accent-text); }
 .selection-toolbar button { gap: 5px; font-family: var(--sans); }
@@ -742,6 +753,12 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .card .icon-btn.star:not(.on), .card .icon-btn.more { opacity: 0; }
 .card:hover .icon-btn, .card:focus-within .icon-btn { opacity: 1; }
 .card-badge { flex: none; font-size: 11px; font-weight: 500; color: var(--text-secondary); background: var(--surface-sunken); border: 1px solid var(--line); border-radius: 999px; padding: 0 7px; line-height: 16px; }
+.item-match { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 12px; }
+.match-link { padding: 0; border: 0; background: none; border-radius: 3px; }
+.match-link:hover code { text-decoration: underline; }
+.item-match code { font-family: var(--mono); font-size: 11px; color: var(--accent-text); }
+.row-name { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.row-name .row-open { flex: none; max-width: 70%; }
 .card-badge.error { color: var(--danger-text); border-color: var(--danger-border); background: var(--danger-soft); }
 
 .lib-table { width: 100%; border-collapse: collapse; }
@@ -769,14 +786,16 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .templates { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; border: 0; }
 .templates legend { padding: 0; margin-bottom: 6px; }
 .template {
-  display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; padding: 8px 10px;
+  display: grid; grid-template-columns: auto 1fr auto; column-gap: 10px; align-items: center; padding: 8px 10px;
   border: 1px solid var(--border-subtle); border-radius: 8px; cursor: pointer; font-weight: 400 !important;
 }
 .template:hover { background: var(--surface-hover); }
 .template:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .template input { grid-row: span 2; margin: 0; accent-color: var(--accent); }
 .template-name { font-weight: 600; font-size: 13px; }
-.template-desc { color: var(--text-secondary); font-size: 12px; }
+.template-desc { grid-column: 2; color: var(--text-secondary); font-size: 12px; }
+.template-thumb { grid-column: 3; grid-row: 1 / span 2; width: 88px; }
+.template-thumb .thumb { padding: 4px; border: 1px solid var(--border-subtle); border-radius: 6px; font-size: 10px; }
 .field-note { margin: 2px 0 0; font-size: 12px; color: var(--text-secondary); }
 .dialog-text { margin: 0; line-height: 1.5; color: var(--text-primary); }
 .dialog-foot button.danger-solid { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
@@ -944,7 +963,7 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 }
 
 /* Relation previews in the selected-edge toolbar: drawn in the button colour. */
-.edge-toolbar button:has(> .relation-preview) { padding: 4px 5px; }
+.edge-toolbar button:has(> .relation-preview) { position: relative; padding: 4px 7px 4px 5px; }
 .relation-preview { display: block; flex: none; overflow: visible; }
 
 /* Files dragged in from the file manager: the whole library takes the drop */

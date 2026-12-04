@@ -18,6 +18,8 @@ export interface HostDocument {
   save: SaveState;
   /** Whether `renameDocument` can rename it (a new desktop diagram gets its name when saved). */
   renamable: boolean;
+  /** A class or member name to select and show once the diagram is drawn. */
+  focus?: string;
 }
 
 /** What the host may do with the mounted workspace. */
@@ -37,8 +39,8 @@ export interface Host {
   connect(workspace: HostWorkspace): () => void;
   /** Called on every text change. */
   textChanged(text: string): void;
-  /** Opens a library diagram. */
-  openDiagram(path: string): void;
+  /** Opens a library diagram, at the class or member named `focus` when given. */
+  openDiagram(path: string, focus?: string): void;
   /** Closes the document (asking about unsaved changes first) and shows the library. */
   showLibrary(): void;
   /** Renames the open document's file to `name` (with its extension) where it is; rejects with a
@@ -88,6 +90,8 @@ async function createBrowserHost(): Promise<Host> {
   let path: string | null = null;
   let id = 0;
   let unsaved: { path: string; text: string } | null = null;
+  /** Where openDiagram asked the next diagram to open; a reload shows the whole diagram. */
+  let focus: string | undefined;
   let timer: number | undefined;
   const subscribers = new Set<() => void>();
   const notify = () => subscribers.forEach((f) => f());
@@ -125,11 +129,13 @@ async function createBrowserHost(): Promise<Host> {
   const follow = async () => {
     await flush();
     const want = pathInUrl();
+    const at = focus;
+    focus = undefined;
     if (want === path && (doc || !want)) return;
     const entry = want ? await library.read(want) : undefined;
     if (want && !entry) history.replaceState(null, '', '#/'); // gone: show the library instead
     path = entry ? want : null;
-    doc = entry ? { id: ++id, text: entry.text ?? '', name: baseName(entry.path), save: 'saved', renamable: true } : null;
+    doc = entry ? { id: ++id, text: entry.text ?? '', name: baseName(entry.path), save: 'saved', renamable: true, focus: at } : null;
     notify();
   };
 
@@ -165,7 +171,10 @@ async function createBrowserHost(): Promise<Host> {
       clearTimeout(timer);
       timer = window.setTimeout(() => void serial(flush), SAVE_DELAY);
     },
-    openDiagram: (p) => { location.hash = editUrl(p); },
+    openDiagram: (p, at) => {
+      focus = at;
+      location.hash = editUrl(p);
+    },
     showLibrary: () => { location.hash = '#/'; },
     renameDocument: (name) => serial(() => rename(name)),
     saveNow: async () => {

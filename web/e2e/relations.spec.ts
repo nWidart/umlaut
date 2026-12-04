@@ -2,13 +2,15 @@ import { center, dialog, drag, edgePoint, emptyCanvas, expect, expectNotInSource
 
 async function selectEdge(page: import('@playwright/test').Page, from: string, to: string) {
   const key = await relationKey(page, from, to);
+  // The model changes before the canvas draws it.
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"] path.react-flow__edge-path`)).toHaveCount(1);
   const p = await edgePoint(page, key);
   await page.mouse.click(p.x, p.y);
   await expect(page.locator('.edge-toolbar')).toBeVisible();
   return key;
 }
 
-test('every relation button shows a preview, names its syntax, and one is active', async ({ page }) => {
+test('every relation button shows a preview and its number key, names its syntax, and one is active', async ({ page }) => {
   await open(page);
   await selectEdge(page, 'CrateRepository', 'CrateService');
   const kinds = page.locator('.edge-toolbar button:has(> svg.relation-preview)');
@@ -17,19 +19,27 @@ test('every relation button shows a preview, names its syntax, and one is active
   for (const [i, arrow] of arrows.entries()) {
     const button = kinds.nth(i);
     await expect(button.locator('svg.relation-preview')).toBeVisible();
+    await expect(button.locator('.keycap')).toHaveText(String(i + 1));
     await expect(button).toHaveAccessibleName(new RegExp(`\\(${arrow.replace(/[.*|]/g, '\\$&')}\\) · ${i + 1}$`));
   }
   await expect(page.locator('.edge-toolbar button.active')).toHaveCount(1);
   await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveAccessibleName('Directed association (<--) · 7');
 });
 
-test('number keys change the type of the selected relation', async ({ page }) => {
+test('number keys change the type of the selected relation, which the toolbar puts in a sentence', async ({ page }) => {
   await open(page);
   await selectEdge(page, 'CrateRepository', 'CrateService');
+  const sentence = page.locator('.edge-sentence');
+  await expect(sentence).toHaveText('CrateService navigates to CrateRepository');
+  // The whole of an aggregation comes first, wherever its diamond is written.
+  await page.keyboard.press('4');
+  await expectSource(page, '            CrateRepository o-- CrateService\n');
+  await expect(sentence).toHaveText('CrateRepository aggregates CrateService');
   await page.keyboard.press('5');
   await expectSource(page, '            CrateRepository <.. CrateService\n');
+  await expect(sentence).toHaveText('CrateService depends on CrateRepository');
   await page.keyboard.press('ControlOrMeta+z');
-  await expectSource(page, '            CrateRepository <-- CrateService\n');
+  await expectSource(page, '            CrateRepository o-- CrateService\n');
   await page.keyboard.press('ControlOrMeta+Shift+z');
   await expectSource(page, '            CrateRepository <.. CrateService\n');
 });
@@ -48,7 +58,7 @@ test('Backspace deletes the selected relation', async ({ page }) => {
   await expectNotInSource(page, 'CrateRepository <-- CrateService');
 });
 
-test('the relation editor sets type, cardinalities, label and direction', async ({ page }) => {
+test('the relation editor sets type, cardinalities, label and direction; a label gives the sentence its verb', async ({ page }) => {
   await open(page);
   const key = await relationKey(page, 'CrateRepository', 'CrateService');
   const p = await edgePoint(page, key);
@@ -65,16 +75,26 @@ test('the relation editor sets type, cardinalities, label and direction', async 
   await d.getByLabel('Cardinality at CrateService').fill('*');
   await d.getByRole('button', { name: '+ Label' }).click();
   await page.keyboard.type('owns');
+  await expect(d.locator('.meaning')).toHaveText('CrateRepository owns CrateService (composition)');
   await d.getByRole('button', { name: '+ Layout direction' }).click();
   await d.locator('.segmented label', { hasText: 'Left' }).click();
   await d.getByRole('button', { name: 'Save' }).click();
   await expectSource(page, '            CrateRepository "1" *-left- "*" CrateService : owns\n');
+
+  // The toolbar says it too, class names in bold; a label pointing left reads right to left.
+  await page.evaluate(() => window.__umlaut.setText(window.__umlaut.getText().replace(': owns\n', ': owns <\n')));
+  await expect.poll(() => page.evaluate(() => window.__umlaut.model()!.relations.some((r) => r.label === 'owns <'))).toBe(true);
+  const owned = await selectEdge(page, 'CrateRepository', 'CrateService');
+  await expect(page.locator('.edge-sentence')).toHaveText('CrateService owns CrateRepository (composition)');
+  await expect(page.locator('.edge-sentence strong')).toHaveText(['CrateService', 'CrateRepository']);
+  await expect(page.locator(`.react-flow__edge[data-id="${owned}"]`)).toHaveAttribute('aria-label', 'CrateService owns CrateRepository (composition)');
 });
 
-test('a relation declared on the class opens the class editor', async ({ page }) => {
+test('a relation declared on the class reads as a sentence and opens the class editor', async ({ page }) => {
   await open(page);
-  const key = await relationKey(page, 'entity.Crate', 'Shipment');
-  const p = await edgePoint(page, key);
+  await selectEdge(page, 'entity.Crate', 'Shipment');
+  await expect(page.locator('.edge-sentence')).toHaveText('Crate implements Shipment');
+  const p = await edgePoint(page, await relationKey(page, 'entity.Crate', 'Shipment'));
   await page.mouse.dblclick(p.x, p.y);
   await expect(page.locator('dialog[open] h1')).toHaveText('Edit Crate');
   await expect(dialog(page).locator('.chip')).toHaveText(['Shipment']);
@@ -91,6 +111,7 @@ test('a note link has no type buttons, ignores number keys and opens its note’
     await selectEdge(page, from, to);
     await expect(page.locator('.edge-toolbar button:has(> svg.relation-preview)')).toHaveCount(0);
     await expect(page.locator('.edge-toolbar')).toContainText('note link');
+    await expect(page.locator('.edge-sentence')).toHaveCount(0);
     await page.keyboard.press('3');
     await page.keyboard.press('Enter');
     await expect(dialog(page).locator('h1')).toHaveText('Edit note');
@@ -222,7 +243,7 @@ test('Connect to… (R or the palette) adds a relation of the last used type to 
   await expectSource(page, 'Vessel --> TankService\n');
   const key = await relationKey(page, 'entity.Vessel', 'TankService');
   await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveClass(/selected/);
-  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveAttribute('aria-label', 'Relation from Vessel to TankService');
+  await expect(page.locator(`.react-flow__edge[data-id="${key}"]`)).toHaveAttribute('aria-label', 'Vessel navigates to TankService');
   await page.keyboard.press('3');
   await expectSource(page, 'Vessel --* TankService\n');
   await page.keyboard.press('ControlOrMeta+z');

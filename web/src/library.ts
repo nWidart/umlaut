@@ -175,11 +175,39 @@ export function sortEntries<T extends LibraryEntry>(entries: T[], key: SortKey):
   return [...entries].sort((a, b) => (key === 'name' ? byName(a, b) : b[key] - a[key] || byName(a, b)));
 }
 
+/** A character of a class, member or package name, as search results and the editor read them. */
+export const NAME_CHAR = /[\w$]/;
+
+/** The words of a search, lowercased. */
+const queryWords = (query: string) => query.toLowerCase().split(/\s+/).filter(Boolean);
+
 /** Whether a diagram's name or text contains every word of `query`, ignoring case. */
 export function matches(entry: LibraryEntry, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = queryWords(query);
   const hay = `${displayName(entry.path)}\n${entry.text ?? ''}`.toLowerCase();
   return words.every((w) => hay.includes(w));
+}
+
+/** What a search hit inside the diagram's text rather than its name: the symbol around a match of
+ *  each word the name lacks, such as a class, member or package name; outside comments if it can. */
+export function matchedSymbols(entry: LibraryEntry, query: string): string[] {
+  const name = displayName(entry.path).toLowerCase();
+  const text = entry.text ?? '';
+  const lower = text.toLowerCase();
+  const inComment = (at: number) => text.slice(text.lastIndexOf('\n', at) + 1, at).trimStart().startsWith("'");
+  const found = new Set<string>();
+  for (const w of queryWords(query)) {
+    const first = name.includes(w) ? -1 : lower.indexOf(w);
+    if (first < 0) continue;
+    let at = first;
+    while (at >= 0 && inComment(at)) at = lower.indexOf(w, at + 1);
+    if (at < 0) at = first;
+    let start = at, end = at + w.length;
+    while (start > 0 && NAME_CHAR.test(text[start - 1])) start--;
+    while (end < text.length && NAME_CHAR.test(text[end])) end++;
+    found.add(text.slice(start, end));
+  }
+  return [...found];
 }
 
 /** A path for a copy of `name` in `folder` that no entry uses: "name", "name 2", … */

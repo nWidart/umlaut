@@ -13,6 +13,8 @@ export type RelationEdge = Edge<{
   highlight: boolean;
   /** Another node is hovered (or, in focus mode, selected): the edge fades back. */
   dimmed: boolean;
+  /** The relation in plain English (relationSentence). */
+  sentence: Sentence;
 }, 'relation'>;
 
 /** PlantUML arrow for each kind, as written left to right. */
@@ -27,6 +29,43 @@ export const RELATION_NAMES: Record<RelationKind, string> = {
   extension: 'Inheritance', implementation: 'Implementation', composition: 'Composition', aggregation: 'Aggregation',
   dependency: 'Dependency', association: 'Association', directed_association: 'Directed association', link: 'Link', other: 'Other',
 };
+
+/** Verb of each kind for a sentence about a relation (see relationSentence for which end comes first). */
+const KIND_SENTENCES: Record<RelationKind, string> = {
+  extension: 'inherits from', implementation: 'implements', composition: 'is composed of', aggregation: 'aggregates',
+  dependency: 'depends on', association: 'is associated with', directed_association: 'navigates to', link: 'is linked to', other: 'relates to',
+};
+
+/** A relation in plain English: "Customer aggregates Order", or with a label, "Customer places
+ *  Order", followed by the kind the label does not name. */
+export interface Sentence {
+  subject: string;
+  verb: string;
+  object: string;
+  /** The kind, lowercase, when a label gives the verb. */
+  kind: string | null;
+}
+
+/** Starts from the whole (diamond), else the end without the head (triangle or arrow), else the
+ *  left; a label reads left to right unless it points left. Shared by the edge toolbar, the edge's
+ *  accessible name and the relation editor. */
+export function relationSentence(rel: Relation, nameOf: (id: string) => string): Sentence {
+  const label = rel.label?.trim();
+  if (label) {
+    const back = label.startsWith('<') || label.endsWith('<');
+    const verb = label.replace(/^[<>]\s*|\s*[<>]$/g, '');
+    const [a, b] = back ? [rel.to, rel.from] : [rel.from, rel.to];
+    if (verb) return { subject: nameOf(a), verb, object: nameOf(b), kind: RELATION_NAMES[rel.kind].toLowerCase() };
+  }
+  const whole = (h: Head) => h === 'diamond_filled' || h === 'diamond_hollow';
+  const pointed = (h: Head) => h === 'triangle' || h === 'arrow';
+  const rightFirst = whole(rel.rightHead) || (!whole(rel.leftHead) && pointed(rel.leftHead) && !pointed(rel.rightHead));
+  const [a, b] = rightFirst ? [rel.to, rel.from] : [rel.from, rel.to];
+  return { subject: nameOf(a), verb: KIND_SENTENCES[rel.kind], object: nameOf(b), kind: null };
+}
+
+/** The sentence as plain text, for screen readers. */
+export const sentenceText = ({ subject, verb, object, kind }: Sentence) => `${subject} ${verb} ${object}${kind ? ` (${kind})` : ''}`;
 
 /** Declared by an `extends` / `implements` clause on the class, which the class editor owns. */
 export const isClause = (r: Pick<Relation, 'arrow'>) => r.arrow === 'extends' || r.arrow === 'implements';
@@ -106,7 +145,7 @@ function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: numbe
 }
 
 /** Kind switcher shown on the selected edge; counter-scaled so it stays readable at any zoom. */
-function EdgeToolbar({ rel, at, ends }: { rel: Relation; at: Pt; ends: [string, string] }) {
+function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sentence; at: Pt; ends: [string, string] }) {
   const { setRelationKind, deleteRelation, openRelationEditor, swapRelation } = useInteraction();
   const [tx, ty, zoom] = useStore((s) => s.transform);
   const canvas = { w: useStore((s) => s.width), h: useStore((s) => s.height) };
@@ -151,41 +190,50 @@ function EdgeToolbar({ rel, at, ends }: { rel: Relation; at: Pt; ends: [string, 
       style={{ transform: `translate(${(p.x - tx) / zoom}px, ${(p.y - ty) / zoom}px) scale(${1 / zoom})` }}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      {rel.editable ? (
-        EDITABLE_KINDS.map((k, i) => {
-          const arrow = core.rewriteArrow(rel.arrow, k);
-          const name = `${RELATION_NAMES[k]} (${arrow}) · ${i + 1}`;
-          return (
-            <button
-              key={k}
-              className={k === rel.kind ? 'active' : ''}
-              title={name}
-              aria-label={name}
-              aria-pressed={k === rel.kind}
-              onClick={() => setRelationKind(rel.key, k)}
-            >
-              <RelationPreview kind={k} arrow={arrow} />
-            </button>
-          );
-        })
-      ) : (
-        <span className="edge-toolbar-note">
-          {rel.arrow === 'of' ? 'attached note' : note ? 'note link' : <>declared by <code>{rel.arrow}</code> on the class</>}
-        </span>
+      {!note && (
+        <p className="edge-sentence">
+          <strong>{sentence.subject}</strong> {sentence.verb} <strong>{sentence.object}</strong>
+          {sentence.kind && <span className="edge-sentence-kind"> ({sentence.kind})</span>}
+        </p>
       )}
-      {rel.editable && (
-        <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}><SwapIcon /></button>
-      )}
-      <button
-        title={note ? 'Edit note… (↵)' : 'Edit… (↵)'}
-        aria-label={note ? 'Edit note' : 'Edit relation'}
-        onClick={() => openRelationEditor(rel.key)}
-      >
-        <MoreIcon />
-      </button>
-      {rel.arrow !== 'of' && (
-        <button className="danger" title="Delete (⌫)" aria-label="Delete relation" onClick={() => deleteRelation(rel.key)}><CloseIcon /></button>
-      )}
+      <div className="edge-toolbar-row">
+        {rel.editable ? (
+          EDITABLE_KINDS.map((k, i) => {
+            const arrow = core.rewriteArrow(rel.arrow, k);
+            const name = `${RELATION_NAMES[k]} (${arrow}) · ${i + 1}`;
+            return (
+              <button
+                key={k}
+                className={k === rel.kind ? 'active' : ''}
+                title={name}
+                aria-label={name}
+                aria-pressed={k === rel.kind}
+                onClick={() => setRelationKind(rel.key, k)}
+              >
+                <RelationPreview kind={k} arrow={arrow} />
+                <kbd className="keycap" aria-hidden>{i + 1}</kbd>
+              </button>
+            );
+          })
+        ) : (
+          <span className="edge-toolbar-note">
+            {rel.arrow === 'of' ? 'attached note' : note ? 'note link' : <>declared by <code>{rel.arrow}</code> on the class</>}
+          </span>
+        )}
+        {rel.editable && (
+          <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}><SwapIcon /></button>
+        )}
+        <button
+          title={note ? 'Edit note… (↵)' : 'Edit… (↵)'}
+          aria-label={note ? 'Edit note' : 'Edit relation'}
+          onClick={() => openRelationEditor(rel.key)}
+        >
+          <MoreIcon />
+        </button>
+        {rel.arrow !== 'of' && (
+          <button className="danger" title="Delete (⌫)" aria-label="Delete relation" onClick={() => deleteRelation(rel.key)}><CloseIcon /></button>
+        )}
+      </div>
     </div>
   );
 }
@@ -204,7 +252,7 @@ export function nearEnd(p: Pt, q: Pt): Pt {
 
 export function RelationEdgeView({ id, source, target, data, selected }: EdgeProps<RelationEdge>) {
   if (!data || data.route.length < 2) return null;
-  const { rel, route, highlight } = data;
+  const { rel, route, highlight, sentence } = data;
   const dimmed = data.dimmed && !selected;
   const n = route.length;
   const label = (text: string, p: Pt, cls: string) => (
@@ -232,7 +280,7 @@ export function RelationEdgeView({ id, source, target, data, selected }: EdgePro
       />
       {(rel.label || rel.fromCard || rel.toCard || selected) && (
         <EdgeLabelRenderer>
-          {selected && <EdgeToolbar rel={rel} at={midpoint(route)} ends={[source, target]} />}
+          {selected && <EdgeToolbar rel={rel} sentence={sentence} at={midpoint(route)} ends={[source, target]} />}
           {rel.label && label(rel.label, midpoint(route), 'main')}
           {rel.fromCard && label(rel.fromCard, nearEnd(route[0], route[1]), 'cardinality')}
           {rel.toCard && label(rel.toCard, nearEnd(route[n - 1], route[n - 2]), 'cardinality')}
