@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  Background, ConnectionMode, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow,
+  Background, ConnectionMode, NodeToolbar, Position, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow, useStore,
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import { MENUS, actionForKey, buildMenu, hintOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
+import { MENUS, actionForKey, actionById, buildMenu, hintOf, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint } from './actions';
 import { CanvasDock } from './CanvasDock';
 import { ClassDialog, type DialogRequest, type Place } from './ClassDialog';
 import { CommandPalette } from './CommandPalette';
@@ -18,13 +18,15 @@ import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
 import { elementLabel, join, shortName } from './EditorDialog';
+import { FAR_ZOOM, LabelCulling, ZoomVar } from './farZoom';
+import { FOCUS_STEPS, focusDistances, packagesHolding } from './focus';
 import type { Host } from './host';
 import { MarkerDefs, RELATION_NAMES, connectionLine, edgeTypes, isClause, isNoteLink, type RelationEdge } from './edges';
 import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Rect, type Size,
 } from './geometry';
-import { BackIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import { BackIcon, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { InteractionContext, type Interaction } from './interaction';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
@@ -38,7 +40,7 @@ import { useToast } from './toast';
 import { useRoutes } from './useRoutes';
 import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, sequence, type Step } from './textEdits';
-import { ViewportPill } from './ViewportPill';
+import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
 
@@ -129,6 +131,10 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const [drop, setDrop] = useState<{ pkg: string; refused: string | null } | null>(null);
   const [lastKind, setLastKind] = useState<RelationKind>('directed_association');
   const [quick, setQuick] = useState<QuickCreateRequest | null>(null);
+  /** Focus mode, as the steps of relations from the selection that stay (0: off). */
+  const [focus, setFocus] = useState(0);
+  const [minimap, toggleMinimap] = useMinimap();
+  const far = useStore((s) => s.transform[2] < FAR_ZOOM);
   const { pane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane();
   const { theme } = useTheme();
 
@@ -316,7 +322,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     draggable: false, selectable: false, connectable: false, focusable: false, zIndex: depth,
   })), [frames, onGrab, onOpenPackage, drop, selectedPkg, placeholders]);
 
-  const selectedIds = elementNodes.filter((n) => n.selected).map((n) => n.id);
+  const selectedKey = elementNodes.filter((n) => n.selected).map((n) => n.id).join('\n');
+  const selectedIds = useMemo(() => (selectedKey ? selectedKey.split('\n') : []), [selectedKey]);
   const soleSelected = selectedIds.length === 1 ? selectedIds[0] : null;
   /** Element focused last (read whenever the selection or the boxes change). */
   const lastFocused = useRef<string | null>(null);
@@ -328,22 +335,58 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   const tabStopRef = useRef(tabStop);
   tabStopRef.current = tabStop;
 
-  // The tab stop's copy is kept per node object, so xyflow re-adopts it only when the node changes.
-  const asTabStop = useRef(new WeakMap<ElementNode, ElementNode>()).current;
-  const nodes = useMemo(() => [
-    ...packageNodes,
-    ...elementNodes.map((n) => {
-      if (n.id !== tabStop) return n;
-      let stop = asTabStop.get(n);
-      if (!stop) asTabStop.set(n, (stop = { ...n, domAttributes: { ...n.domAttributes, tabIndex: 0 } }));
-      return stop;
-    }),
-  ], [packageNodes, elementNodes, tabStop, asTabStop]);
-
   const visibleRelations = useMemo(
     () => (model?.relations ?? []).filter((r) => r.hidden !== true && rects.has(r.from) && rects.has(r.to)),
     [model, rects],
   );
+
+  // Focus mode: the selected elements and those up to `focus` relations away stay (beyond the
+  // first step, fainter), the rest fades back. Clearing the selection ends it.
+  useEffect(() => { if (!selectedIds.length) setFocus(0); }, [selectedIds]);
+  const focused = useMemo(() => {
+    if (!focus || !selectedIds.length || !model) return null;
+    const distance = focusDistances(model.relations, selectedIds, focus);
+    // A frame stays while anything kept is inside it.
+    return { distance, frames: packagesHolding(model.elements, (id) => distance.has(id)) };
+  }, [focus, selectedIds, model]);
+
+  /** Which name wins where names overlap when zoomed out: selected, then focused (nearer first),
+   *  then the one with more relations. */
+  const degree = useMemo(() => {
+    const d = new Map<string, number>();
+    for (const r of model?.relations ?? []) if (!r.hidden) for (const id of [r.from, r.to]) d.set(id, (d.get(id) ?? 0) + 1);
+    return d;
+  }, [model]);
+  const labelRank = useMemo(() => {
+    const selected = new Set(selectedIds);
+    return (id: string) => {
+      const d = focused?.distance.get(id);
+      return (selected.has(id) ? 1e6 : 0) + (d === undefined ? 0 : (FOCUS_STEPS + 1 - d) * 1e4) + (degree.get(id) ?? 0);
+    };
+  }, [selectedIds, focused, degree]);
+
+  // Copies with a class or as the tab stop are kept per node, so a node that did not change keeps
+  // its object (xyflow re-renders a node whose object changed).
+  const styledCopies = useRef(new WeakMap<ElementNode | PackageNode, ElementNode | PackageNode>()).current;
+  const nodes = useMemo(() => {
+    const styled = <N extends ElementNode | PackageNode>(n: N, className: string, tab = false): N => {
+      if (!className && !tab) return n;
+      const cached = styledCopies.get(n) as N | undefined;
+      if (cached && cached.className === className && (cached.domAttributes?.tabIndex === 0) === tab) return cached;
+      const copy = { ...n, className, ...(tab && { domAttributes: { ...n.domAttributes, tabIndex: 0 } }) };
+      styledCopies.set(n, copy);
+      return copy;
+    };
+    const focusClass = (id: string) => {
+      if (!focused) return '';
+      const d = focused.distance.get(id);
+      return d === undefined ? 'dimmed' : d > 1 ? 'faint' : '';
+    };
+    return [
+      ...packageNodes.map((n) => styled(n, focused && !focused.frames.has(n.data.pkg.id) ? 'dimmed' : '')),
+      ...elementNodes.map((n) => styled(n, focusClass(n.id), n.id === tabStop)),
+    ];
+  }, [packageNodes, elementNodes, focused, tabStop, styledCopies]);
 
   // Routed globally (ports are shared per box side); recomputed live while dragging.
   const routeInput = useMemo((): RouteInput => ({
@@ -353,17 +396,25 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
   }), [rects, visibleRelations, frames]);
   const routes = useRoutes(routeInput);
 
-  const edges = useMemo((): RelationEdge[] => visibleRelations.map((rel) => {
-    const id = rel.key;
-    const highlight = hovered !== null && (rel.from === hovered || rel.to === hovered);
-    return {
-      id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
-      // xyflow's default names the ends by full id ("Edge from org.example…").
-      ariaLabel: `Relation from ${shortName(rel.from)} to ${shortName(rel.to)}`,
-      domAttributes: EDGE_ATTRS[rel.kind],
-      data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null && !highlight },
-    };
-  }), [visibleRelations, routes, hovered, selectedEdge]);
+  const edges = useMemo((): RelationEdge[] => {
+    // Edges of the hovered node stand out and the others fade. Else, in focus mode, those of the
+    // selection stand out and those that do not lead to a kept element fade.
+    const dist = focused?.distance;
+    return visibleRelations.map((rel) => {
+      const id = rel.key;
+      const ends = [rel.from, rel.to];
+      const highlight = hovered !== null ? ends.includes(hovered) : ends.some((x) => dist?.get(x) === 0);
+      // An end nearer than the last step keeps the other end too.
+      const kept = !dist || ends.some((x) => (dist.get(x) ?? Infinity) < focus);
+      return {
+        id, type: 'relation', source: rel.from, target: rel.to, selected: id === selectedEdge, zIndex: highlight || id === selectedEdge ? 1 : 0,
+        // xyflow's default names the ends by full id ("Edge from org.example…").
+        ariaLabel: `Relation from ${shortName(rel.from)} to ${shortName(rel.to)}`,
+        domAttributes: EDGE_ATTRS[rel.kind],
+        data: { rel, route: routes.get(id) ?? [], highlight, dimmed: hovered !== null ? !highlight : !kept },
+      };
+    });
+  }, [visibleRelations, routes, hovered, selectedEdge, focused, focus]);
 
   const selectNode = useCallback((id: string | null) => {
     setElementNodes((nds) => nds.map((n) => (n.selected === (n.id === id) ? n : { ...n, selected: n.id === id })));
@@ -1016,6 +1067,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
     clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
+    stepFocus: () => setFocus((f) => (f + 1) % (FOCUS_STEPS + 1)),
+    toggleMinimap,
     openPalette: () => { setMenu(null); setPalette({}); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from }); },
   };
@@ -1027,6 +1080,8 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
     package: selectedPackage,
     at: null,
     sourceShown,
+    focus: focused ? focus : 0,
+    minimap,
     history,
     app: commands,
     ...target,
@@ -1087,10 +1142,13 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
           ? `${ALT}+arrows select the next element · arrows move it · L its relations · ↵ edit`
         : selectedPackage
           ? `Package ${selectedPackage.id}: Enter or double-click to edit · drag the tab to move it, onto another package to move it there · ⌫ delete (empty only) · ${more}`
+        : focused
+          ? `Focus: ${focused.distance.size - selectedIds.length} ${focus === 1 ? 'related to' : `within ${focus} steps of`} ${selectedIds.length > 1 ? `${selectedIds.length} selected` : shortName(selectedIds[0])} · ${hintOf('view.focus')} ${focus < FOCUS_STEPS ? `widens to ${focus + 1} steps · Esc exits` : 'or Esc exits'}`
         : selectedIds.length > 1
           ? `${selectedIds.length} selected: ⌫ delete · ${hintOf('package.wrap')} wraps them in a new package`
           : null;
   const context = contextFor.current();
+  const focusAction = actionById('view.focus');
 
   return (
     <div className={narrow ? 'app narrow' : 'app'}>
@@ -1153,7 +1211,7 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
         </aside>
         {!narrow && <Splitter pane={pane} setPane={setPane} toggle={togglePane} />}
         <main
-          className="canvas"
+          className={far ? 'canvas far' : 'canvas'}
           id="canvas-panel"
           ref={canvasEl}
           inert={narrow && sourceShown}
@@ -1243,6 +1301,23 @@ function Workspace({ host, initial, name }: { host: Host; initial: string; name:
               proOptions={{ hideAttribution: false }}
             >
               <Background gap={24} />
+              {far && <ZoomVar el={canvasEl} />}
+              {far && <LabelCulling rank={labelRank} layout={rects} />}
+              {minimap && <Minimap />}
+              {selectedIds.length > 0 && (
+                <NodeToolbar nodeId={selectedIds} isVisible position={Position.Top} offset={8} className="selection-toolbar">
+                  <button
+                    className={focused ? 'active' : undefined}
+                    aria-pressed={!!focused}
+                    title={`${labelOf(focusAction, context)} (${hintOf(focusAction)})`}
+                    onClick={() => focusAction.run(context)}
+                  >
+                    <FocusIcon size={14} />
+                    Focus
+                    {focused && <span className="count-badge" aria-label={`${focus} step${focus === 1 ? '' : 's'}`}>{focus}</span>}
+                  </button>
+                </NodeToolbar>
+              )}
             </ReactFlow>
           </InteractionContext>
           {blank && <EmptyCanvas context={context} />}

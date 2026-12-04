@@ -7,6 +7,7 @@ import type { MenuItem } from './ContextMenu';
 import * as core from './core';
 import { ELEMENT_KINDS, shortName } from './EditorDialog';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
+import { FOCUS_STEPS } from './focus';
 import type { Direction } from './geometry';
 import type { IconKind } from './icons';
 import type { Interaction } from './interaction';
@@ -46,6 +47,10 @@ export interface AppCommands extends Interaction {
   showInSource(range: Range): void;
   autoLayout(): void;
   fit(): void;
+  /** Steps focus mode: off, the selection and what it relates to, then also what those relate
+   *  to, then off. Everything else fades back. */
+  stepFocus(): void;
+  toggleMinimap(): void;
   toggleSource(): void;
   undo(): void;
   redo(): void;
@@ -79,6 +84,10 @@ export interface ActionContext {
   /** Where a canvas gesture happened; null means the middle of the view. */
   at: CanvasPoint | null;
   sourceShown: boolean;
+  /** Focus mode's steps of relations from the selection (0: off; see stepFocus). It turns off when
+   *  the selection is cleared. */
+  focus: number;
+  minimap: boolean;
   history: { undo: boolean; redo: boolean };
   app: AppCommands;
 }
@@ -359,6 +368,18 @@ export const ACTIONS: ActionSource[] = [
   { id: 'diagram.autoLayout', group: 'Diagram', label: 'Auto layout', enabled: (c) => c.model !== null, run: (c) => c.app.autoLayout() },
   { id: 'view.fit', group: 'View', label: 'Fit view', run: (c) => c.app.fit() },
   {
+    id: 'view.focus', group: 'View', keys: ['F'],
+    label: (c) => (!c.focus ? 'Focus on related elements' : c.focus < FOCUS_STEPS ? `Widen focus to ${c.focus + 1} steps` : 'Exit focus'),
+    enabled: (c) => c.elements.length > 0,
+    run: (c) => c.app.stepFocus(),
+  },
+  {
+    id: 'view.minimap', group: 'View',
+    label: (c) => (c.minimap ? 'Hide minimap' : 'Show minimap'),
+    checked: (c) => c.minimap,
+    run: (c) => c.app.toggleMinimap(),
+  },
+  {
     id: 'view.toggleSource', group: 'View', keys: ['Mod+\\'], whileTyping: true,
     label: (c) => (c.sourceShown ? 'Hide source' : 'Show source'),
     run: (c) => c.app.toggleSource(),
@@ -388,10 +409,16 @@ export const labelOf = (a: Action, c: ActionContext) => (typeof a.label === 'fun
 
 const fixed = new Map(ACTIONS.flatMap((a) => (typeof a === 'function' ? [] : [[a.id, a] as const])));
 
+/** An action that is not part of a generated family, by id. */
+export function actionById(id: string): Action {
+  const action = fixed.get(id);
+  if (!action) throw new Error(`unknown action ${id}`);
+  return action;
+}
+
 /** Shortcut hint as shown to the user: "⌘\" on a Mac, "Ctrl+\" elsewhere. */
 export function hintOf(a: Action | string): string | undefined {
-  const action = typeof a === 'string' ? fixed.get(a) : a;
-  if (!action) throw new Error(`unknown action ${a}`);
+  const action = typeof a === 'string' ? actionById(a) : a;
   if (action.hint) return action.hint;
   const key = action.keys?.[0];
   if (!key) return undefined;
@@ -438,6 +465,7 @@ export const MENUS = {
     { label: 'Move to', items: (c) => moveToActions(c).map((a, i) => (i === 0 ? [a.id, '-'] : [a.id])).flat() },
     'class.addNote',
     'package.wrap',
+    'view.focus',
     '-',
     'class.showInSource',
     '-',
@@ -445,7 +473,7 @@ export const MENUS = {
   ],
   note: ['note.edit', '-', 'note.showInSource', '-', 'note.delete'],
   /** Several selected elements. */
-  selection: ['package.wrap', '-', 'class.delete'],
+  selection: ['package.wrap', 'view.focus', '-', 'class.delete'],
   /** A package tab (a segment of a dotted tab names one package). */
   package: [
     'package.edit',

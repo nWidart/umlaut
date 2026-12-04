@@ -328,6 +328,80 @@ test('hovering a class fades the edges that do not touch it', async ({ page }) =
   await expect(dimmed).toHaveCount(0);
 });
 
+test('focus mode fades what is not related to the selection, then what is not within two steps, until it is cleared; F, the toolbar, menu and palette step it', async ({ page }) => {
+  await open(page);
+  const id = `${P}.service.CrateService`;
+  const { related, twoSteps, touching } = await page.evaluate((id) => {
+    const rels = window.__umlaut.model()!.relations.filter((r) => !r.hidden);
+    const near = (ids: string[]) => [...new Set([...ids, ...rels.filter((r) => ids.includes(r.from) || ids.includes(r.to)).flatMap((r) => [r.from, r.to])])];
+    const related = near([id]);
+    return { related, twoSteps: near(related), touching: rels.filter((r) => r.from === id || r.to === id).map((r) => r.key) };
+  }, id);
+  const total = await page.locator('.react-flow__node-element').count();
+  expect(related.length).toBeGreaterThan(2);
+  expect(twoSteps.length).toBeGreaterThan(related.length);
+  expect(twoSteps.length).toBeLessThan(total);
+  const dimmedNodes = page.locator('.react-flow__node-element.dimmed');
+  const faintNodes = page.locator('.react-flow__node-element.faint');
+  const dimmedEdges = page.locator('.react-flow__edge-path.dimmed');
+  const hint = page.locator('.hint-pill');
+  const focusButton = page.locator('.selection-toolbar').getByRole('button', { name: 'Focus' });
+  const selectClass = async () => {
+    await header(page, id).then((p) => page.mouse.click(p.x, p.y));
+    await page.mouse.move(5, 300); // off the class, which would fade edges as hovered
+  };
+
+  await selectClass();
+  await expect(dimmedNodes).toHaveCount(0);
+  await page.keyboard.press('f');
+  await expect(focusButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(dimmedNodes).toHaveCount(total - related.length);
+  await expect(faintNodes).toHaveCount(0);
+  for (const r of related) await expect(node(page, r)).not.toHaveClass(/dimmed/);
+  // Frames holding something related stay; the others fade.
+  await expect(frame(page, `${P}.service`)).not.toHaveClass(/dimmed/);
+  await expect(frame(page, `${P}.entity`)).toHaveClass(/dimmed/);
+  for (const key of touching) await expect(page.locator(`.react-flow__edge[data-id="${key}"] .react-flow__edge-path`)).not.toHaveClass(/dimmed/);
+  await expect(dimmedEdges).toHaveCount(await page.locator('.react-flow__edge').count() - touching.length);
+  await expect(hint).toHaveText(`Focus: ${related.length - 1} related to CrateService · F widens to 2 steps · Esc exits`);
+
+  // F again keeps two steps, the second one fainter.
+  await page.keyboard.press('f');
+  await expect(dimmedNodes).toHaveCount(total - twoSteps.length);
+  await expect(faintNodes).toHaveCount(twoSteps.length - related.length);
+  for (const r of related) await expect(node(page, r)).not.toHaveClass(/dimmed|faint/);
+  await expect(hint).toHaveText(`Focus: ${twoSteps.length - 1} within 2 steps of CrateService · F or Esc exits`);
+  await page.keyboard.press('Escape'); // clears the selection, and focus with it
+  await expect(dimmedNodes).toHaveCount(0);
+  await expect(page.locator('.react-flow__node-package.dimmed')).toHaveCount(0);
+  await expect(dimmedEdges).toHaveCount(0);
+
+  // Each way steps it: one step, two steps, off.
+  const steps = {
+    key: () => page.keyboard.press('f'),
+    toolbar: () => focusButton.click(),
+    menu: async () => {
+      await node(page, id).click({ button: 'right' });
+      await page.locator('.ctx-item', { hasText: /^(Focus on related elements|Widen focus to 2 steps|Exit focus)/ }).click();
+    },
+    palette: async () => {
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.keyboard.type('focus');
+      await page.keyboard.press('Enter');
+    },
+  };
+  await selectClass();
+  for (const [how, step] of Object.entries(steps)) {
+    await test.step(how, async () => {
+      for (const kept of [related, twoSteps, null]) {
+        await step();
+        await expect(focusButton).toHaveAttribute('aria-pressed', String(!!kept));
+        await expect(dimmedNodes).toHaveCount(kept ? total - kept.length : 0);
+      }
+    });
+  }
+});
+
 test('relation labels are pills over the canvas; cardinalities are plain text', async ({ page }) => {
   await open(page, '@startuml\nclass A\nclass B\nA "1" --> "*" B : uses\n@enduml\n');
   const label = page.locator('.uml-edge-label.main');

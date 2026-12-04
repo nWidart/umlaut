@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, node, open, overlaps, P, relationKey, source, test } from './helpers';
 
@@ -165,7 +166,7 @@ test('the dock’s Package creates an empty package, or wraps the selection', as
   await select(page, 'B', ['ControlOrMeta']);
   const wrap = dockButton(page, 'Wrap 2 in new package…');
   await expect(wrap.locator('.dock-label')).toHaveText('Wrap');
-  await expect(wrap.locator('.dock-badge')).toHaveText('2');
+  await expect(wrap.locator('.count-badge')).toHaveText('2');
   await expect(wrap).toHaveClass(/\bon\b/);
   await wrap.click();
   await expect(dialog(page).locator('h1')).toHaveText('New package with 2 classes');
@@ -243,6 +244,63 @@ test('the viewport pill zooms, resets and fits, never past 100%', async ({ page 
   await expect(zoomLevel(page)).toHaveText('100%');
   await page.getByRole('button', { name: 'Fit view', exact: true }).click();
   await expect(zoomLevel(page)).not.toHaveText('100%'); // the sample does not fit at 100%
+});
+
+test('the minimap button shows the minimap, and the choice survives a reload', async ({ page }) => {
+  await open(page);
+  const button = page.getByRole('toolbar', { name: 'View' }).getByRole('button', { name: 'Minimap' });
+  const minimap = page.locator('.react-flow__minimap');
+  await expect(minimap).toHaveCount(0);
+  for (const shown of [true, false]) {
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', String(shown));
+    await expect(minimap).toHaveCount(shown ? 1 : 0);
+    await page.reload();
+    await page.waitForFunction(() => window.__umlaut?.ready());
+    await expect(minimap).toHaveCount(shown ? 1 : 0);
+    await expect(button).toHaveAttribute('aria-pressed', String(shown));
+  }
+});
+
+test('zoomed out below 50%, cards show only their names at a fixed size on screen, never overlapping (hover shows a hidden one); boxes and routes stay', async ({ page }) => {
+  await open(page, readFileSync(new URL('../../fixtures/demos/vertical-farm.puml', import.meta.url), 'utf8'));
+  const id = 'farm.verdant.domain.model.GrowTray';
+  const members = node(page, id).locator('.uml-members').first();
+  const labels = page.locator('.uml-edge-label');
+  const name = node(page, id).locator('.uml-name');
+  const geometry = () => page.evaluate(() => ({
+    boxes: [...document.querySelectorAll<HTMLElement>('.react-flow__node')].map((n) => `${n.dataset.id} ${n.style.transform} ${n.style.width} ${n.style.height}`),
+    routes: [...document.querySelectorAll('.react-flow__edge-path')].map((p) => p.getAttribute('d')),
+  }));
+  await zoomLevel(page).click();
+  await expect(zoomLevel(page)).toHaveText('100%');
+  await expect(members).toBeVisible();
+  await expect(labels.first()).toBeVisible();
+  await expect(name).toHaveCSS('font-size', '13px');
+  const before = await geometry();
+  while (parseInt((await zoomLevel(page).textContent())!) > 25) await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect(page.locator('.canvas')).toHaveClass(/\bfar\b/);
+  await expect(members).toBeHidden();
+  for (const l of await labels.all()) await expect(l).toBeHidden();
+  const zoom = parseInt((await zoomLevel(page).textContent())!) / 100;
+  await expect.poll(async () => parseFloat(await name.evaluate((e) => getComputedStyle(e).fontSize)) * zoom).toBeCloseTo(10.5, 0);
+  expect(await geometry()).toEqual(before);
+  // Names that would overlap a more connected one are hidden, shown again on hover.
+  const hiddenNames = () => page.evaluate(() => [...document.querySelectorAll('.uml-name')].filter((e) => getComputedStyle(e).visibility === 'hidden').length);
+  await expect.poll(hiddenNames).toBeGreaterThan(0);
+  const overlaps = () => page.evaluate(() => {
+    const boxes = [...document.querySelectorAll('.uml-name')].filter((e) => getComputedStyle(e).visibility === 'visible').map((e) => e.getBoundingClientRect());
+    return boxes.filter((a, i) => boxes.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length;
+  });
+  await expect.poll(overlaps).toBe(0);
+  const hiddenId = await page.locator('.uml-name').evaluateAll((all) => all.find((e) => getComputedStyle(e).visibility === 'hidden')!.closest<HTMLElement>('.react-flow__node')!.dataset.id!);
+  const card = node(page, hiddenId);
+  await card.hover();
+  await expect(card.locator('.uml-name')).toHaveCSS('visibility', 'visible');
+  await zoomLevel(page).click();
+  await expect(page.locator('.canvas')).not.toHaveClass(/\bfar\b/);
+  await expect(members).toBeVisible();
+  await expect.poll(hiddenNames).toBe(0);
 });
 
 test('the hint pill shows during a connection and on a selected edge, above the dock', async ({ page }) => {

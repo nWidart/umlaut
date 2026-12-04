@@ -9,6 +9,7 @@ import {
   EXTENSIONS, SORTS, TEMPLATES, baseName, displayName, extensionOf, isDiagramFile, isInside, joinPath, matches, nameError, parentOf, sortEntries,
   type LibraryEntry, type Listing, type SortKey, type Template,
 } from './library';
+import { useStored } from './stored';
 import { ThemeToggle } from './ThemeToggle';
 import { Thumbnail, usePreview, type Preview } from './Thumbnail';
 import { useToast } from './toast';
@@ -27,23 +28,6 @@ const DRAG_TYPE = 'application/x-umlaut-path';
 const DOTTED = EXTENSIONS.map((e) => `.${e}`);
 /** Whether a drag carries files from the file manager. */
 export const carriesFiles = (e: { dataTransfer: DataTransfer | null }) => !!e.dataTransfer?.types.includes('Files');
-
-/** A per-viewer setting, kept across visits when the browser allows it. */
-function useStored<T extends string>(key: string, allowed: readonly T[], fallback: T): [T, (v: T) => void] {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const v = localStorage.getItem(`umlaut.library.${key}`);
-      return allowed.includes(v as T) ? (v as T) : fallback;
-    } catch {
-      return fallback;
-    }
-  });
-  const set = useCallback((v: T) => {
-    setValue(v);
-    try { localStorage.setItem(`umlaut.library.${key}`, v); } catch { /* not kept */ }
-  }, [key]);
-  return [value, set];
-}
 
 /** Where the library was left, so coming back from a diagram returns there. */
 let lastScope: Scope = { kind: 'all' };
@@ -73,8 +57,8 @@ export function LibraryPage({ host }: { host: Host }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [scope, setScopeState] = useState<Scope>(lastScope);
   const [query, setQuery] = useState('');
-  const [sort, setSort] = useStored<SortKey>('sort', SORTS.map((s) => s.key), 'modified');
-  const [view, setView] = useStored<View>('view', ['grid', 'list'], 'grid');
+  const [sort, setSort] = useStored<SortKey>('umlaut.library.sort', SORTS.map((s) => s.key), 'modified');
+  const [view, setView] = useStored<View>('umlaut.library.view', ['grid', 'list'], 'grid');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [toast, showToast] = useToast();

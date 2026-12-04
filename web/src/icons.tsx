@@ -82,6 +82,10 @@ export const ZoomInIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m1
 export const ZoomOutIcon = () => <Svg><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3 3M5 7h4" /></Svg>;
 export const FitIcon = () => <Svg><path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10" /><rect x="5.5" y="5.5" width="5" height="5" rx=".8" /></Svg>;
 export const LayoutIcon = () => <Svg><rect x="5.5" y="2" width="5" height="3.5" rx=".8" /><rect x="1.5" y="10.5" width="5" height="3.5" rx=".8" /><rect x="9.5" y="10.5" width="5" height="3.5" rx=".8" /><path d="M8 5.5V8M4 10.5V8h8v2.5" /></Svg>;
+/** A framed map with the view's rectangle on it. */
+export const MinimapIcon = () => <Svg><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" /><rect x="7.5" y="7" width="5" height="4.5" rx=".6" /></Svg>;
+/** A dot in a ring of four ticks: the selection, with what touches it. */
+export const FocusIcon = ({ size = 16 }: { size?: number }) => <Svg size={size}><circle cx="8" cy="8" r="2" /><circle cx="8" cy="8" r="5.5" /><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15" /></Svg>;
 export const MoreIcon = () => <Svg><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></Svg>;
 export const DiagramIcon = () => <Svg><rect x="2" y="2.5" width="6" height="4.5" rx=".8" /><rect x="8" y="9" width="6" height="4.5" rx=".8" /><path d="M5 7v4h3" /></Svg>;
 export const Chevron = ({ open }: { open: boolean }) => <Svg size={12}><path d={open ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></Svg>;
