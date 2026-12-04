@@ -102,8 +102,8 @@ test('parallel edges between the same classes are kept apart and do not cross', 
 
 test('routing 25 classes and 30 relations is fast enough to run on every drag frame', async ({ page }) => {
   await open(page);
-  const ms = await page.evaluate(async () => {
-    const { computeRoutes } = await import('/src/routing.ts' as string);
+  const ms = await page.evaluate(() => {
+    const { computeRoutes } = window.__umlaut;
     // A grid of classes with relations between near and far neighbors, deterministic.
     const rects = new Map<string, { x: number; y: number; width: number; height: number }>();
     for (let i = 0; i < 25; i++) rects.set(`c${i}`, { x: (i % 5) * 260 + ((i * 37) % 50), y: Math.floor(i / 5) * 170 + ((i * 53) % 40), width: 130 + ((i * 71) % 90), height: 50 + ((i * 29) % 60) });

@@ -43,6 +43,8 @@ releasing; read it first.
 
 ## Tests
 
+- While iterating, run single specs (`npx playwright test e2e/canvas.spec.ts:118`), not the whole
+  suite; run the suite once before committing. Tests run headless; do not pass `--headed`.
 - Extend the test that already owns a behavior instead of adding a sibling in another spec.
   Search `web/e2e` for the same input or control first.
 - Every assertion must be able to fail: no checks on fixture text the test never changes, no
