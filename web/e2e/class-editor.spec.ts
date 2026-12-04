@@ -16,8 +16,9 @@ test('a class named on its node gets its kind and members in the inspector, one 
   await nameNew(page, 'VoyageExporter');
   await expectSource(page, 'class VoyageExporter\n');
   const ins = inspector(page);
-  await ins.getByRole('combobox', { name: 'Kind', exact: true }).click();
+  await ins.getByRole('combobox', { name: 'Kind: Class', exact: true }).click();
   await ins.getByRole('option', { name: 'Interface' }).click();
+  await expect(ins.getByRole('combobox', { name: 'Kind: Interface', exact: true })).toBeVisible();
   await ins.getByLabel('New member').click();
   await page.keyboard.type('+export(id: Long): Manifest');
   await page.keyboard.press('Enter'); // written; the field empties for the next one
@@ -94,7 +95,14 @@ test('a field is written when it loses focus, Escape drops its change, and each 
   await open(page);
   await select(page, `${P}.entity.Vessel`);
   const ins = inspector(page);
-  await ins.getByRole('button', { name: 'change' }).click();
+  // The whole package is shown; Escape closes its picker without a change.
+  const pkg = ins.getByRole('button', { name: `in ${P}.entity`, exact: true });
+  await pkg.click();
+  await expect(ins.getByLabel('Package', { exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(ins.getByLabel('Package', { exact: true })).toHaveCount(0);
+  await expect(pkg).toBeFocused();
+  await pkg.click();
   await expect(ins.getByLabel('Package', { exact: true })).toBeFocused();
   await ins.getByLabel('Package', { exact: true }).selectOption(`${P}.repository`);
   await expectSource(page, 'package "repository" {\n            entity Vessel\n', 'VesselRepository *- Vessel\n');
@@ -133,11 +141,11 @@ test('edits extends and implements, creating a missing interface', async ({ page
   await expect(missing).toHaveCount(0);
 });
 
-test('members: Enter writes a line, Backspace on an empty line removes it, Alt+arrows reorder, one undo step each', async ({ page }) => {
+test('members: Enter writes a line, Backspace on an empty line removes it, Alt+arrows reorder, one undo step each, long lines wrap', async ({ page }) => {
   await open(page);
   await select(page, `${P}.gateway.TerminalBerthService`);
   const ins = inspector(page);
-  const rows = ins.locator('.members li:not(.new-member) input');
+  const rows = ins.locator('.members li:not(.new-member) textarea');
   await ins.getByLabel('New member').click();
   await page.keyboard.type('-cache: Map');
   await page.keyboard.press('Enter');
@@ -157,6 +165,32 @@ test('members: Enter writes a line, Backspace on an empty line removes it, Alt+a
   await expectSource(page, '                #cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n');
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, '                -cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n');
+
+  // A long member wraps and its field grows to show all of it; Enter writes it and goes on.
+  const long = '+getItemsForBranchNumber(branchNumber: String, includeArchived: boolean): List<Item>';
+  await rows.first().fill(long.replace(" String", "\nString")); // a line break becomes a space
+  await expect(rows.first()).toHaveValue(long);
+  await page.keyboard.press('Enter');
+  await expectSource(page, `                ${long}\n                +getBerthWithCrates`);
+  await expect(rows.nth(1)).toBeFocused();
+  const fits = await rows.first().evaluate((el) => ({ height: el.clientHeight, scroll: el.scrollHeight }));
+  expect(fits.height).toBeGreaterThan(40);
+  expect(fits.scroll).toBeLessThanOrEqual(fits.height);
+  // Up and down move within a wrapped row; they leave it only from its start or end.
+  const caret = (at: number | 'end') => rows.first().evaluate((el: HTMLTextAreaElement, at) => {
+    el.focus();
+    const i = at === 'end' ? el.value.length : at;
+    el.setSelectionRange(i, i);
+  }, at);
+  await caret('end');
+  await page.keyboard.press('ArrowUp');
+  await expect(rows.first()).toBeFocused();
+  await caret(0);
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.first()).toBeFocused();
+  await caret('end');
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.nth(1)).toBeFocused();
 });
 
 test('library types are mentioned quietly, collapsed', async ({ page }) => {
