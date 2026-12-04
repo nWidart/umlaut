@@ -425,6 +425,11 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .edge-toolbar button.active, .selection-toolbar button.active { background: var(--accent-soft-strong); color: var(--accent-text); }
 .selection-toolbar button { gap: 5px; font-family: var(--sans); }
 .edge-toolbar button.danger:hover { background: var(--danger-soft); color: var(--danger-text); }
+.edge-tooltip {
+  position: absolute; pointer-events: none; transform-origin: 0 0; max-width: 320px;
+  background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop);
+}
+.edge-tooltip .edge-sentence { width: max-content; max-width: 100%; min-width: 0; }
 .edge-toolbar-note { font-size: 11px; color: var(--text-secondary); padding: 3px 6px; }
 
 /* Context menu */
@@ -925,7 +930,7 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 /* ---- Canvas chrome: creation dock, viewport pill, hint pill (design refresh step 2) ---- */
 .canvas { container-type: inline-size; }
 /* Above nodes (zIndex 100, 1100 when selected): the toolbar must stay clickable over them. */
-.edge-toolbar { z-index: 2000; }
+.edge-toolbar, .edge-tooltip { z-index: 2000; }
 .toolbar > button.search-btn { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .toolbar kbd { font: 11px/1 inherit; font-family: inherit; color: var(--text-secondary); border: 1px solid var(--border-node); border-radius: 4px; padding: 2px 5px; }
 
