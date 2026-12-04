@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, node, open, overlaps, P, relationKey, source, test } from './helpers';
+import { center, dialog, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, nameField, nameNew, node, open, overlaps, P, relationKey, source, test } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
@@ -27,24 +27,35 @@ async function closeDialog(page: Page) {
   await page.evaluate(() => new Promise(requestAnimationFrame));
 }
 
-async function create(page: Page, name: string) {
-  await dialog(page).getByLabel('Name', { exact: true }).fill(name);
-  await dialog(page).getByRole('button', { name: 'Create', exact: true }).click();
-  await expect(dialog(page)).toHaveCount(0);
-}
-
 const KINDS = [
-  ['Class', 'class'], ['Interface', 'interface'], ['Abstract class', 'abstract class'], ['Enum', 'enum'],
+  ['Class', 'class', 'NewClass'], ['Interface', 'interface', 'NewInterface'],
+  ['Abstract class', 'abstract class', 'NewAbstractClass'], ['Enum', 'enum', 'NewEnum'],
 ] as const;
 
-test('the dock’s kind buttons create each kind', async ({ page }) => {
+test('the dock’s kind buttons create each kind at once, named on the node; one undo takes back both', async ({ page }) => {
   await open(page, AB);
-  for (const [i, [button, keyword]] of KINDS.entries()) {
+  for (const [i, [button, keyword, initial]] of KINDS.entries()) {
+    const before = await source(page);
     await dockButton(page, button).click();
-    await expect(dialog(page).locator('h1')).toHaveText(`New ${keyword}`);
-    await create(page, `Made${i}`);
+    await expectSource(page, `${keyword} ${initial}\n`);
+    await expect(nameField(page)).toHaveValue(initial);
+    await nameNew(page, `Made${i}`);
     await expectSource(page, `${keyword} Made${i}\n`);
+    await expect(node(page, `Made${i}`)).toHaveClass(/selected/);
+    await expect(node(page, `Made${i}`)).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => source(page)).toBe(before);
   }
+  // A refused name keeps the field open; Escape keeps the name the class was created with.
+  await dockButton(page, 'Class').click();
+  await nameField(page).fill('A');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.toast')).toContainText('`A` already exists');
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(nameField(page)).toHaveCount(0);
+  await expectSource(page, 'class NewClass\n');
+  await expect(node(page, 'NewClass')).toBeFocused();
 });
 
 test('elements created without a point go beside the selected class, else in free space mid-view, clear of others at their final size', async ({ page }) => {
@@ -52,25 +63,25 @@ test('elements created without a point go beside the selected class, else in fre
   // Room for a short name between A and B, not for this one.
   await select(page, 'A');
   await page.keyboard.press('c');
-  await create(page, 'PaymentAuthorizationRequest');
+  await nameNew(page, 'PaymentAuthorizationRequest');
   await select(page, 'A');
   await page.keyboard.press('i');
-  await create(page, 'I1');
+  await nameNew(page, 'I1');
   const a = (await node(page, 'A').boundingBox())!, i1 = (await node(page, 'I1').boundingBox())!;
   expect(i1.x).toBeGreaterThan(a.x + a.width);
   expect(i1.y).toBeCloseTo(a.y, 0);
   // With nothing selected, from a key, the dock and the palette: each in its own spot.
   await page.keyboard.press('Escape');
   await page.keyboard.press('c');
-  await create(page, 'C1');
+  await nameNew(page, 'C1');
   await page.keyboard.press('Escape');
   await dockButton(page, 'Class').click();
-  await create(page, 'C2');
+  await nameNew(page, 'C2');
   await page.keyboard.press('Escape');
   await page.keyboard.press('ControlOrMeta+k');
   await page.keyboard.type('new enum');
   await page.keyboard.press('Enter');
-  await create(page, 'E1');
+  await nameNew(page, 'E1');
   const ids = ['A', 'B', 'PaymentAuthorizationRequest', 'I1', 'C1', 'C2', 'E1'];
   const text = await source(page);
   const positions = ids.map((id) => text.match(new RegExp(`' @pos ${id} (-?\\d+) (-?\\d+)\n`))?.slice(1).join(' '));
@@ -123,17 +134,17 @@ test('More types opens a menu of the other kinds; the pick joins the dock', asyn
   await page.keyboard.press('ArrowLeft');
   await expect(moreMenu(page).getByRole('menuitem', { name: 'Record' })).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(dialog(page).locator('h1')).toHaveText('New record');
-  await closeDialog(page);
+  await nameNew(page, 'Rec');
+  await expectSource(page, 'record Rec\n');
 
   // The pick stays in the dock as a fifth kind.
   await expect(moreMenu(page)).toHaveCount(0);
   await dockButton(page, 'Record').click();
-  await expect(dialog(page).locator('h1')).toHaveText('New record');
-  await closeDialog(page);
+  await nameNew(page, 'Rec2');
+  await expectSource(page, 'record Rec2\n');
   await trigger.click();
   await moreMenu(page).getByRole('menuitem', { name: 'Annotation' }).click();
-  await create(page, 'Tag');
+  await nameNew(page, 'Tag');
   await expectSource(page, 'annotation Tag\n');
   await expect(dockButton(page, 'Annotation')).toBeVisible();
   await expect(dockButton(page, 'Record')).toHaveCount(0); // one recent slot
@@ -191,7 +202,17 @@ test('Package and P explain why a selection with only-referenced classes is not 
 
 test('single keys create elements, notes and packages', async ({ page }) => {
   await open(page, AB);
-  for (const [key, title] of [['c', 'New class'], ['i', 'New interface'], ['a', 'New abstract class'], ['e', 'New enum'], ['n', 'New note'], ['p', 'New package']]) {
+  for (const [key, keyword] of [['c', 'class NewClass'], ['i', 'interface NewInterface'], ['a', 'abstract class NewAbstractClass'], ['e', 'enum NewEnum']]) {
+    await page.keyboard.press(key);
+    await expect(nameField(page)).toBeFocused();
+    await expectSource(page, `${keyword}\n`);
+    await page.keyboard.press('Escape'); // keeps the name
+    await page.keyboard.press('Escape'); // clears the selection
+  }
+  // Focus leaves the last new class: a closing dialog hands focus back to it, which selects it.
+  const at = await emptyCanvas(page);
+  await page.mouse.click(at.x, at.y);
+  for (const [key, title] of [['n', 'New note'], ['p', 'New package']]) {
     await page.keyboard.press(key);
     await expect(dialog(page).locator('h1')).toHaveText(title);
     await closeDialog(page);
@@ -206,12 +227,15 @@ test('single keys create elements, notes and packages', async ({ page }) => {
   await closeDialog(page);
 
   // Not while typing in the source, nor with ⌘ / Ctrl.
+  const count = () => page.evaluate(() => window.__umlaut.model()!.elements.length);
+  const before = await count();
   await page.keyboard.press('ControlOrMeta+c');
   await page.locator('.cm-content').click();
   await page.keyboard.press('End');
   await page.keyboard.type('c');
-  await page.waitForTimeout(100);
-  await expect(dialog(page)).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(nameField(page)).toHaveCount(0);
+  expect(await count()).toBe(before);
 });
 
 test('the canvas menu reaches every kind through More types', async ({ page }) => {
@@ -223,7 +247,8 @@ test('the canvas menu reaches every kind through More types', async ({ page }) =
   const sub = page.locator('.ctx-menu').nth(1);
   for (const kind of ['entity', 'annotation', 'record', 'exception']) await expect(sub.locator('.ctx-item', { hasText: `New ${kind}` })).toHaveCount(1);
   await sub.locator('.ctx-item', { hasText: 'New exception' }).click();
-  await expect(dialog(page).locator('h1')).toHaveText('New exception');
+  await expect(nameField(page)).toBeFocused();
+  await expectSource(page, 'exception NewException\n');
 });
 
 test('the viewport pill zooms, resets and fits, never past 100%', async ({ page }) => {

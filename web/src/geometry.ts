@@ -45,6 +45,8 @@ const TAB_PAD = 8; // each side of the tab's text, inside its 1px border
 const TAB_ICON = 12 + 5; // the package icon and its gap to the text
 
 export type Size = { width: number; height: number };
+/** Top-left of a box of `size` in a free spot. */
+export type Place = (size: Size) => [number, number];
 export type Rect = { x: number; y: number; width: number; height: number };
 
 const SEPARATOR = /^(--|\.\.|==|__)/;
@@ -107,6 +109,13 @@ export interface PackageFrame {
   depth: number;
 }
 
+/** The smallest rect around all of `rects` (at least one). */
+export function bounds(rects: Rect[]): Rect {
+  const x = Math.min(...rects.map((r) => r.x)), y = Math.min(...rects.map((r) => r.y));
+  const right = Math.max(...rects.map((r) => r.x + r.width)), bottom = Math.max(...rects.map((r) => r.y + r.height));
+  return { x, y, width: right - x, height: bottom - y };
+}
+
 // Each package frame wraps its own elements and its child frames, so nesting pads progressively.
 export function packageFrames(packages: Package[], elements: Element[], rects: Map<string, Rect>): PackageFrame[] {
   const children = new Map<string | null, Package[]>();
@@ -131,11 +140,8 @@ export function packageFrames(packages: Package[], elements: Element[], rects: M
     const placeholder = rects.get(placeholderKey(p.id));
     if (!parts.length && placeholder && !kids.length) parts.push(placeholder);
     if (!parts.length) return null;
-    const x = Math.min(...parts.map((r) => r.x)) - PKG_PAD;
-    const y = Math.min(...parts.map((r) => r.y)) - PKG_PAD - PKG_TAB;
-    const right = Math.max(...parts.map((r) => r.x + r.width)) + PKG_PAD;
-    const bottom = Math.max(...parts.map((r) => r.y + r.height)) + PKG_PAD;
-    const rect = { x, y, width: right - x, height: bottom - y };
+    const b = bounds(parts);
+    const rect = { x: b.x - PKG_PAD, y: b.y - PKG_PAD - PKG_TAB, width: b.width + 2 * PKG_PAD, height: b.height + 2 * PKG_PAD + PKG_TAB };
     frames.push({ pkg: p, label, rect, depth });
     return rect;
   };

@@ -1,25 +1,23 @@
-import { dialog, emptyCanvas, expect, expectNotInSource, expectSource, node, open, openClassEditor, P, source, test } from './helpers';
+import { dialog, emptyCanvas, expect, expectNotInSource, expectSource, nameNew, node, open, openClassEditor, P, source, test } from './helpers';
 
-test('creates a class with members from an empty spot', async ({ page }) => {
+test('a class named on its node opens in the editor with Enter, which sets its kind and members', async ({ page }) => {
   await open(page);
-  const before = await source(page);
   const at = await emptyCanvas(page);
   await page.mouse.dblclick(at.x, at.y);
+  await nameNew(page, 'VoyageExporter');
+  await page.keyboard.press('Enter');
   const d = dialog(page);
-  await expect(d.getByLabel('Name', { exact: true })).toBeFocused();
-  await page.keyboard.type('VoyageExporter');
+  await expect(d.locator('h1')).toHaveText('Edit VoyageExporter');
   await d.getByRole('combobox', { name: 'Kind', exact: true }).click();
   await d.getByRole('option', { name: 'Interface' }).click();
   await d.getByRole('button', { name: '+ Add member' }).click();
   await page.keyboard.type('+export(id: Long): Manifest');
   await page.keyboard.press('Enter'); // next member line
   await page.keyboard.type('+count(): int');
-  await d.getByRole('button', { name: 'Create' }).click();
+  await d.getByRole('button', { name: 'Save' }).click();
   await expect(d).toHaveCount(0);
   await expectSource(page, 'interface VoyageExporter {\n    +export(id: Long): Manifest\n    +count(): int\n}\n');
   await expect(node(page, 'VoyageExporter')).toBeVisible();
-  await page.keyboard.press('ControlOrMeta+z'); // creation is one undo step
-  await expect.poll(() => source(page)).toBe(before);
 });
 
 test('shows only essential fields until more are asked for', async ({ page }) => {

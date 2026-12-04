@@ -5,20 +5,12 @@ import {
   type Creation, type RefItem,
 } from './EditorDialog';
 import { Chevron, CloseIcon, KindIcon } from './icons';
-import type { Size } from './geometry';
 import type { ElementKind, Model } from './model';
 import { sequence, type Step } from './textEdits';
 import { TextInput } from './TextInput';
 
-export { ELEMENT_KINDS };
-
-export type DialogRequest =
-  | { mode: 'edit'; id: string; anchor: [number, number] }
-  /** `place`, without an explicit point: the box's top-left for its final size, applied on save. */
-  | { mode: 'create'; kind: ElementKind; pkg: string | null; anchor: [number, number]; place?: Place };
-
-/** Top-left of a box of `size` in a free spot. */
-export type Place = (size: Size) => [number, number];
+/** The class to edit; `anchor` (its top-left) places the types the dialog creates. */
+export type DialogRequest = { id: string; anchor: [number, number] };
 
 interface Props {
   request: DialogRequest;
@@ -59,12 +51,6 @@ function displayNames(text: string, pkg: string | null, ids: string[]): string[]
 }
 
 function initialDraft(request: DialogRequest, model: Model, text: string): Draft {
-  if (request.mode === 'create') {
-    let name = `New${ELEMENT_KINDS.find(([k]) => k === request.kind)![1].replace(/\s/g, '')}`;
-    const base = name;
-    for (let i = 2; model.elements.some((e) => e.id === join(request.pkg, name)); i++) name = `${base}${i}`;
-    return { kind: request.kind, name, pkg: request.pkg, generics: '', stereotypes: '', extends: [], implements: [], members: [] };
-  }
   const el = model.elements.find((e) => e.id === request.id)!;
   return {
     kind: el.kind,
@@ -96,7 +82,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
   const memberInputs = useRef(new Map<number, HTMLInputElement>());
   const focusKey = useRef<number | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
-  const editing = request.mode === 'edit' ? model.elements.find((e) => e.id === request.id) : undefined;
+  const editing = model.elements.find((e) => e.id === request.id)!;
   const sections = useSections<Optional>(
     ([['generics', initial.generics], ['extends', initial.extends.length], ['implements', initial.implements.length], ['stereotypes', initial.stereotypes]] as const)
       .filter(([, v]) => v)
@@ -139,7 +125,7 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
 
   // Names offered in the extends / implements fields.
   const suggestions = useMemo(() => {
-    const ids = model.elements.filter((e) => e.kind !== 'note' && e.id !== editing?.id).map((e) => e.id);
+    const ids = model.elements.filter((e) => e.kind !== 'note' && e.id !== editing.id).map((e) => e.id);
     return displayNames(getText(), draft.pkg, ids);
   }, [model, draft.pkg, editing, getText]);
 
@@ -157,17 +143,9 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
       const pos: [number, number] = [ax + 200 * i++, ay + 160];
       out.push((t) => core.addElement(t, c.pkg, c.kind, name, pos));
     }
-    let id: string;
-    if (request.mode === 'create') {
-      out.push((t) => core.addElement(t, draft.pkg, draft.kind, draft.name, [ax, ay]));
-      id = finalId;
-    } else {
-      id = request.id;
-      const el = editing!;
-      if (!el.declared) out.push((t) => core.addElement(t, el.package, draft.kind, shortName(id), undefined));
-      else if (draft.kind !== el.kind) out.push((t) => core.setElementKind(t, id, draft.kind));
-    }
-    const target = id;
+    const target = request.id;
+    if (!editing.declared) out.push((t) => core.addElement(t, editing.package, draft.kind, shortName(target), undefined));
+    else if (draft.kind !== editing.kind) out.push((t) => core.setElementKind(t, target, draft.kind));
     out.push((t) => core.setGenerics(t, target, draft.generics));
     out.push((t) => core.setStereotypes(t, target, splitList(draft.stereotypes)));
     if (!sameList(draft.extends, initial.extends) || !sameList(draft.implements, initial.implements)) {
@@ -183,19 +161,12 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
       });
     }
     out.push((t) => core.setMembers(t, target, draft.members.map((m) => m.text)));
-    if (request.mode === 'edit') {
-      if (draft.name !== shortName(id)) {
-        const from = id;
-        out.push((t) => core.renameElement(t, from, draft.name));
-        id = join(editing!.package, draft.name);
-      }
-      if (draft.pkg !== editing!.package) {
-        const from = id;
-        out.push((t) => core.moveElement(t, from, draft.pkg));
-      }
-    }
+    const renamed = draft.name !== shortName(target);
+    if (renamed) out.push((t) => core.renameElement(t, target, draft.name));
+    const id = renamed ? join(editing.package, draft.name) : target;
+    if (draft.pkg !== editing.package) out.push((t) => core.moveElement(t, id, draft.pkg));
     return out;
-  }, [draft, initial, creations, refs, request, editing, finalId]);
+  }, [draft, initial, creations, refs, request, editing]);
 
   // Dry run: the exact source the save would produce, or the reason it would be refused.
   const dryRun = useMemo(() => {
@@ -258,24 +229,22 @@ export function ClassDialog({ request, model: liveModel, getText, onSave, onClos
     setMembers(updated);
   };
 
-  const kindLabel = ELEMENT_KINDS.find(([k]) => k === draft.kind)![1].toLowerCase();
   const optional: [Optional, string][] = [
     ['generics', 'Type parameters'], ['extends', 'Extends'], ['implements', 'Implements'], ['stereotypes', 'Stereotypes'],
   ];
 
   return (
     <EditorDialog
-      title={request.mode === 'create' ? `New ${kindLabel}` : `Edit ${shortName(request.id)}`}
-      note={editing && !editing.declared && <span className="badge-note">only used by relations; saving declares it</span>}
+      title={`Edit ${shortName(request.id)}`}
+      note={!editing.declared && <span className="badge-note">only used by relations; saving declares it</span>}
       dirty={dirty}
-      canSave={nameValid && !dryRun.error && (dirty || request.mode === 'create')}
+      canSave={nameValid && !dryRun.error && dirty}
       error={dryRun.error}
       preview={dryRun.preview}
-      saveLabel={request.mode === 'create' ? 'Create' : 'Save'}
+      saveLabel="Save"
       onSave={() => onSave(steps, finalId)}
       onClose={onClose}
       initialFocus={nameInput}
-      selectInitial={request.mode === 'create'}
     >
       <div className="field">
         <label htmlFor={`${fieldId}-name`}>Name</label>

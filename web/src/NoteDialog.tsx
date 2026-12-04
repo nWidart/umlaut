@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from 'react';
-import type { Place } from './ClassDialog';
+import type { Place } from './geometry';
 import * as core from './core';
 import { CloseIcon } from './icons';
 import { AddOptions, EditorDialog, Section, shortName, tail, useSections } from './EditorDialog';

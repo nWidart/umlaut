@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { dialog, expect, expectSource, header, node, openSample, test } from './helpers';
+import { dialog, expect, expectSource, header, nameNew, node, openSample, test } from './helpers';
 
 const EMPTY = '@startuml\n@enduml\n';
 
@@ -40,13 +40,17 @@ test('an empty diagram shows the start prompt', async ({ page }) => {
   }
 });
 
-for (const [name, title, keyword] of [['Class', 'New class', 'class'], ['Interface', 'New interface', 'interface'], ['Package', 'New package', 'package']]) {
+for (const [name, keyword] of [['Class', 'class'], ['Interface', 'interface'], ['Package', 'package']]) {
   test(`the prompt’s ${name} button creates a new ${keyword}`, async ({ page }) => {
     await openText(page, EMPTY);
     await button(page, name).focus(); // reachable from the keyboard
     await page.keyboard.press('Enter');
-    await expect(dialog(page).locator('h1')).toHaveText(title);
-    await create(page, 'Made');
+    if (keyword === 'package') {
+      await expect(dialog(page).locator('h1')).toHaveText('New package');
+      await create(page, 'Made');
+    } else {
+      await nameNew(page, 'Made');
+    }
     await expectSource(page, `${keyword} Made`);
     await expect(overlay(page)).toHaveCount(0);
   });
@@ -57,15 +61,14 @@ test('double-click through the prompt still places a class', async ({ page }) =>
   // The middle of the prompt, between its title and buttons: the pane gets the double-click.
   const h = (await overlay(page).getByRole('heading').boundingBox())!;
   await page.mouse.dblclick(h.x + h.width / 2, h.y + h.height + 4);
-  await expect(dialog(page).locator('h1')).toHaveText('New class');
-  await create(page, 'Placed');
+  await nameNew(page, 'Placed');
   await expectSource(page, 'class Placed');
 });
 
 test('the prompt hides once something exists and returns when everything is deleted', async ({ page }) => {
   await openText(page, EMPTY);
   await page.keyboard.press('c');
-  await create(page, 'A');
+  await nameNew(page, 'A');
   await expect(overlay(page)).toHaveCount(0);
   await expect(node(page, 'A')).toBeVisible();
 

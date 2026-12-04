@@ -291,3 +291,17 @@ pub fn move_package(src: &str, id: &str, target: &str) -> Result<String, JsError
 pub fn delete_package(src: &str, id: &str) -> Result<String, JsError> {
     edits(src, umlaut_core::delete_package(src, id))
 }
+
+/// `ids`: JSON array of element ids. `positions`: JSON `{ "<original id>": [x, y] }` placing
+/// each copy. Returns `{ edits, ids }`, `ids` the copies' ids in the order of `ids`.
+#[wasm_bindgen]
+pub fn duplicate_elements(src: &str, ids: &str, positions: &str) -> Result<String, JsError> {
+    let ids: Vec<String> = serde_json::from_str(ids)?;
+    let positions: BTreeMap<String, [f64; 2]> = serde_json::from_str(positions)?;
+    let d = umlaut_core::duplicate_elements(src, &ids, &positions)?;
+    Ok(format!(
+        r#"{{"edits":{},"ids":{}}}"#,
+        edits_json(src, d.edits),
+        to_json(&d.ids)
+    ))
+}

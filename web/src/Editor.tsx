@@ -19,6 +19,10 @@ export interface EditorHandle {
   setDiagnostics(diagnostics: Diagnostic[]): void;
   undo(): void;
   redo(): void;
+  /** Undoes the last step when that brings the text back to `before`, without reporting the change:
+   *  the caller applies its replacement edits right after. Otherwise leaves the text as it is and
+   *  returns false. */
+  undoLast(before: string): boolean;
 }
 
 interface Props {
@@ -70,6 +74,8 @@ const NUDGE = 'input.type.nudge';
 export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  /** Set while `undoLast` probes the history: those changes are not reported. */
+  const quiet = useRef(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onCursorRef = useRef(onCursor);
@@ -89,6 +95,7 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         plantumlSupport,
         lintGutter(),
         EditorView.updateListener.of((u) => {
+          if (quiet.current) return;
           if (u.docChanged) {
             if (!u.transactions.some((tr) => tr.isUserEvent(NUDGE))) lastNudge.current = null;
             const fromHistory = u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'));
@@ -140,6 +147,18 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
     focus: () => view.current!.focus(),
     undo: () => undo(view.current!),
     redo: () => redo(view.current!),
+    undoLast: (before) => {
+      const v = view.current!;
+      quiet.current = true;
+      try {
+        if (!undo(v)) return false;
+        if (v.state.doc.toString() === before) return true;
+        redo(v); // the last step was not the one that left `before`
+        return false;
+      } finally {
+        quiet.current = false;
+      }
+    },
     select: ({ start, end }) => {
       const len = view.current!.state.doc.length;
       const from = Math.min(start, len), to = Math.min(end, len);

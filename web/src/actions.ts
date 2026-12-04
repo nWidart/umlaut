@@ -16,6 +16,9 @@ import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
 
+/** Whether keys pressed at `t` are meant for the canvas: focus on it (a node, the dock) or nowhere. */
+const onCanvas = (t: EventTarget | null) => t === document.body || (t instanceof HTMLElement && !!t.closest('.canvas'));
+
 /** Whether keys typed at `t` go into a text field. */
 export const isTyping = (t: EventTarget | null) =>
   t instanceof HTMLElement && (t.isContentEditable || t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
@@ -24,11 +27,17 @@ export const isTyping = (t: EventTarget | null) =>
 export interface AppCommands extends Interaction {
   /** Runs core edits as one undoable step (a refusal is shown as a toast). */
   runEdit(steps: Step | Step[]): Model | null;
-  /** Opens the class editor to create an element at `at`, or in the middle of the view. */
+  /** Creates an element at `at`, or in a free spot, and opens the name field on its node. */
   newElement(kind: ElementKind, at: CanvasPoint | null): void;
   /** Opens the note editor to create a note at `at` (or mid-view), attached to `attachTo` if given. */
   newNote(at: CanvasPoint | null, attachTo?: string): void;
   deleteElements(ids: string[]): void;
+  selectAll(): void;
+  /** Remembers the elements for `duplicate` (⌘V). */
+  copy(ids: string[]): void;
+  /** Copies the declared classes among `ids`, with the relations between them, beside the
+   *  originals or at `at` (one undo step), and selects the copies. */
+  duplicate(ids: string[], at: XYPosition | null): void;
   moveTo(id: string, pkg: string | null): void;
   /** Selects an element, centres the view on it at a readable zoom and shows it in the source. */
   goToElement(id: string): void;
@@ -89,6 +98,8 @@ export interface ActionContext {
   focus: number;
   minimap: boolean;
   history: { undo: boolean; redo: boolean };
+  /** Element ids copied with ⌘C. */
+  clipboard: string[];
   app: AppCommands;
 }
 
@@ -105,6 +116,9 @@ export interface Action {
   hint?: string;
   /** The keys also work while typing in the source editor or a field. */
   whileTyping?: boolean;
+  /** The keys work only with the focus on the canvas, so elsewhere they keep their usual meaning
+   *  (⌘A selects text, ⌘C copies it). */
+  canvasOnly?: boolean;
   danger?: boolean;
   /** Kind icon shown in menus and the palette, for actions that create or change a kind. */
   icon?: IconKind;
@@ -137,6 +151,14 @@ const hasRelations = (c: ActionContext, id: string | undefined) =>
  *  linked from their own editor. */
 export const connectTargets = (model: Model | null, from: string) =>
   (model?.elements ?? []).filter((e) => e.id !== from && e.kind !== 'note');
+
+/** Whether an element can be copied: a declared class, not a note. */
+export const isCopyable = (e: Element) => e.declared && e.kind !== 'note';
+const copyable = (c: ActionContext) => c.elements.filter(isCopyable);
+const counted = (verb: string) => (c: ActionContext) => {
+  const n = copyable(c).length;
+  return n > 1 ? `${verb} ${n} classes` : verb;
+};
 
 /** The kinds most diagrams use: one click (or key) away in the dock and the canvas menu. */
 export const COMMON_KINDS: ElementKind[] = ['class', 'interface', 'abstract_class', 'enum'];
@@ -316,6 +338,16 @@ export const ACTIONS: ActionSource[] = [
     run: (c) => c.app.wrapInPackage(c.elements.map((e) => e.id)),
   },
   {
+    id: 'class.duplicate', group: 'Class', label: counted('Duplicate'), keys: ['Mod+D'], canvasOnly: true,
+    enabled: (c) => copyable(c).length > 0,
+    run: (c) => c.app.duplicate(copyable(c).map((e) => e.id), null),
+  },
+  {
+    id: 'class.copy', group: 'Class', label: counted('Copy'), keys: ['Mod+C'], canvasOnly: true,
+    enabled: (c) => copyable(c).length > 0,
+    run: (c) => c.app.copy(copyable(c).map((e) => e.id)),
+  },
+  {
     id: 'class.showInSource', group: 'Class', label: 'Show in source',
     enabled: (c) => !!oneClass(c),
     run: (c) => c.app.showInSource(one(c)!.range),
@@ -391,6 +423,16 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => c.elements.length > 0 || !!c.relation || !!c.package,
     run: (c) => c.app.clearSelection(),
   },
+  {
+    id: 'edit.selectAll', group: 'Selection', label: 'Select all', keys: ['Mod+A'], canvasOnly: true,
+    enabled: (c) => !!c.model?.elements.length,
+    run: (c) => c.app.selectAll(),
+  },
+  {
+    id: 'edit.paste', group: 'Edit', label: 'Paste', keys: ['Mod+V'], canvasOnly: true,
+    enabled: (c) => c.clipboard.some((id) => c.model?.elements.some((e) => e.id === id)),
+    run: (c) => c.app.duplicate(c.clipboard, c.at?.point ?? null),
+  },
   { id: 'edit.undo', group: 'Edit', label: 'Undo', keys: ['Mod+Z'], enabled: (c) => c.history.undo, run: (c) => c.app.undo() },
   {
     id: 'edit.redo', group: 'Edit', label: 'Redo', keys: isMac ? ['Shift+Mod+Z', 'Mod+Y'] : ['Mod+Y', 'Shift+Mod+Z'],
@@ -445,7 +487,7 @@ export function matchesKey(e: KeyboardEvent, key: string): boolean {
 
 /** The enabled action bound to this key, if any. */
 export function actionForKey(e: KeyboardEvent, c: ActionContext, typing: boolean): Action | undefined {
-  return actionsFor(c).find((a) => (!typing || a.whileTyping) && a.keys?.some((k) => matchesKey(e, k)) && isEnabled(a, c));
+  return actionsFor(c).find((a) => (!typing || a.whileTyping) && (!a.canvasOnly || onCanvas(e.target)) && a.keys?.some((k) => matchesKey(e, k)) && isEnabled(a, c));
 }
 
 /** A menu entry: an action id, a separator, or a submenu of entries. */
@@ -456,7 +498,7 @@ export const MENUS = {
   canvas: [
     ...COMMON_KINDS.map((k) => `diagram.new.${k}`),
     { label: 'More types', items: MORE_KINDS.map(([k]) => `diagram.new.${k}`) },
-    'note.new', 'package.create', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource',
+    'note.new', 'package.create', '-', 'edit.paste', '-', 'diagram.autoLayout', 'view.fit', '-', 'view.toggleSource',
   ],
   classKind: ELEMENT_KINDS.map(([k]) => `class.kind.${k}`),
   class: [
@@ -466,6 +508,8 @@ export const MENUS = {
     'class.addNote',
     'package.wrap',
     'view.focus',
+    'class.duplicate',
+    'class.copy',
     '-',
     'class.showInSource',
     '-',
@@ -473,7 +517,7 @@ export const MENUS = {
   ],
   note: ['note.edit', '-', 'note.showInSource', '-', 'note.delete'],
   /** Several selected elements. */
-  selection: ['package.wrap', 'view.focus', '-', 'class.delete'],
+  selection: ['package.wrap', 'view.focus', 'class.duplicate', 'class.copy', '-', 'class.delete'],
   /** A package tab (a segment of a dotted tab names one package). */
   package: [
     'package.edit',

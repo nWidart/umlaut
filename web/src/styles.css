@@ -292,6 +292,10 @@ button.uml-kind:hover .kind-icon { border-color: var(--kind); }
 button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .uml-name { font-size: 13px; font-weight: 600; }
 .uml-name.italic { font-style: italic; }
+.uml-name-input {
+  flex: 1; min-width: 0; height: 22px; padding: 0 6px; font: 600 13px var(--sans); color: var(--text-primary);
+  background: var(--surface-node); border: 1px solid var(--accent); border-radius: 5px; outline: none; box-shadow: 0 0 0 3px var(--accent-ring);
+}
 .uml-generics {
   font-family: var(--mono); font-size: 11px; line-height: 16px; border: 1px dashed var(--border-strong); padding: 0 3px; border-radius: 4px;
   color: var(--text-secondary); background: var(--surface-node);
