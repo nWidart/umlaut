@@ -2,6 +2,12 @@
 
 The release workflow uses the section for a release as its GitHub Release notes.
 
+## 0.3.1
+
+- Large diagrams are laid out package by package, and long member lists are capped until the class
+  is selected.
+- Zoomed out, package tabs that would overlap class names or outer package tabs are hidden.
+
 ## 0.3.0
 
 - Docked inspector edits the selected class, relation or note in place of the edit dialogs. Long
