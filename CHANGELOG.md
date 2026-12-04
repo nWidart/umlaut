@@ -2,6 +2,28 @@
 
 The release workflow uses the section for a release as its GitHub Release notes.
 
+## 0.3.0
+
+- Docked inspector edits the selected class, relation or note in place of the edit dialogs. Long
+  members wrap in growing fields, and the inspector resizes by drag or keyboard and remembers its
+  width.
+- Classes are created without a dialog and named on the canvas. Copy, paste, duplicate and select
+  all work on the selection, and classes can be dragged out of their package.
+- Dropping a connection on empty canvas creates a connected element, with a preview of the
+  relation's marker.
+- Export the diagram, the selection or a package as SVG, PNG or PlantUML, copy it as PNG, pick the
+  PNG size or embed fonts. Rename the diagram from the toolbar, and save with ⌘S in the browser.
+- Focus mode shows the elements up to two relations away. Large diagrams get a remembered minimap
+  and name-only cards when zoomed out.
+- Keyboard: arrow keys move elements as one undo step per burst, Alt+arrows move between elements
+  and L steps through relations. The command palette finds elements and connects the selected
+  class.
+- Narrow windows show the source and the canvas as tabs.
+- Notes link with a plain `..`, and linking an attached or anonymous note is refused with a reason.
+- Library search shows what matched and opens the diagram at it, templates show previews, and the
+  library is restored on return.
+- Deleting a class's only member removes its empty body.
+
 ## 0.2.0
 
 - Library imports PlantUML files with an Import button or by dropping them on the library.
