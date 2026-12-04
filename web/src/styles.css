@@ -245,6 +245,23 @@ body.resizing * { pointer-events: none; }
 }
 .react-flow__attribution a { color: var(--text-tertiary); }
 
+/* Minimap (ViewportPill.tsx): bottom right, above the dock's row. Its strokes keep their width
+   whatever the diagram's scale. */
+.react-flow {
+  --xy-minimap-background-color: var(--surface-elevated);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--surface-sunken) 85%, transparent);
+  --xy-minimap-mask-stroke-color: var(--accent);
+  --xy-minimap-mask-stroke-width: 1.5;
+  --xy-minimap-node-background-color: var(--border-node);
+}
+.react-flow__minimap.minimap {
+  margin: 0 12px 70px 0; border: 1px solid var(--border-node); border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-node-hover);
+}
+.react-flow__minimap-mask, .react-flow__minimap-node { vector-effect: non-scaling-stroke; }
+.react-flow__minimap-node.mm-package { fill: none; stroke: var(--package-border); stroke-width: 1; }
+.react-flow__minimap-node.selected { fill: var(--accent); }
+.react-flow__minimap-node.dimmed { opacity: 0.35; }
+
 /* Kind icons (icons.tsx): the glyph in its kind colour on a tint of it. */
 .kind-icon {
   display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--kind);
@@ -333,9 +350,34 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .uml-edge-label.main { background: var(--surface-node); border: 1px solid var(--border-subtle); border-radius: 999px; padding: 1px 7px; line-height: 14px; }
 /* Hovering a node fades the edges that do not touch it. */
 .react-flow__edge-path.dimmed, .uml-edge-label.dimmed { opacity: 0.35; }
+/* Focus mode fades the elements and package frames unrelated to the selection, and those two
+   steps away a little (App.tsx). */
+.react-flow__node.dimmed { opacity: 0.22; }
+.react-flow__node.faint { opacity: 0.6; }
 @media (prefers-reduced-motion: no-preference) {
-  .react-flow__edge-path, .uml-edge-label { transition: opacity 0.15s; }
+  .react-flow__edge-path, .uml-edge-label, .react-flow__node { transition: opacity 0.15s; }
 }
+
+/* Zoomed out (below FAR_ZOOM in App.tsx), cards keep their size and place but show only their
+   names, as labels at a fixed size on screen (--zoom is the canvas zoom) that may spill past a
+   small card and wrap between camel-case words. Package tabs keep their size too, on alternate
+   sides by nesting depth so a package's tab clears the one of a package nested in its corner. */
+.canvas.far .uml-class { position: relative; overflow: visible; background: color-mix(in srgb, var(--kind) 9%, var(--surface-node)); }
+.canvas.far .uml-members, .canvas.far .uml-stereo, .canvas.far .uml-kind, .canvas.far .uml-generics, .canvas.far .uml-edge-label { display: none; }
+.canvas.far .uml-header { position: absolute; inset: 0; padding: 0; background: none; box-shadow: inset 0 calc(3px / var(--zoom)) var(--kind); border-radius: inherit; }
+.canvas.far .uml-title { height: 100%; padding: 0; }
+.canvas.far .uml-name {
+  /* Spilled over a neighbour, a name must not take that card's hover and clicks. */
+  flex: none; max-width: max(100%, calc(44px / var(--zoom))); white-space: normal; text-align: center; pointer-events: none;
+  font-size: calc(10.5px / var(--zoom)); line-height: 1.2;
+  /* A halo in the card's colour keeps the name readable over edges and neighbours. */
+  --halo: calc(1.5px / var(--zoom));
+  text-shadow: 0 0 var(--halo) var(--surface-node), 0 0 var(--halo) var(--surface-node), 0 0 var(--halo) var(--surface-node);
+}
+.canvas.far .uml-class.selected { box-shadow: 0 0 0 calc(3px / var(--zoom)) var(--accent-ring); }
+.canvas.far .uml-class.selected .uml-name { color: var(--accent-text); }
+.canvas.far .uml-package-tab { transform: scale(calc(1 / var(--zoom))); transform-origin: 0 0; }
+.canvas.far .uml-package.odd .uml-package-tab { left: auto; right: 5px; transform-origin: 100% 0; }
 
 
 /* Handles: four grips, visible on hover; edges are routed independently of them. */
@@ -350,16 +392,18 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .uml-package.drop-refused .uml-package-tab { background: var(--danger); color: var(--on-danger); border-color: var(--danger); }
 .uml-package.drop-refused .uml-package-tab svg { color: var(--on-danger); }
 
-/* Edge toolbar */
-.edge-toolbar {
-  position: absolute; pointer-events: all; transform-origin: 0 0; display: flex; gap: 2px; padding: 3px;
-  background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop); z-index: 10;
+/* Edge toolbar (and the selection toolbar, which xyflow positions) */
+.edge-toolbar { position: absolute; pointer-events: all; transform-origin: 0 0; z-index: 10; }
+.edge-toolbar, .selection-toolbar {
+  display: flex; gap: 2px; padding: 3px;
+  background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop);
 }
-.edge-toolbar button {
+.edge-toolbar button, .selection-toolbar button {
   display: inline-flex; align-items: center; min-height: 22px; font-family: var(--mono); font-size: 12px; border: 0; background: none; padding: 3px 6px; border-radius: 5px; color: var(--text-secondary); white-space: pre;
 }
-.edge-toolbar button:hover { background: var(--surface-hover); }
-.edge-toolbar button.active { background: var(--accent-soft-strong); color: var(--accent-text); }
+.edge-toolbar button:hover, .selection-toolbar button:hover { background: var(--surface-hover); }
+.edge-toolbar button.active, .selection-toolbar button.active { background: var(--accent-soft-strong); color: var(--accent-text); }
+.selection-toolbar button { gap: 5px; font-family: var(--sans); }
 .edge-toolbar button.danger:hover { background: var(--danger-soft); color: var(--danger-text); }
 .edge-toolbar-note { font-size: 11px; color: var(--text-secondary); padding: 3px 6px; }
 
@@ -813,14 +857,14 @@ dialog.lib-dialog { width: min(420px, calc(100vw - 32px)); }
 .dock-btn:hover:not(:disabled), .viewport-pill button:hover:not(:disabled), .dock-popover button:hover:not(:disabled),
 .dock-popover button:focus-visible { background: var(--accent-soft); color: var(--accent); }
 .dock-btn:disabled, .viewport-pill button:disabled, .dock-popover button:disabled { opacity: 0.45; cursor: default; }
-.dock-btn.on { background: var(--accent-soft); color: var(--accent); }
+.dock-btn.on, .viewport-pill button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
 .dock-btn[aria-expanded='true'] { background: var(--accent-soft); }
 .dock-sep, .pill-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border-node); }
 @container (max-width: 759px) {
   .dock-label { display: none; }
 }
-/* How many elements "Wrap" takes, shown with or without the label. */
-.dock-badge { min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
+/* A count: how many elements "Wrap" takes (shown with or without the label), focus mode's steps. */
+.count-badge { min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .dock-more { position: relative; display: flex; }
 .dock-popover {

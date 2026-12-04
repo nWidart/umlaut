@@ -9,9 +9,9 @@ import { midpoint, roundedPath, type Pt } from './routing';
 export type RelationEdge = Edge<{
   rel: Relation;
   route: Pt[];
-  /** Touches the hovered node. */
+  /** Touches the hovered node (else, in focus mode, a selected one). */
   highlight: boolean;
-  /** Another node is hovered: the edge fades back. */
+  /** Another node is hovered (or, in focus mode, selected): the edge fades back. */
   dimmed: boolean;
 }, 'relation'>;
 

@@ -154,7 +154,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
       <DockButton
         icon={<KindIcon kind="package" size={18} />}
         label={wrapping ? 'Wrap' : 'Package'}
-        badge={wrapping && <span className="dock-badge">{context.elements.length}</span>}
+        badge={wrapping && <span className="count-badge">{context.elements.length}</span>}
         name={wrapping ? labelOf(wrap, context) : 'Package'}
         action={wrapping ? wrap : action('package.create')}
         context={context}

@@ -71,6 +71,10 @@ function Handles({ connectable = true }: { connectable?: boolean }) {
 
 const stop = (e: MouseEvent) => e.stopPropagation();
 
+/** A name with break opportunities between its camel-case words, where it wraps when zoomed out
+ *  (it never wraps otherwise). */
+const withBreaks = (name: string) => name.split(/(?<=[a-z0-9])(?=[A-Z])/).flatMap((w, i) => (i ? [<wbr key={i} />, w] : [w]));
+
 export function ElementNodeView({ data: { el }, width, height, selected, isConnectable }: NodeProps<ElementNode>) {
   const { openEditor, openKindMenu } = useInteraction();
   if (el.kind === 'note') {
@@ -108,7 +112,7 @@ export function ElementNodeView({ data: { el }, width, height, selected, isConne
           >
             <KindIcon kind={el.kind} />
           </button>
-          <span className={italicName(el) ? 'uml-name italic' : 'uml-name'}>{el.name}</span>
+          <span className={italicName(el) ? 'uml-name italic' : 'uml-name'}>{withBreaks(el.name)}</span>
           {el.generics && <span className="uml-generics">{el.generics}</span>}
         </div>
       </div>
@@ -136,7 +140,7 @@ export function PackageNodeView({ data: { pkg, label, onGrab, onOpen, drop, sele
   const selected = segments.some((s) => s.id === selectedPkg);
   return (
     <div
-      className={`uml-package tint-${depth % 3}${drop ? ` drop-${drop}` : ''}${selected ? ' selected' : ''}`}
+      className={`uml-package tint-${depth % 3}${depth % 2 ? ' odd' : ''}${drop ? ` drop-${drop}` : ''}${selected ? ' selected' : ''}`}
       data-depth={depth}
       style={{ width, height }}
     >
