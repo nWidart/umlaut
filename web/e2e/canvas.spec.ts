@@ -78,13 +78,13 @@ test('arrow keys move the selected class, written at once from the current text,
   // A press right after typing in the source, before it is parsed, moves from the typed position.
   const b2 = await header(page, 'B');
   await page.mouse.click(b2.x, b2.y);
+  // One task, so the 150 ms parse cannot run between the edit and the press.
   await page.evaluate(() => {
     const text = window.__umlaut.getText(), at = text.indexOf("' @pos B 300 0");
     window.__umlaut.edit(at, at + "' @pos B 300 0".length, "' @pos B 300 40");
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'ArrowRight' }));
   });
-  await keys(page, [right(false)]);
   await expectSource(page, "' @pos B 305 40\n");
-
 });
 
 test('held arrow keys never write after a later change: a delete or an undo in the source', async ({ page }) => {
