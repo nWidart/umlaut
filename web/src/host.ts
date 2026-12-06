@@ -4,6 +4,7 @@
 // loaded only inside the desktop app, so the browser build never runs Tauri code.
 import { BrowserLibrary } from './browserLibrary';
 import { baseName, joinPath, parentOf, type Library, type Version, type VersionDetails } from './library';
+import type { DiagramKind } from './model';
 
 /** Whether the open document's text is stored: `saving` while the browser's automatic save is
  *  pending, `unsaved` while the desktop file has changes not saved yet. */
@@ -20,6 +21,9 @@ export interface HostDocument {
   renamable: boolean;
   /** A class or member name to select and show once the diagram is drawn. */
   focus?: string;
+  /** The type a text that decides none (an empty one) is shown as; when unknown, an empty
+   *  diagram offers the first elements of both. */
+  diagram?: DiagramKind;
 }
 
 /** What the host may do with the mounted workspace. */
@@ -51,6 +55,10 @@ export interface Host {
   connect(workspace: HostWorkspace): () => void;
   /** Called on every text change. */
   textChanged(text: string): void;
+  /** Called when the type the document is shown as changes: its text decided one, or the user
+   *  chose one for an empty diagram. Kept with the document where the host keeps records (a
+   *  library diagram), never in the text. */
+  diagramChanged(diagram: DiagramKind): void;
   /** Opens a library diagram, at the class or member named `focus` when given. */
   openDiagram(path: string, focus?: string): void;
   /** Closes the document (asking about unsaved changes first) and shows the library. */
@@ -147,7 +155,7 @@ async function createBrowserHost(): Promise<Host> {
     const entry = want ? await library.read(want) : undefined;
     if (want && !entry) history.replaceState(null, '', '#/'); // gone: show the library instead
     path = entry ? want : null;
-    doc = entry ? { id: ++id, text: entry.text ?? '', name: baseName(entry.path), save: 'saved', renamable: true, focus: at } : null;
+    doc = entry ? { id: ++id, text: entry.text ?? '', name: baseName(entry.path), save: 'saved', renamable: true, focus: at, diagram: entry.diagram } : null;
     notify();
   };
 
@@ -188,6 +196,12 @@ async function createBrowserHost(): Promise<Host> {
       update({ save: 'saving' });
       clearTimeout(timer);
       timer = window.setTimeout(() => void serial(flush), SAVE_DELAY);
+    },
+    // Not an update of `doc`: the workspace keeps the type it shows, and reads `diagram` on load.
+    diagramChanged: (diagram) => {
+      const open = doc?.id;
+      void serial(async () => { if (path && doc?.id === open) await library.setDiagram(path, diagram); })
+        .catch((e) => console.warn('Could not keep the diagram type:', e));
     },
     openDiagram: (p, at) => {
       focus = at;

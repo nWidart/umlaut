@@ -20,6 +20,11 @@ so comments, formatting and ordering survive.
   a drag up or down or with `Alt+↑/↓`; `M` drafts a message below the selection, aimed with
   `Tab` and `Alt+←/→` and written by `Enter`, which drafts the next one. Notes, groups and
   activations are otherwise edited in the source pane for now.
+  An empty text has no type, so the library keeps one beside each diagram (never in the file):
+  the type it was created as, then the one its text last made. Undoing the first participant of
+  a new sequence diagram leaves an empty sequence diagram. An empty file with no such record (an
+  import, or a file opened from outside the desktop library) offers the first class or
+  participant, and that choice decides.
 - **Library**: saved diagrams with folders, search, stars and live previews.
 - **Desktop app** (Tauri) that edits `.puml` files on disk, or the same app in a browser.
 - **Java import**: `umlaut import` generates a class diagram from source code.

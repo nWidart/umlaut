@@ -310,7 +310,7 @@ export function LibraryPage({ host }: { host: Host }) {
     try {
       switch (d.kind) {
         case 'new-diagram':
-          openDiagram(await lib.createDiagram(d.folder, value, template.text));
+          openDiagram(await lib.createDiagram(d.folder, value, template.text, template.diagram));
           return null; // the editor replaces the library
         case 'new-folder':
           await lib.createFolder(joinPath(d.parent, value));

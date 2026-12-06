@@ -31,7 +31,7 @@ import { InteractionContext, type InlineTarget, type Interaction, type Selection
 import { NAME_CHAR, displayName, type Version } from './library';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
-import type { ClassModel, Element, ElementKind, Message, Package, ParticipantKind, Range, RelationKind, SeqItem, SequenceModel, Slot, StatementRef, TextEdit } from './model';
+import type { ClassModel, DiagramKind, Element, ElementKind, Message, Package, ParticipantKind, Range, RelationKind, SeqItem, SequenceModel, Slot, StatementRef, TextEdit } from './model';
 import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes, midpoint, type RouteInput } from './routing';
@@ -175,7 +175,7 @@ export function App({ host }: { host: Host }) {
   if (!doc) return <LibraryPage host={host} />;
   return (
     <ReactFlowProvider key={doc.id}>
-      <Workspace host={host} initial={doc.text} openAt={doc.focus} />
+      <Workspace host={host} initial={doc.text} openAt={doc.focus} diagram={doc.diagram} />
     </ReactFlowProvider>
   );
 }
@@ -245,13 +245,19 @@ function messageSteps(at: Slot, from: string, to: string, reply: boolean, label:
 }
 
 // Memoised: the document's name and save state change while it is open, and only DocName shows them.
-const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Host; initial: string; openAt?: string }) {
+const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { host: Host; initial: string; openAt?: string; diagram?: DiagramKind }) {
   const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
   const [model, setModel] = useState<ClassModel | null>(null);
   /** Set when the text is a sequence diagram, which has its own canvas: `model` is then an empty
    *  class diagram (with the sequence diagram's diagnostics), so nothing class-only has a target. */
   const [seq, setSeq] = useState<SequenceModel | null>(null);
+  /** The type the diagram is shown as: the text's when the text decides one, else the one shown
+   *  last, or the one the host kept with the document (`diagram`); null while none is known, when
+   *  an empty diagram offers both. The host keeps it, never the text, and it is not part of the
+   *  undo history: undoing the first participant of a new diagram leaves an empty sequence
+   *  diagram, not a diagram of no type. */
+  const [kind, setKind] = useState<DiagramKind | null>(diagram ?? null);
   /** What is selected on the sequence canvas: an item (by key; `through` another one side by
    *  side with it, and those between) or a participant picked there, or the item or declared
    *  participant whose text holds offset `at` of the source (which follows edits). */
@@ -329,6 +335,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   modelRef.current = model;
   const seqRef = useRef(seq);
   seqRef.current = seq;
+  const kindRef = useRef(kind);
   const nodesRef = useRef(elementNodes);
   nodesRef.current = elementNodes;
   const dropRef = useRef(drop);
@@ -361,8 +368,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const modelText = useRef('');
   const parse = useCallback((text: string) => {
     // A text that decides no type keeps the one shown: emptied, a sequence diagram stays on its
-    // canvas. Nothing in the file says so; it lasts while the document is open.
-    const read = core.parse(text, seqRef.current ? 'sequence' : 'class');
+    // canvas. With none known, it is drawn as an empty class diagram.
+    const read = core.parse(text, kindRef.current ?? 'class');
     const sequence = read.diagram === 'sequence' ? read : null;
     const m: ClassModel = sequence ? { diagram: 'class', elements: [], packages: [], relations: [], diagnostics: sequence.diagnostics } : read as ClassModel;
     relationIds.assign(m.relations, text);
@@ -380,6 +387,13 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       setSeq(sequence);
       modelRef.current = m; // for handlers that run before the next render
       seqRef.current = sequence;
+      // With a type known, the text read as it is that type or the one the text decides.
+      const shown: DiagramKind | null = kindRef.current ? (sequence ? 'sequence' : 'class') : core.detect(text);
+      if (shown !== kindRef.current) {
+        kindRef.current = shown;
+        setKind(shown);
+        if (shown) host.diagramChanged(shown);
+      }
       editor.current?.setDiagnostics(m.diagnostics); // now, while the editor still holds `text`
       setParseError(null);
       return m;
@@ -387,7 +401,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       setParseError(e instanceof Error ? e.message : String(e)); // keep the last good model on screen
       return null;
     }
-  }, [ready, parse]);
+  }, [ready, parse, host]);
 
   useEffect(() => {
     core.loadCore().then(() => setReady(true), (e) => showToast(`Failed to load core: ${e}`));
@@ -1081,8 +1095,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const newParticipant = useCallback((kind: ParticipantKind, place: string | null = null) => {
     setMenu(null);
     const s = seqRef.current;
-    if (!s) return;
-    const name = freshName(PARTICIPANT_LABELS[kind], (n) => taken(s, n));
+    if (kindRef.current === 'class') return;
+    const name = freshName(PARTICIPANT_LABELS[kind], (n) => !!s && taken(s, n));
     const before = getText();
     // Its id is the name, or the alias the core gives a name of several words.
     let id = name;
@@ -1981,6 +1995,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   contextFor.current = (target) => ({
     model: seq ? null : model,
     sequence: seq,
+    diagram: kind,
     sequenceSelected: (seqPicked.item ?? seqPicked.participant) !== undefined,
     participant,
     collateral,

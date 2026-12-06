@@ -20,7 +20,7 @@ use tauri::menu::{Menu, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu, 
 use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
 
 use document::{Document, Loaded};
-use library::{Library, Listing};
+use library::{DiagramKind, Library, Listing};
 use recent::Recent;
 use versions::{Details, Version};
 use watch::FileWatch;
@@ -187,15 +187,23 @@ fn library_create_folder(app: AppHandle, path: String) -> Result<(), String> {
     with_library(&app, |l| l.create_folder(&path))
 }
 
-/// Creates a diagram named after `name` in `folder` holding `text`; returns its path.
+/// Creates a diagram named after `name` in `folder` holding `text`, shown as `diagram` while its
+/// text decides no type; returns its path.
 #[tauri::command]
 fn library_create_diagram(
     app: AppHandle,
     folder: String,
     name: String,
     text: String,
+    diagram: Option<DiagramKind>,
 ) -> Result<String, String> {
-    with_library(&app, |l| l.create_diagram(&folder, &name, &text))
+    with_library(&app, |l| {
+        let path = l.create_diagram(&folder, &name, &text)?;
+        if let Some(kind) = diagram {
+            l.set_diagram(&path, kind)?;
+        }
+        Ok(path)
+    })
 }
 
 #[tauri::command]
@@ -218,6 +226,16 @@ fn library_set_starred(app: AppHandle, path: String, starred: bool) -> Result<()
 fn library_open(app: AppHandle, path: String) -> Result<Loaded, String> {
     let file = with_library(&app, |l| l.resolve(&path))?;
     open_path(&app, &file)
+}
+
+/// Keeps the type the diagram at `path` is shown as, when it is in the library; a file elsewhere
+/// has nowhere to keep it, so its text alone decides.
+#[tauri::command]
+fn library_set_diagram(app: AppHandle, path: PathBuf, diagram: DiagramKind) -> Result<(), String> {
+    with_library(&app, |l| match l.relative(&path) {
+        Some(rel) => l.set_diagram(&rel, diagram),
+        None => Ok(()),
+    })
 }
 
 /// The open file, whose versions the web app shows.
@@ -259,8 +277,10 @@ fn versions_delete(app: AppHandle, id: String) -> Result<(), String> {
 fn open_path<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<Loaded, String> {
     let mut s = lock(app);
     match s.doc.open(path) {
-        Ok(loaded) => {
+        Ok(mut loaded) => {
             follow_file(app, &mut s, path);
+            let lib = s.library.as_ref();
+            loaded.diagram = lib.and_then(|l| l.diagram(&l.relative(path)?));
             Ok(loaded)
         }
         Err(e) => {
@@ -514,6 +534,7 @@ pub fn run() {
             library_rename,
             library_trash,
             library_set_starred,
+            library_set_diagram,
             library_open,
             versions_list,
             versions_read,

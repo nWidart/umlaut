@@ -1039,7 +1039,9 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
   text-align: center; color: var(--text-secondary);
 }
 .empty-canvas h2 { margin: 0; font-size: 18px; font-weight: 600; color: var(--text-primary); }
-.empty-canvas-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.empty-canvas-tracks { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px 32px; }
+.empty-canvas-buttons { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+.empty-canvas-track { flex-basis: 100%; font-size: 12px; font-weight: 600; }
 .empty-canvas-buttons button {
   pointer-events: auto; display: inline-flex; align-items: center; gap: 8px;
   padding: 8px 14px 8px 10px; border: 1px solid var(--border-node); border-radius: 10px;
