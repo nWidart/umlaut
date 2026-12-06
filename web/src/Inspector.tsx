@@ -17,6 +17,7 @@ import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitte
 import { withId, type Step } from './textEdits';
 import type { Selection } from './interaction';
 import { useStored } from './stored';
+import { Tip } from './ui/Tooltip';
 
 /**
  * Where the inspector is: docked beside the canvas when the window has room for it (canDock);
@@ -126,7 +127,9 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
       <InspectorSplitter {...size} controls={panelId} onResize={onResize} />
       <header className="inspector-head">
         <h2>{typeof title === 'string' ? <span>{title}</span> : title}</h2>
-        <button className="icon-btn" onClick={onClose} aria-label="Hide inspector" title={`Hide inspector (${hintOf('view.toggleInspector')})`}><CloseIcon size={14} /></button>
+        <Tip label="Hide inspector" hint={hintOf('view.toggleInspector')}>
+          <button className="icon-btn" onClick={onClose} aria-label="Hide inspector"><CloseIcon size={14} /></button>
+        </Tip>
       </header>
       <FieldApp value={app}>
         <div className="inspector-body">{body}</div>
@@ -139,9 +142,11 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
 export function InspectorRail({ onOpen, selected }: { onOpen(): void; selected: boolean }) {
   return (
     <div className="inspector-rail" style={{ width: RAIL_W }}>
-      <button className={`icon-btn${selected ? ' on' : ''}`} onClick={onOpen} aria-label="Show inspector" title={`Show inspector (${hintOf('view.toggleInspector')})`}>
-        <InspectorIcon />
-      </button>
+      <Tip label="Show inspector" hint={hintOf('view.toggleInspector')} side="left">
+        <button className={`icon-btn${selected ? ' on' : ''}`} onClick={onOpen} aria-label="Show inspector">
+          <InspectorIcon />
+        </button>
+      </Tip>
     </div>
   );
 }
@@ -208,7 +213,9 @@ function RelationFields({ rel, context, relationRef }: FieldsProps & { rel: Rela
           <label htmlFor={`${id}-from`}>From</label>
           <select id={`${id}-from`} value={rel.from} onChange={(e) => apply(steps({ from: e.target.value }))}><TargetOptions targets={targets} /></select>
         </div>
-        <button type="button" className="swap" title="Swap ends" aria-label="Swap ends" onClick={() => app.swapRelation(rel.key)}><SwapIcon /></button>
+        <Tip label="Swap ends">
+          <button type="button" className="swap" aria-label="Swap ends" onClick={() => app.swapRelation(rel.key)}><SwapIcon /></button>
+        </Tip>
         <div className="field grow">
           <label htmlFor={`${id}-to`}>To</label>
           <select id={`${id}-to`} value={rel.to} onChange={(e) => apply(steps({ to: e.target.value }))}><TargetOptions targets={targets} /></select>
@@ -417,10 +424,12 @@ function ColorSection({ id, color, placeholder, steps, apply, select, onRemoved 
     <Section name="color" label="Colour" htmlFor={id} onRemove={() => { if (!color || apply(steps(''), select)) onRemoved(); }}>
       <div className="swatches" role="group" aria-label="Colours">
         {SWATCHES.map((c) => (
-          <button
-            key={c} type="button" className="swatch" style={{ background: c }} title={c} aria-label={c}
-            aria-pressed={color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(steps(c), select)}
-          />
+          <Tip key={c} label={c}>
+            <button
+              type="button" className="swatch" style={{ background: c }} aria-label={c}
+              aria-pressed={color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(steps(c), select)}
+            />
+          </Tip>
         ))}
       </div>
       <CommitInput id={id} className="mono" value={color ?? ''} spellCheck={false} placeholder={placeholder} steps={steps} select={select} />

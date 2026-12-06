@@ -1,5 +1,6 @@
 import { AutoIcon, MoonIcon, SunIcon } from './icons';
 import { setThemeSetting, useTheme, type ThemeSetting } from './theme';
+import { Tip } from './ui/Tooltip';
 
 const OPTIONS: [ThemeSetting, string, () => React.JSX.Element][] = [
   ['light', 'Light', SunIcon],
@@ -13,17 +14,11 @@ export function ThemeToggle() {
   return (
     <div className="theme-toggle" role="group" aria-label="Theme">
       {OPTIONS.map(([value, label, Icon]) => (
-        <button
-          key={value}
-          type="button"
-          className="opt"
-          aria-pressed={setting === value}
-          aria-label={label}
-          title={value === 'system' ? 'Auto: follow the system' : `${label} theme`}
-          onClick={() => setThemeSetting(value)}
-        >
-          <Icon />
-        </button>
+        <Tip key={value} label={value === 'system' ? 'Auto: follow the system' : `${label} theme`}>
+          <button type="button" className="opt" aria-pressed={setting === value} aria-label={label} onClick={() => setThemeSetting(value)}>
+            <Icon />
+          </button>
+        </Tip>
       ))}
     </div>
   );

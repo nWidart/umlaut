@@ -1,8 +1,9 @@
 import { useCallback, type ReactNode } from 'react';
 import { MiniMap, useReactFlow, useViewport, type Node } from '@xyflow/react';
-import { actionById, isEnabled, labelOf, type ActionContext } from './actions';
+import { actionById, hintOf, isEnabled, labelOf, type ActionContext } from './actions';
 import { useStored } from './stored';
 import { FitIcon, LayoutIcon, MinimapIcon, ZoomInIcon, ZoomOutIcon } from './icons';
+import { Tip } from './ui/Tooltip';
 
 /** Whether the minimap is shown, remembered per browser (hidden by default). */
 export function useMinimap() {
@@ -26,11 +27,13 @@ export function ZoomPill({ zoom, onZoom, children }: { zoom: number; onZoom(to: 
   const percent = `${Math.round(zoom * 100)}%`;
   return (
     <div className="viewport-pill" role="toolbar" aria-label="View" data-canvas-control>
-      <button aria-label="Zoom out" title="Zoom out" onClick={() => onZoom('out')}><ZoomOutIcon /></button>
-      <button className="zoom-level" aria-label={`Zoom ${percent}, reset to 100%`} title="Reset to 100%" onClick={() => onZoom('reset')}>
-        {percent}
-      </button>
-      <button aria-label="Zoom in" title="Zoom in" onClick={() => onZoom('in')}><ZoomInIcon /></button>
+      <Tip label="Zoom out" side="top"><button aria-label="Zoom out" onClick={() => onZoom('out')}><ZoomOutIcon /></button></Tip>
+      <Tip label="Reset to 100%" side="top">
+        <button className="zoom-level" aria-label={`Zoom ${percent}, reset to 100%`} onClick={() => onZoom('reset')}>
+          {percent}
+        </button>
+      </Tip>
+      <Tip label="Zoom in" side="top"><button aria-label="Zoom in" onClick={() => onZoom('in')}><ZoomInIcon /></button></Tip>
       {children}
     </div>
   );
@@ -45,18 +48,19 @@ export function ViewportPill({ context }: { context: ActionContext }) {
   return (
     <ZoomPill zoom={zoom} onZoom={onZoom}>
       <span className="pill-sep" />
-      <button aria-label={labelOf(fit, context)} title={labelOf(fit, context)} onClick={() => fit.run(context)}><FitIcon /></button>
-      <button
-        aria-label={labelOf(layout, context)}
-        title={labelOf(layout, context)}
-        disabled={!isEnabled(layout, context)}
-        onClick={() => layout.run(context)}
-      >
-        <LayoutIcon />
-      </button>
-      <button aria-label="Minimap" aria-pressed={minimap.checked!(context)} title={labelOf(minimap, context)} onClick={() => minimap.run(context)}>
-        <MinimapIcon />
-      </button>
+      <Tip label={labelOf(fit, context)} hint={hintOf(fit)} side="top">
+        <button aria-label={labelOf(fit, context)} onClick={() => fit.run(context)}><FitIcon /></button>
+      </Tip>
+      <Tip label={labelOf(layout, context)} hint={hintOf(layout)} side="top">
+        <button aria-label={labelOf(layout, context)} disabled={!isEnabled(layout, context)} onClick={() => layout.run(context)}>
+          <LayoutIcon />
+        </button>
+      </Tip>
+      <Tip label={labelOf(minimap, context)} hint={hintOf(minimap)} side="top">
+        <button aria-label="Minimap" aria-pressed={minimap.checked!(context)} onClick={() => minimap.run(context)}>
+          <MinimapIcon />
+        </button>
+      </Tip>
     </ZoomPill>
   );
 }

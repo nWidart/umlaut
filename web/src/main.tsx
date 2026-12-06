@@ -10,6 +10,7 @@ import { carriesFiles } from './LibraryPage';
 import { loadFonts } from './geometry';
 import { createHost } from './host';
 import { initTheme } from './theme';
+import { TooltipProvider } from './ui/Tooltip';
 
 initTheme();
 // A file dropped where nothing takes it would replace the app with the file. The library takes
@@ -24,7 +25,9 @@ addEventListener('drop', (e) => { if (carriesFiles(e)) e.preventDefault(); });
 Promise.all([createHost(), loadFonts()]).then(([host]) => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App host={host} />
+      <TooltipProvider>
+        <App host={host} />
+      </TooltipProvider>
     </StrictMode>,
   );
 });

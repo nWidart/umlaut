@@ -3,6 +3,7 @@ import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/re
 import { actionById, hintOf, labelOf, type ActionContext } from './actions';
 import * as core from './core';
 import { ActionButton } from './fields';
+import { Tip } from './ui/Tooltip';
 import { KindIcon } from './icons';
 import { useInteraction, type InlineTarget } from './interaction';
 import type { Element } from './model';
@@ -53,7 +54,6 @@ export function ClassBar({ el, context, inline }: { el: Element; context: Action
           {button('class.addMember', el.kind === 'enum' ? '+ Value' : '+ Member')}
           <button
             aria-haspopup="menu"
-            title="Kind"
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               openKindMenu(el.id, r.left, r.bottom + 4);
@@ -65,15 +65,12 @@ export function ClassBar({ el, context, inline }: { el: Element; context: Action
           </button>
           {button('class.addNote', 'Note')}
           {button('package.wrap', 'Wrap')}
-          <button
-            className={context.focus ? 'active' : undefined}
-            aria-pressed={!!context.focus}
-            title={`${labelOf(focus, context)} (${hintOf(focus)})`}
-            onClick={() => focus.run(context)}
-          >
-            Focus
-            {context.focus > 0 && <span className="count-badge" aria-label={`${context.focus} step${context.focus === 1 ? '' : 's'}`}>{context.focus}</span>}
-          </button>
+          <Tip label={labelOf(focus, context)} hint={hintOf(focus)}>
+            <button className={context.focus ? 'active' : undefined} aria-pressed={!!context.focus} onClick={() => focus.run(context)}>
+              Focus
+              {context.focus > 0 && <span className="count-badge" aria-label={`${context.focus} step${context.focus === 1 ? '' : 's'}`}>{context.focus}</span>}
+            </button>
+          </Tip>
           {button('class.inspect', 'Inspect')}
           {button('class.delete', 'Delete')}
         </div>

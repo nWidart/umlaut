@@ -6,6 +6,7 @@ import {
 } from './fields';
 import { CloseIcon } from './icons';
 import { placed, type Place } from './geometry';
+import { Tip } from './ui/Tooltip';
 import type { Element, ElementKind } from './model';
 import { VISIBILITY, join, shortName, splitList, visibilityOf } from './names';
 import type { Step } from './textEdits';
@@ -214,9 +215,11 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
               <PackageOptions packages={model.packages} />
             </select>
           ) : (
-            <button ref={packageButton} type="button" className="package-trigger" title="Change package" onClick={() => sections.show('package')}>
-              in <code>{el.package ?? '(diagram root)'}</code>
-            </button>
+            <Tip label="Change package">
+              <button ref={packageButton} type="button" className="package-trigger" onClick={() => sections.show('package')}>
+                in <code>{el.package ?? '(diagram root)'}</code>
+              </button>
+            </Tip>
           )}
         </div>
       </div>
