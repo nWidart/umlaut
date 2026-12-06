@@ -3,7 +3,7 @@
 // keeps the library in a folder on disk, and opens, saves and watches files. The Tauri host is
 // loaded only inside the desktop app, so the browser build never runs Tauri code.
 import { BrowserLibrary } from './browserLibrary';
-import { baseName, joinPath, parentOf, type Library } from './library';
+import { baseName, joinPath, parentOf, type Library, type Version, type VersionDetails } from './library';
 
 /** Whether the open document's text is stored: `saving` while the browser's automatic save is
  *  pending, `unsaved` while the desktop file has changes not saved yet. */
@@ -29,8 +29,20 @@ export interface HostWorkspace {
   replaceText(text: string): void;
 }
 
+/** The versions of the open document. Every method rejects with a message for the user. */
+export interface Versions {
+  /** Oldest first; none for a document that is not saved yet. */
+  list(): Promise<Version[]>;
+  read(id: string): Promise<string>;
+  /** Releases the text as it is now, saving the document first where saving is not automatic. */
+  release(details: VersionDetails): Promise<Version>;
+  update(id: string, details: VersionDetails): Promise<Version>;
+  remove(id: string): Promise<void>;
+}
+
 export interface Host {
   library: Library;
+  versions: Versions;
   /** The open document, or null while the library is shown. */
   document(): HostDocument | null;
   /** Calls `onLoad` whenever `document()` changes; returns the unsubscribe. */
@@ -151,6 +163,12 @@ async function createBrowserHost(): Promise<Host> {
     update({ name: baseName(to) });
   };
 
+  /** The open diagram's path, for its versions. */
+  const open = () => {
+    if (!path) throw 'No diagram is open.';
+    return path;
+  };
+
   const sync = () => serial(follow).catch((e) => console.warn('Could not open the diagram:', e));
   addEventListener('hashchange', () => void sync());
   addEventListener('pagehide', () => void flush());
@@ -177,6 +195,18 @@ async function createBrowserHost(): Promise<Host> {
     },
     showLibrary: () => { location.hash = '#/'; },
     renameDocument: (name) => serial(() => rename(name)),
+    // Through the queue, so a rename or a save of the text happens before or after, not during.
+    versions: {
+      list: () => serial(async () => (path ? library.versions(path) : [])),
+      read: (id) => serial(async () => library.readVersion(open(), id)),
+      release: (details) => serial(async () => {
+        const at = open();
+        if (!(await flush())) throw 'The diagram could not be saved, so no version was released. Try again.';
+        return library.release(at, details);
+      }),
+      update: (id, details) => serial(async () => library.updateVersion(open(), id, details)),
+      remove: (id) => serial(async () => library.deleteVersion(open(), id)),
+    },
     saveNow: async () => {
       if (!(await serial(flush))) throw new Error('The diagram could not be saved. Your changes are kept; try again.');
     },

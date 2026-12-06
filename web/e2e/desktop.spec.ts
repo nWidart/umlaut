@@ -16,6 +16,8 @@ interface Fake {
   current: string;
   /** Exported files written: the path header and the bytes. */
   exports: { path: string; bytes: number[] }[];
+  /** Versions released, by file: the details given and the file's text then. */
+  versions: Record<string, { id: string; tag: string; createdAt: number; text: string }[]>;
   emit(event: string, payload?: unknown): void;
 }
 declare global {
@@ -41,6 +43,7 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
       files,
       current: '',
       exports: [],
+      versions: {},
       emit(event, payload) {
         for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
       },
@@ -72,6 +75,16 @@ async function openDesktop(page: Page, files: Record<string, string>, initial: s
         return { path, name: a.name };
       },
       write_export: () => undefined,
+      new_file: () => { fake.current = ''; },
+      // Versions of the open file, released from its text on disk.
+      versions_list: () => fake.versions[fake.current] ?? [],
+      versions_read: (a) => fake.versions[fake.current].find((v) => v.id === a.id)!.text,
+      versions_release: (a) => {
+        const list = (fake.versions[fake.current] ??= []);
+        const v = { id: String(list.length + 1), tag: (a.details as { tag: string }).tag, createdAt: Date.now(), text: fake.files[fake.current] };
+        list.push(v);
+        return v;
+      },
       // The library folder is /lib: every file under it is listed.
       library_list: () => ({
         root: '/lib',
@@ -306,4 +319,35 @@ test('starts on the library; opens its diagrams and goes back, asking about unsa
   await expect(page.getByRole('heading', { name: 'All diagrams' })).toBeVisible();
   expect(await calls(page, 'new_file')).toHaveLength(1); // the file is closed and no longer watched
   expect(await page.evaluate(() => window.__fake.files['/lib/shop/orders.puml'])).toBe(A);
+});
+
+test('releasing a version saves unsaved changes first; a new file is saved where the user says before its first one', async ({ page }) => {
+  await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
+  const panel = page.getByRole('dialog', { name: 'Versions' });
+  await setText(page, B);
+  await expect.poll(() => lastDirty(page)).toBe(true);
+  await page.getByRole('button', { name: 'Versions' }).click();
+  await expect(panel.getByRole('textbox', { name: 'Tag' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(panel.locator('.version-tag')).toHaveText(['v1']);
+  const order = await page.evaluate(() => window.__fake.calls.map(([c]) => c).filter((c) => c === 'save_file' || c === 'versions_release'));
+  expect(order).toEqual(['save_file', 'versions_release']);
+  expect(await page.evaluate(() => window.__fake.versions['/d/a.puml'][0].text)).toBe(B);
+  await expect.poll(() => lastDirty(page)).toBe(false);
+  await page.keyboard.press('Escape');
+
+  // An untitled diagram has none, and is saved (Save As) by its first release.
+  await emit(page, 'menu', 'new');
+  await page.waitForFunction(() => window.__umlaut?.ready() && window.__umlaut.getText() === '@startuml\n\n@enduml\n');
+  await setText(page, A);
+  await page.getByRole('button', { name: 'Versions' }).click();
+  await expect(panel.getByText('A version is a snapshot of this diagram')).toBeVisible();
+  await answer(page, null); // Save As cancelled: nothing released
+  await page.keyboard.press('Enter');
+  await expect(panel.getByRole('alert').first()).toHaveText('Save the diagram to release a version of it.');
+  expect(await calls(page, 'versions_release')).toHaveLength(1);
+  await answer(page, '/d/new.puml');
+  await panel.getByRole('button', { name: 'Release' }).click();
+  await expect(panel.locator('.version-tag')).toHaveText(['v1']);
+  expect(await page.evaluate(() => window.__fake.versions['/d/new.puml'][0].text)).toBe(A);
 });

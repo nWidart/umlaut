@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::document::to_editor;
 use crate::json_file;
+use crate::versions::{self, Summary};
 
 /// Extensions of the files listed as diagrams.
 const EXTENSIONS: &[&str] = &["puml", "plantuml", "pu", "iuml", "wsd"];
@@ -52,6 +53,9 @@ pub struct Entry {
     pub created: f64,
     /// Diagrams only, and only when small enough.
     pub text: Option<String>,
+    /// Diagrams with versions only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub versions: Option<Summary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -244,13 +248,16 @@ impl Library {
         Some(names.join("/"))
     }
 
-    /// Moves a folder or diagram to the system trash, where it can be restored.
+    /// Moves a folder or diagram to the system trash, where it can be restored; a diagram's
+    /// versions go with it.
     pub fn trash(&mut self, rel: &str) -> io::Result<()> {
         if rel.is_empty() {
             return Err(invalid("The library folder itself cannot be deleted."));
         }
         let path = self.resolve(rel)?;
-        trash::delete(&path).map_err(|e| io::Error::other(e.to_string()))?;
+        trash::delete_all(versions::with_versions(&path))
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        versions::tidy(&path);
         self.move_stars(rel, None)
     }
 
@@ -304,7 +311,7 @@ pub fn rename_file(library: Option<&mut Library>, from: &Path, name: &str) -> io
     Ok(to)
 }
 
-/// Renames `src` to `dst`, never replacing another file or folder.
+/// Renames `src` to `dst`, never replacing another file or folder. A diagram's versions follow it.
 fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
     // Case-only renames on case-insensitive disks see the source as the target.
     let same_file = src
@@ -313,7 +320,11 @@ fn rename_new(src: &Path, dst: &Path) -> io::Result<()> {
     if !same_file && fs::symlink_metadata(dst).is_ok() {
         return Err(invalid("A folder or file with that name already exists."));
     }
-    fs::rename(src, dst)
+    if src.is_file() {
+        versions::move_diagram(src, dst, || fs::rename(src, dst))
+    } else {
+        fs::rename(src, dst)
+    }
 }
 
 fn join(folder: &str, name: &str) -> String {
@@ -335,6 +346,8 @@ pub fn scan(root: &Path) -> io::Result<Vec<Entry>> {
 fn walk(dir: &Path, rel: &str, out: &mut Vec<Entry>) -> io::Result<()> {
     let mut children: Vec<_> = fs::read_dir(dir)?.filter_map(Result::ok).collect();
     children.sort_by_key(|c| c.file_name());
+    // Most folders keep no versions: only then is a diagram's index looked for.
+    let versioned = dir.join(versions::FOLDER).is_dir();
     for child in children {
         let name = child.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') {
@@ -352,6 +365,7 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<Entry>) -> io::Result<()> {
                 modified,
                 created,
                 text: None,
+                versions: None,
             });
             // An unreadable subfolder is listed, just empty.
             let _ = walk(&child.path(), &path, out);
@@ -366,6 +380,9 @@ fn walk(dir: &Path, rel: &str, out: &mut Vec<Entry>) -> io::Result<()> {
                 modified,
                 created,
                 text,
+                versions: versioned
+                    .then(|| versions::summary(&child.path()))
+                    .flatten(),
             });
         }
     }
@@ -522,6 +539,60 @@ mod tests {
         let moved = rename_file(Some(&mut lib), &outside, "new.puml").unwrap();
         assert_eq!(fs::read_to_string(moved).unwrap(), "o");
         assert!(!outside.exists());
+    }
+
+    #[test]
+    fn versions_follow_renames_and_moves_and_are_listed() {
+        use crate::versions::{self, Details};
+        let (dir, mut lib) = library();
+        lib.list().unwrap();
+        lib.create_folder("a").unwrap();
+        let rel = lib.create_diagram("", "one", "1").unwrap();
+        let tag = |t: &str| Details {
+            tag: t.into(),
+            ..Details::default()
+        };
+        versions::release(&lib.resolve(&rel).unwrap(), tag("v1")).unwrap();
+        versions::release(&lib.resolve(&rel).unwrap(), tag("v2")).unwrap();
+        let listed = |lib: &mut Library, path: &str| {
+            let listing = lib.list().unwrap();
+            let entry = listing
+                .entries
+                .into_iter()
+                .find(|e| e.path == path)
+                .unwrap();
+            entry.versions.map(|s| (s.count, s.latest))
+        };
+        assert_eq!(listed(&mut lib, "one.puml"), Some((2, "v2".into())));
+        assert_eq!(paths(&mut lib).len(), 2, ".umlaut is not listed");
+
+        lib.rename("one.puml", "a/two.puml").unwrap();
+        assert_eq!(listed(&mut lib, "a/two.puml"), Some((2, "v2".into())));
+        assert!(!lib.root().join(".umlaut").exists());
+        // A folder carries its .umlaut by itself.
+        lib.rename("a", "b").unwrap();
+        assert_eq!(listed(&mut lib, "b/two.puml"), Some((2, "v2".into())));
+
+        // The open file's rename, in the library and outside it.
+        let file = lib.resolve("b/two.puml").unwrap();
+        let renamed = rename_file(Some(&mut lib), &file, "three.puml").unwrap();
+        assert_eq!(versions::list(&renamed).len(), 2);
+        let outside = dir.path().join("out.puml");
+        fs::write(&outside, "o").unwrap();
+        versions::release(&outside, tag("v1")).unwrap();
+        let moved = rename_file(Some(&mut lib), &outside, "new.puml").unwrap();
+        assert_eq!(versions::list(&moved).len(), 1);
+        assert!(!dir.path().join(".umlaut/out.puml").exists());
+
+        // Trashing a diagram trashes its versions too.
+        assert_eq!(
+            versions::with_versions(&renamed),
+            [renamed.clone(), lib.root().join("b/.umlaut/three.puml")]
+        );
+        assert_eq!(
+            versions::with_versions(&lib.root().join("b")),
+            [lib.root().join("b")]
+        );
     }
 
     #[test]

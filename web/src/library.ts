@@ -11,6 +11,49 @@ export interface LibraryEntry {
   created: number;
   /** Diagrams only; null when too large to load with the list. */
   text: string | null;
+  /** Diagrams with versions only: how many, and the newest one's tag. */
+  versions?: { count: number; latest: string };
+}
+
+/** A released version of a diagram: a snapshot of its text, which never changes, and details
+ *  the user can edit. The desktop app keeps versions in desktop/src-tauri/src/versions.rs, the
+ *  browser in IndexedDB (browserLibrary.ts). */
+export interface Version extends VersionDetails {
+  /** Digits only. */
+  id: string;
+  /** Milliseconds since the epoch. */
+  createdAt: number;
+}
+
+export interface VersionDetails {
+  tag: string;
+  label?: string;
+  notes?: string;
+}
+
+/** `details` trimmed, without an empty label or notes; throws a message for the user when the tag
+ *  is empty or another version (not `except`) has it. Mirrors versions.rs. */
+export function checkDetails(details: VersionDetails, versions: Version[], except?: string): VersionDetails {
+  const tag = details.tag.trim();
+  if (!tag) throw 'Enter a tag.';
+  if (versions.some((v) => v.id !== except && v.tag.toLowerCase() === tag.toLowerCase())) throw `A version tagged ${tag} already exists.`;
+  const label = details.label?.trim() || undefined, notes = details.notes?.trim() || undefined;
+  return { tag, ...(label && { label }), ...(notes && { notes }) };
+}
+
+/** The tag to suggest for the next version: one more than the highest number a tag starts with
+ *  ("v3" after "v2" or "v2.1"), "v1" for the first. */
+export function nextTag(versions: Version[]): string {
+  const numbers = versions.map((v) => /^v?(\d+)/i.exec(v.tag.trim())?.[1]).filter((n) => n !== undefined).map(Number);
+  return `v${Math.max(0, ...numbers) + 1}`;
+}
+
+/** An id for a version released at `time` that none of `versions` has: the time, or the next
+ *  free number after it. Mirrors versions.rs. */
+export function versionId(versions: Version[], time: number): string {
+  let n = time;
+  while (versions.some((v) => v.id === String(n))) n++;
+  return String(n);
 }
 
 export interface Listing {

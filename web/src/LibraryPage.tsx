@@ -45,7 +45,7 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' });
 
 /** "just now", "5 minutes ago", "yesterday", then a date. */
-function when(ms: number, now = Date.now()): string {
+export function when(ms: number, now = Date.now()): string {
   const s = Math.round((ms - now) / 1000);
   if (s > -45) return 'just now';
   if (s > -3600) return relative.format(Math.round(s / 60), 'minute');
@@ -53,7 +53,7 @@ function when(ms: number, now = Date.now()): string {
   if (s > -7 * 86400) return relative.format(Math.round(s / 86400), 'day');
   return dateFormat.format(ms);
 }
-const exactly = (ms: number) => `${dateFormat.format(ms)}, ${timeFormat.format(ms)}`;
+export const exactly = (ms: number) => `${dateFormat.format(ms)}, ${timeFormat.format(ms)}`;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const movedMessage = (path: string, target: string) =>
@@ -659,6 +659,7 @@ function DiagramCard(props: ItemProps & { showFolder: boolean }) {
             {showFolder && parentOf(entry.path) && <span className="card-folder"><FolderIcon /><span>{baseName(parentOf(entry.path))}</span></span>}
             <span title={exactly(time)}>{sort === 'created' ? `Created ${when(time)}` : `Edited ${when(time)}`}</span>
             {badge && <span className={`card-badge${preview?.errors ? ' error' : ''}`}>{badge}</span>}
+            <VersionBadge entry={entry} />
           </span>
         </div>
         <StarButton name={name} starred={starred} onClick={onStar} />
@@ -676,6 +677,7 @@ function DiagramRow(props: ItemProps) {
       <td className="col-name">
         <div className="row-name">
           <button className="row-open" onClick={onOpen} data-open={entry.path} {...drag}><DiagramIcon /><span>{name}</span></button>
+          <VersionBadge entry={entry} />
           <Matched name={name} symbols={matched} onOpenAt={onOpenAt} />
         </div>
       </td>
@@ -688,6 +690,13 @@ function DiagramRow(props: ItemProps) {
       </td>
     </tr>
   );
+}
+
+/** The latest version's tag, for a diagram that has versions. */
+function VersionBadge({ entry }: { entry: LibraryEntry }) {
+  if (!entry.versions) return null;
+  const { count, latest } = entry.versions;
+  return <span className="card-badge version-badge" title={`${plural(count, 'version')}, the latest ${latest}`}>{latest}</span>;
 }
 
 function StarButton({ name, starred, onClick }: { name: string; starred: boolean; onClick(): void }) {
