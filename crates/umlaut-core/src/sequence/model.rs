@@ -8,13 +8,13 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::parser::SeqParse;
 use crate::model::{Diagnostic, Range, Severity, Utf16Map, child, tokens, unquote};
 use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ParticipantKind {
     Participant,
@@ -27,18 +27,32 @@ pub enum ParticipantKind {
     Queue,
 }
 
+impl std::str::FromStr for ParticipantKind {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        serde_json::from_value(serde_json::Value::String(s.into()))
+            .map_err(|_| format!("unknown participant kind `{s}`"))
+    }
+}
+
 impl ParticipantKind {
-    fn from_keyword(keyword: &str) -> Self {
-        match keyword.to_ascii_lowercase().as_str() {
-            "actor" => Self::Actor,
-            "boundary" => Self::Boundary,
-            "control" => Self::Control,
-            "entity" => Self::Entity,
-            "database" => Self::Database,
-            "collections" => Self::Collections,
-            "queue" => Self::Queue,
-            _ => Self::Participant,
+    /// The keyword that declares a participant of this kind.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Participant => "participant",
+            Self::Actor => "actor",
+            Self::Boundary => "boundary",
+            Self::Control => "control",
+            Self::Entity => "entity",
+            Self::Database => "database",
+            Self::Collections => "collections",
+            Self::Queue => "queue",
         }
+    }
+
+    fn from_keyword(keyword: &str) -> Self {
+        let kind = keyword.to_ascii_lowercase().parse();
+        kind.unwrap_or(Self::Participant)
     }
 }
 
@@ -279,6 +293,35 @@ impl Item {
         }
     }
 
+    pub fn range(&self) -> Range {
+        match self {
+            Item::Message(m) => m.range,
+            Item::Note(n) => n.range,
+            Item::Group(g) => g.range,
+            Item::Divider { range, .. }
+            | Item::Delay { range, .. }
+            | Item::Space { range, .. }
+            | Item::Ref { range, .. }
+            | Item::Lifecycle { range, .. }
+            | Item::Raw { range, .. } => *range,
+        }
+    }
+
+    /// The item's type, as its JSON names it: `message`, `note`, `group`...
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Item::Message(_) => "message",
+            Item::Note(_) => "note",
+            Item::Group(_) => "group",
+            Item::Divider { .. } => "divider",
+            Item::Delay { .. } => "delay",
+            Item::Space { .. } => "space",
+            Item::Ref { .. } => "ref",
+            Item::Lifecycle { .. } => "lifecycle",
+            Item::Raw { .. } => "raw",
+        }
+    }
+
     fn convert(&mut self, conv: &impl Fn(&mut Range)) {
         match self {
             Item::Message(m) => {
@@ -316,6 +359,15 @@ pub struct Activation {
     pub color: Option<String>,
 }
 
+/// How an editor addresses a statement of the body: where its text starts (the editor keeps the
+/// offset and maps it through its own changes) and the type it had, which checks that the text
+/// there is still that statement. Keys shift with every edit above them.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct StatementRef {
+    pub at: u32,
+    pub kind: String,
+}
+
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct SequenceModel {
     /// In display order.
@@ -332,6 +384,25 @@ pub struct SequenceModel {
 impl SequenceModel {
     pub fn participant(&self, id: &str) -> Option<&Participant> {
         self.participants.iter().find(|p| p.id == id)
+    }
+
+    /// The item `r` refers to: the one of its type that starts at its offset.
+    pub fn item(&self, r: &StatementRef) -> Option<&Item> {
+        fn find<'m>(items: &'m [Item], r: &StatementRef) -> Option<&'m Item> {
+            items.iter().find_map(|item| {
+                let range = item.range();
+                if range.start == r.at && item.kind() == r.kind {
+                    return Some(item);
+                }
+                match item {
+                    Item::Group(g) if range.start < r.at && r.at < range.end => {
+                        g.sections.iter().find_map(|s| find(&s.items, r))
+                    }
+                    _ => None,
+                }
+            })
+        }
+        find(&self.items, r)
     }
 
     /// Converts every range from UTF-8 byte offsets to UTF-16 offsets.
@@ -559,6 +630,19 @@ fn split_arrow(arrow: &str) -> ArrowParts<'_> {
     }
 }
 
+/// The id and label a name and an alias give: `"Long name" as L` or `L as "Long name"`; a name
+/// alone is both.
+pub(super) fn naming(name: &SyntaxToken, alias: Option<&SyntaxToken>) -> (String, String) {
+    let name_text = unquote(name.text()).to_string();
+    match alias {
+        Some(a) if a.kind() == STRING && name.kind() == WORD => {
+            (name_text, unquote(a.text()).to_string())
+        }
+        Some(a) => (unquote(a.text()).to_string(), name_text),
+        None => (name_text.clone(), name_text),
+    }
+}
+
 impl Builder {
     fn diag(&mut self, severity: Severity, message: String, range: Range) {
         self.model.diagnostics.push(Diagnostic {
@@ -663,19 +747,6 @@ impl Builder {
         out
     }
 
-    /// The id and label a name and an alias give: `"Long name" as L` or `L as "Long name"`; a
-    /// name alone is both.
-    fn naming(name: &SyntaxToken, alias: Option<&SyntaxToken>) -> (String, String) {
-        let name_text = unquote(name.text()).to_string();
-        match alias {
-            Some(a) if a.kind() == STRING && name.kind() == WORD => {
-                (name_text, unquote(a.text()).to_string())
-            }
-            Some(a) => (unquote(a.text()).to_string(), name_text),
-            None => (name_text.clone(), name_text),
-        }
-    }
-
     /// The participant `id`, added as an undeclared one at its first mention.
     fn participant(&mut self, id: &str, label: &str, range: Range) -> usize {
         if let Some(&i) = self.index.get(id) {
@@ -703,7 +774,7 @@ impl Builder {
     fn declare(&mut self, node: &SyntaxNode) -> Option<String> {
         let name = child(node, NAME).and_then(|n| n.first_token())?;
         let alias = child(node, ALIAS).and_then(|n| n.first_token());
-        let (id, label) = Self::naming(&name, alias.as_ref());
+        let (id, label) = naming(&name, alias.as_ref());
         let range: Range = node.text_range().into();
         let i = self.participant(&id, &label, range);
         let words: Vec<_> = tokens(node).filter(|t| t.kind() == WORD).collect();
@@ -734,7 +805,7 @@ impl Builder {
             return String::new();
         };
         let alias = child(node, ALIAS).and_then(|n| n.first_token());
-        let (id, label) = Self::naming(&name, alias.as_ref());
+        let (id, label) = naming(&name, alias.as_ref());
         let i = self.participant(&id, &label, node.text_range().into());
         if alias.is_some() {
             self.model.participants[i].label = label;

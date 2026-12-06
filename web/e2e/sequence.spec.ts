@@ -1,12 +1,12 @@
 // Sequence diagrams (src/SequenceCanvas.tsx over src/seqLayout.ts): a text that is one is drawn on
-// its own read-only canvas, in step with the source pane.
+// its own canvas, in step with the source pane; its participants are edited there.
 import type { Page } from '@playwright/test';
-import { CHECKOUT, expect, node, openSample, test } from './helpers';
+import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, inspector, menu, nameField, nameNew, node, openSample, source, test } from './helpers';
 
 const canvas = (page: Page) => page.locator('.seq-canvas');
 
-async function openSequence(page: Page, text = CHECKOUT) {
-  await openSample(page, text);
+async function openSequence(page: Page, text = CHECKOUT, options?: { inspector: boolean }) {
+  await openSample(page, text, options);
   await expect(canvas(page)).toBeVisible();
 }
 
@@ -24,11 +24,20 @@ const view = (page: Page) => page.evaluate(() => {
   const c = rect('.seq-canvas'), b = rect('.seq-body');
   return { x: b.left - c.left, y: b.top - c.top, width: b.width, height: b.height, strip: rect('.seq-header').top - c.top, fits: b.left >= c.left && b.right <= c.right };
 });
+const head = (page: Page, id: string) => page.locator(`[data-participant="${id}"]`);
+/** The names on the participants' boxes, in order. */
+const heads = (page: Page) => page.locator('[data-participant] > text:last-of-type');
+const undo = (page: Page) => page.getByRole('button', { name: 'Undo' }).click();
+
+/** Three participants that only messages name. */
+const TALK = '@startuml\nAlice -> Bob : hello\nBob -> Carol : forward\nCarol --> Alice : done\n@enduml\n';
+/** Declared participants, one with an alias, and one that only a message names. */
+const SHOP = '@startuml\nactor Alice\nparticipant "Web shop" as Shop\n\nAlice -> Shop : order\nShop --> Alice : ok\nShop -> Mailer : notify\n@enduml\n';
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: participants in order, all in the first view, numbered messages, bars, frames, notes and undrawn lines as rows; it has no class controls', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: participants in order, all in the first view, numbered messages, bars, frames, notes and undrawn lines as rows; its dock and inspector are for sequence diagrams', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
-  await openSequence(page);
+  await openSequence(page, CHECKOUT, { inspector: false });
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
   await expect(page.locator('.react-flow')).toHaveCount(0);
 
@@ -55,11 +64,11 @@ test('a sequence diagram is drawn on its own canvas: participants in order, all 
 
   expect(await view(page)).toMatchObject({ fits: true, strip: 0 });
 
-  // Nothing that only edits class diagrams.
-  await expect(page.locator('.canvas-dock')).toHaveCount(0);
+  // The dock creates participants, not classes; the inspector sums the diagram up.
+  await expect(dock(page).getByRole('button')).toHaveText(['Participant', 'Actor', '']);
   await expect(page.getByRole('toolbar', { name: 'View' }).getByRole('button')).toHaveCount(4);
-  await expect(page.getByRole('button', { name: 'Inspector', exact: true })).toBeDisabled();
-  await expect(page.getByRole('complementary', { name: 'Inspector' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click();
+  await expect(inspector(page).locator('.diagram-stats')).toHaveText('Participants8Messages15');
   await expect(page.getByText('No problems')).toBeVisible();
 });
 
@@ -126,7 +135,7 @@ test('the sequence canvas pans with the wheel and with a drag, which keeps the s
 
 test('the selection goes both ways between the sequence canvas and the source, follows edits and clears with Escape', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
-  await openSequence(page);
+  await openSequence(page, CHECKOUT, { inspector: false });
 
   // Canvas to source: a message, a participant, a frame's `else` line.
   const save = await rowOf(page, 'save(order)');
@@ -184,10 +193,172 @@ test('the text decides the canvas: messages alone make a sequence diagram, a cla
   await expect(canvas(page)).toHaveCount(0);
   await expect(node(page, 'Alice')).toBeVisible();
   await expect(page.locator('.react-flow__edge')).toHaveCount(1);
-  await expect(page.locator('.canvas-dock')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Inspector', exact: true })).toBeEnabled();
+  await expect(dockButton(page, 'Class')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Undo' }).click();
+  await undo(page);
   await expect(canvas(page)).toBeVisible();
   await expect(page.locator('.react-flow')).toHaveCount(0);
+});
+
+test('a participant is added from the dock, its other kinds, the + after the strip or a key, and named on its box: Tab names it and adds the next, a taken name is refused, and each one is one undo step', async ({ page }) => {
+  await openSequence(page, TALK);
+
+  // The participants that only messages name are declared with it, to keep their places.
+  await dockButton(page, 'Participant').click();
+  await expect(nameField(page)).toBeFocused();
+  await expect(nameField(page)).toHaveValue('Participant');
+  await expectSource(page, '@startuml\nparticipant Alice\nparticipant Bob\nparticipant Carol\nparticipant Participant\n\nAlice -> Bob : hello\n');
+  await nameField(page).fill('Dave');
+  await page.keyboard.press('Tab');
+  await expectSource(page, 'participant Dave\nparticipant Participant\n\nAlice');
+  await expect(nameField(page)).toBeFocused();
+  // A name of several words gets an alias for the messages to use.
+  await nameNew(page, 'Order service');
+  await expectSource(page, 'participant Dave\nparticipant "Order service" as OrderService\n\nAlice');
+  await expect(heads(page)).toHaveText(['Alice', 'Bob', 'Carol', 'Dave', 'Order service']);
+  await expect(head(page, 'OrderService')).toHaveAttribute('aria-selected', 'true');
+
+  // Creating and naming undo together.
+  await undo(page);
+  await expect(heads(page)).toHaveText(['Alice', 'Bob', 'Carol', 'Dave']);
+  await undo(page);
+  expect(await source(page)).toBe(TALK);
+
+  const made: [() => Promise<void>, string, string][] = [
+    [() => page.getByRole('button', { name: 'Add participant' }).click(), 'participant', 'Participant'],
+    [async () => {
+      await dockButton(page, 'More kinds').click();
+      await page.getByRole('menu', { name: 'More kinds' }).getByRole('menuitem', { name: 'Database' }).click();
+    }, 'database', 'Database'],
+    [() => dockButton(page, 'Database').click(), 'database', 'Database2'],
+    [() => page.keyboard.press('a'), 'actor', 'Actor'],
+  ];
+  for (const [make, keyword, initial] of made) {
+    await make();
+    await expect(nameField(page)).toHaveValue(initial);
+    await page.keyboard.press('Escape');
+    await expect(nameField(page)).toHaveCount(0);
+    await expectSource(page, `${keyword} ${initial}\n\nAlice`);
+    await expect(head(page, initial)).toHaveAttribute('aria-selected', 'true');
+  }
+
+  await page.keyboard.press('p');
+  await nameField(page).fill('Bob');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.toast')).toContainText("Can't name it Bob: a participant named `Bob` is already there");
+  await expect(nameField(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'participant Participant2\n\nAlice');
+});
+
+test('a participant is renamed on its box (Enter, F2, a double-click) and in the inspector, where an alias decides what the messages use; its kind changes from its icon, its menu and the inspector, which declares one that only messages name', async ({ page }) => {
+  await openSequence(page, SHOP);
+
+  // Without an alias the name is the one the messages use: they follow.
+  const opens: [string, () => Promise<unknown>][] = [
+    ['Ann', () => page.keyboard.press('Enter')],
+    ['Anna', () => page.keyboard.press('F2')],
+    ['Alice', async () => head(page, 'Anna').dblclick({ position: { x: 4, y: 4 } })],
+  ];
+  await head(page, 'Alice').click();
+  for (const [name, open] of opens) {
+    await open();
+    await nameNew(page, name);
+    await expectSource(page, `actor ${name}\n`, `${name} -> Shop : order\nShop --> ${name} : ok\n`);
+    await expect(head(page, name)).toHaveAttribute('aria-selected', 'true');
+  }
+  // With one, only the name shown changes.
+  await head(page, 'Shop').dblclick({ position: { x: 4, y: 4 } });
+  await expect(nameField(page)).toHaveValue('Web shop');
+  await nameNew(page, 'Store');
+  await expectSource(page, 'participant "Store" as Shop\n\nAlice -> Shop : order\n');
+
+  // The kind: the icon's popover, then the box's menu.
+  await head(page, 'Alice').locator('[data-kind-of]').click();
+  await expect(menu(page).locator('.ctx-item')).toHaveText(['Participant', 'Actor', 'Boundary', 'Control', 'Entity', 'Database', 'Collections', 'Queue']);
+  await menu(page).locator('.ctx-item', { hasText: 'Boundary' }).click();
+  await expectSource(page, 'boundary Alice\n');
+  await head(page, 'Shop').click({ button: 'right', position: { x: 4, y: 4 } });
+  await page.locator('.ctx-item', { hasText: 'Kind' }).hover();
+  await page.locator('.ctx-item', { hasText: /^Queue$/ }).click();
+  await expectSource(page, 'queue "Store" as Shop\n');
+
+  // The inspector shows the participant right-clicked, which is selected.
+  const name = inspector(page).getByLabel('Name');
+  await expect(name).toHaveValue('Store');
+  const alias = inspector(page).getByRole('textbox', { name: 'Alias' });
+  await expect(alias).toHaveValue('Shop');
+  await name.fill('Web store');
+  await name.press('Enter');
+  await expectSource(page, 'queue "Web store" as Shop\n');
+  await inspector(page).getByLabel('Kind').selectOption('database');
+  await expectSource(page, 'database "Web store" as Shop\n');
+  // Without the alias the messages use the name; with a new one, that.
+  await inspector(page).getByRole('button', { name: 'Remove alias' }).click();
+  await expectSource(page, 'database "Web store"\n\nAlice -> "Web store" : order\n"Web store" --> Alice : ok\n');
+  await expect(head(page, 'Web store')).toHaveAttribute('aria-selected', 'true');
+  await inspector(page).getByRole('button', { name: '+ Alias' }).click();
+  await alias.fill('WS');
+  await alias.press('Enter');
+  await expectSource(page, 'database "Web store" as WS\n\nAlice -> WS : order\nWS --> Alice : ok\n');
+  await alias.fill('Alice');
+  await expect(inspector(page).getByRole('alert')).toHaveText('a participant named `Alice` is already there');
+
+  // Only a declaration can hold an alias; a kind makes one.
+  await head(page, 'Mailer').click();
+  await expect(inspector(page).getByLabel('Name')).toHaveValue('Mailer');
+  await expect(inspector(page).getByRole('button', { name: '+ Alias' })).toHaveCount(0);
+  await inspector(page).getByLabel('Kind').selectOption('queue');
+  await expectSource(page, 'database "Web store" as WS\nqueue Mailer\n\nAlice -> WS : order\n');
+  await expect(inspector(page).getByRole('button', { name: '+ Alias' })).toBeVisible();
+});
+
+test('a participant moves along the strip by a drag, which shows where it drops, or with Alt and an arrow, declaring the ones only messages name; deleting it says what goes with it; each is one undo step', async ({ page }) => {
+  await openSequence(page, TALK);
+
+  await head(page, 'Carol').click();
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(heads(page)).toHaveText(['Alice', 'Carol', 'Bob']);
+  await expectSource(page, '@startuml\nparticipant Alice\nparticipant Carol\n\nAlice -> Bob : hello\n');
+  await expect(head(page, 'Carol')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Alt+ArrowRight');
+  await expect(heads(page)).toHaveText(['Alice', 'Bob', 'Carol']);
+  await undo(page);
+  await undo(page);
+  expect(await source(page)).toBe(TALK);
+
+  // Dragged past Carol: the bar is after her until the release, and the canvas does not pan.
+  const still = await view(page);
+  const from = await center(head(page, 'Alice'));
+  const carol = (await head(page, 'Carol').boundingBox())!;
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(carol.x + carol.width + 10, from.y, { steps: 10 });
+  const bar = (await page.locator('.seq-drop').boundingBox())!;
+  expect(bar.x).toBeGreaterThan(carol.x + carol.width);
+  expect(await view(page)).toEqual(still);
+  await page.mouse.up();
+  await expect(page.locator('.seq-drop')).toHaveCount(0);
+  await expect(heads(page)).toHaveText(['Bob', 'Carol', 'Alice']);
+  await expect(head(page, 'Alice')).toHaveAttribute('aria-selected', 'true');
+  // Dropped where it was: nothing is written.
+  const moved = await source(page);
+  await drag(page, await center(head(page, 'Carol')), { x: carol.x - 30, y: from.y });
+  expect(await source(page)).toBe(moved);
+  await undo(page);
+  expect(await source(page)).toBe(TALK);
+
+  // The label counts what goes with the participant, in the menu and in the inspector.
+  await head(page, 'Bob').click({ button: 'right' });
+  const remove = page.locator('.ctx-item', { hasText: 'Delete Bob and 2 messages' });
+  await expect(inspector(page).getByRole('button', { name: 'Delete Bob and 2 messages' })).toBeVisible();
+  await remove.click();
+  await expect(heads(page)).toHaveText(['Alice', 'Carol']);
+  await expectNotInSource(page, 'Bob');
+  await undo(page);
+  expect(await source(page)).toBe(TALK);
+  await head(page, 'Carol').click();
+  await page.keyboard.press('Backspace');
+  await expect(heads(page)).toHaveText(['Alice', 'Bob']);
+  await expectSource(page, 'Alice -> Bob : hello\n@enduml');
 });

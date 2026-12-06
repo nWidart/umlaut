@@ -1,11 +1,9 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { center, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, inspector, nameField, nameNew, node, open, overlaps, P, relationKey, source, test } from './helpers';
+import { center, dock, dockButton, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, inspector, nameField, nameNew, node, open, overlaps, P, relationKey, source, test } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
-const dock = (page: Page) => page.getByRole('toolbar', { name: 'Create' });
-const dockButton = (page: Page, name: string) => dock(page).getByRole('button', { name, exact: true });
 const moreMenu = (page: Page) => page.getByRole('menu', { name: 'More types' });
 const hint = (page: Page) => page.locator('.hint-pill');
 const zoomLevel = (page: Page) => page.locator('.viewport-pill .zoom-level');

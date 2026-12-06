@@ -239,11 +239,16 @@ fn note_edit_json(
     result: Result<umlaut_core::NoteEdit, umlaut_core::EditError>,
 ) -> Result<String, JsError> {
     let r = result?;
-    Ok(format!(
+    Ok(id_edit_json(src, r.edits, &r.id))
+}
+
+/// `{ edits, id }`: an edit with the id of what it made or renamed.
+fn id_edit_json(src: &str, edits: Vec<umlaut_core::TextEdit>, id: &str) -> String {
+    format!(
         r#"{{"edits":{},"id":{}}}"#,
-        edits_json(src, r.edits),
-        to_json(&r.id)
-    ))
+        edits_json(src, edits),
+        to_json(&id)
+    )
 }
 
 /// The note `id` as JSON `{ text, alias, attach: { target, side } | null, links }`.
@@ -311,5 +316,70 @@ pub fn duplicate_elements(src: &str, ids: &str, positions: &str) -> Result<Strin
         r#"{{"edits":{},"ids":{}}}"#,
         edits_json(src, d.edits),
         to_json(&d.ids)
+    ))
+}
+
+fn participant_kind(kind: &str) -> Result<umlaut_core::ParticipantKind, JsError> {
+    kind.parse().map_err(|e: String| JsError::new(&e))
+}
+
+fn participant_edit_json(
+    src: &str,
+    result: Result<umlaut_core::sequence::ParticipantEdit, umlaut_core::EditError>,
+) -> Result<String, JsError> {
+    let r = result?;
+    Ok(id_edit_json(src, r.edits, &r.id))
+}
+
+/// Declares a participant of a sequence diagram, last in the order. Returns `{ edits, id }`,
+/// `id` the name messages use for it.
+#[wasm_bindgen]
+pub fn add_participant(src: &str, kind: &str, name: &str) -> Result<String, JsError> {
+    participant_edit_json(
+        src,
+        umlaut_core::sequence::add_participant(src, participant_kind(kind)?, name),
+    )
+}
+
+/// Returns `{ edits, id }`: the id changes unless the participant has an alias.
+#[wasm_bindgen]
+pub fn rename_participant(src: &str, id: &str, name: &str) -> Result<String, JsError> {
+    participant_edit_json(
+        src,
+        umlaut_core::sequence::rename_participant(src, id, name),
+    )
+}
+
+/// `alias`: the name messages use; empty for the label alone. Returns `{ edits, id }`.
+#[wasm_bindgen]
+pub fn set_participant_alias(src: &str, id: &str, alias: &str) -> Result<String, JsError> {
+    participant_edit_json(
+        src,
+        umlaut_core::sequence::set_participant_alias(src, id, alias),
+    )
+}
+
+#[wasm_bindgen]
+pub fn set_participant_kind(src: &str, id: &str, kind: &str) -> Result<String, JsError> {
+    edits(
+        src,
+        umlaut_core::sequence::set_participant_kind(src, id, participant_kind(kind)?),
+    )
+}
+
+/// `to`: the participant's place in the order afterwards, 0 the first.
+#[wasm_bindgen]
+pub fn move_participant(src: &str, id: &str, to: usize) -> Result<String, JsError> {
+    edits(src, umlaut_core::sequence::move_participant(src, id, to))
+}
+
+/// Returns `{ edits, removed: { messages, others } }`: what goes with the participant.
+#[wasm_bindgen]
+pub fn delete_participant(src: &str, id: &str) -> Result<String, JsError> {
+    let r = umlaut_core::sequence::delete_participant(src, id)?;
+    Ok(format!(
+        r#"{{"edits":{},"removed":{}}}"#,
+        edits_json(src, r.edits),
+        to_json(&r.removed)
     ))
 }

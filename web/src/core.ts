@@ -1,7 +1,7 @@
 // Thin typed wrapper over the wasm core. The generated package lives in ./wasm (built by scripts/build-wasm.sh).
 import init, * as wasm from './wasm/umlaut_wasm.js';
-import type { DiagramKind, ElementKind, Model, RelationKind, TextEdit } from './model';
-import type { RelationRef } from './relationIds';
+import type { RelationRef } from './anchors';
+import type { DiagramKind, ElementKind, Model, ParticipantKind, RelationKind, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -133,3 +133,38 @@ export interface Duplicate {
  *  statements between copied elements; `positions`, keyed by original id, places the copies. */
 export const duplicateElements = (text: string, ids: string[], positions: Record<string, [number, number]>): Duplicate =>
   JSON.parse(wasm.duplicate_elements(text, JSON.stringify(ids), JSON.stringify(positions)));
+
+export interface ParticipantEdit {
+  edits: TextEdit[];
+  /** The participant's id afterwards: the name messages use for it. */
+  id: string;
+}
+
+/** Declares a participant of a sequence diagram, last in the order. A name of several words is
+ *  its label, with a one-word alias for messages to use. */
+export const addParticipant = (text: string, kind: ParticipantKind, name: string): ParticipantEdit =>
+  JSON.parse(wasm.add_participant(text, kind, name));
+
+/** Renames every mention; a participant with an alias gets a new label only. */
+export const renameParticipant = (text: string, id: string, name: string): ParticipantEdit =>
+  JSON.parse(wasm.rename_participant(text, id, name));
+
+/** Sets the name messages use, keeping the label; an empty alias goes back to the label alone. */
+export const setParticipantAlias = (text: string, id: string, alias: string): ParticipantEdit =>
+  JSON.parse(wasm.set_participant_alias(text, id, alias));
+
+/** A participant that only messages name is declared, with those before it. */
+export const setParticipantKind = (text: string, id: string, kind: ParticipantKind) => edits(wasm.set_participant_kind(text, id, kind));
+
+/** `to`: the participant's place in the order afterwards, 0 the first. */
+export const moveParticipant = (text: string, id: string, to: number) => edits(wasm.move_participant(text, id, to));
+
+/** What a deleted participant takes with it: its messages, and the notes, `ref`s and
+ *  `activate` lines that are only about it. */
+export interface Collateral {
+  messages: number;
+  others: number;
+}
+
+export const deleteParticipant = (text: string, id: string): { edits: TextEdit[]; removed: Collateral } =>
+  JSON.parse(wasm.delete_participant(text, id));

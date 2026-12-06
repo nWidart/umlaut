@@ -4,13 +4,13 @@ import { ClassFields } from './ClassFields';
 import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
 import { ActionButtons, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
-import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, SwapIcon } from './icons';
-import { EDITABLE_KINDS, type Element, type ClassModel, type Package, type Relation } from './model';
+import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, PARTICIPANT_KINDS, PARTICIPANT_LABELS, SwapIcon } from './icons';
+import { EDITABLE_KINDS, type Element, type ClassModel, type Package, type Participant, type ParticipantKind, type Relation, type SeqItem, type SequenceModel } from './model';
 import { join, parentOf, plural, shortName, tail, within } from './names';
-import type { RelationRef } from './relationIds';
+import type { RelationRef } from './anchors';
 import type { Place } from './geometry';
 import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitter';
-import type { Step } from './textEdits';
+import { withId, type Step } from './textEdits';
 import { useStored } from './stored';
 
 /**
@@ -38,7 +38,8 @@ export interface FocusRequest {
 }
 
 /** What the inspector shows, as one key: a new key starts it with fresh fields. */
-export function selectionKey({ relation, package: pkg, elements }: Pick<ActionContext, 'relation' | 'package' | 'elements'>) {
+export function selectionKey({ participant, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'relation' | 'package' | 'elements'>) {
+  if (participant) return `participant:${participant.id}`;
   if (relation) return `rel:${relation.key}`;
   if (pkg) return `pkg:${pkg.id}`;
   if (elements.length === 1) return `el:${elements[0].id}`;
@@ -67,7 +68,7 @@ export interface InspectorProps {
 export function Inspector({ context, getText, relationRef, placeBeside, focus, onFocused, floating, size, onResize, onClose }: InspectorProps) {
   const panel = useRef<HTMLElement>(null);
   const panelId = useId();
-  const { model, app, relation, package: pkg, elements } = context;
+  const { model, app, sequence, participant, relation, package: pkg, elements } = context;
   const key = selectionKey(context);
 
   // Move the keyboard to the requested field once this selection's fields are rendered.
@@ -82,7 +83,12 @@ export function Inspector({ context, getText, relationRef, placeBeside, focus, o
 
   const props = { context, getText };
   let title: ReactNode = 'Diagram', body: ReactNode;
-  if (relation) {
+  if (participant) {
+    title = <><KindIcon kind={{ participant: participant.kind }} size={16} /><span title={participant.id}>{participant.label}</span></>;
+    body = <ParticipantFields context={context} p={participant} />;
+  } else if (sequence) {
+    body = <SequenceFields sequence={sequence} />;
+  } else if (relation) {
     title = 'Relation';
     body = <RelationFields {...props} rel={relation} relationRef={relationRef} />;
   } else if (pkg) {
@@ -247,11 +253,7 @@ function NoteFields({ el, getText, context }: FieldsProps & { el: Element }) {
   const { apply, message } = useApply();
   // The note's id follows its alias, and is known once the core has written the change.
   let next = el.id;
-  const steps = (p: Partial<core.NoteSpec>): Step[] => [(t) => {
-    const r = core.updateNote(t, el.id, { ...spec, ...p });
-    next = r.id;
-    return r.edits;
-  }];
+  const steps = (p: Partial<core.NoteSpec>): Step[] => [withId((t) => core.updateNote(t, el.id, { ...spec, ...p }), (made) => { next = made; })];
   const select = () => ({ element: next });
   const write = (p: Partial<core.NoteSpec>) => apply(steps(p), select);
   const sections = useSections({ alias: spec.alias, links: spec.links.length });
@@ -375,6 +377,79 @@ function PackageFields({ pkg, context }: FieldsProps & { pkg: Package }) {
       {message}
       <p className="muted">Holds {summary}.</p>
       <ActionButtons ids={['diagram.new.class', 'package.create', 'package.showInSource', 'package.delete']} context={{ ...context, at: null }} />
+    </>
+  );
+}
+
+/** A participant of a sequence diagram: its name, kind and alias, each written as its own edit. */
+function ParticipantFields({ p, context }: { p: Participant; context: ActionContext }) {
+  const id = useId();
+  const { apply, message } = useApply();
+  /** The name messages use, when it is not the name shown. */
+  const alias = p.id === p.label ? '' : p.id;
+  const sections = useSections({ alias });
+  // A rename or an alias changes the participant's id, known once the core has written it.
+  let next = p.id;
+  const select = () => ({ participant: next });
+  const named = (command: (text: string) => core.ParticipantEdit): Step[] => [withId(command, (made) => { next = made; })];
+  const rename = (name: string) => named((t) => core.renameParticipant(t, p.id, name));
+  const setAlias = (value: string) => named((t) => core.setParticipantAlias(t, p.id, value));
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={`${id}-name`}>Name</label>
+        <CommitInput
+          id={`${id}-name`}
+          data-inspect="name"
+          value={p.label}
+          spellCheck={false}
+          steps={rename}
+          select={select}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-kind`}>Kind</label>
+        <select id={`${id}-kind`} value={p.kind} onChange={(e) => apply([(t) => core.setParticipantKind(t, p.id, e.target.value as ParticipantKind)])}>
+          {PARTICIPANT_KINDS.map((k) => <option key={k} value={k}>{PARTICIPANT_LABELS[k]}</option>)}
+        </select>
+      </div>
+      {sections.has('alias') && (
+        <Section
+          name="alias" label="Alias" htmlFor={`${id}-alias`}
+          onRemove={() => {
+            if (!alias || apply(setAlias(''), select)) sections.hide('alias');
+          }}
+        >
+          <CommitInput
+            id={`${id}-alias`}
+            className="mono"
+            value={alias}
+            spellCheck={false}
+            placeholder="The name messages use"
+            steps={setAlias}
+            select={select}
+          />
+        </Section>
+      )}
+      {/* Only a declaration can give a participant another name for messages. */}
+      {p.declared && <AddOptions options={[['alias', 'Alias']]} sections={sections} />}
+      {message}
+      {!p.declared && <p className="muted">Not declared: only messages name it. Changing its kind declares it.</p>}
+      <ActionButtons ids={['participant.move.left', 'participant.move.right', 'participant.showInSource', 'participant.delete']} context={context} />
+    </>
+  );
+}
+
+function SequenceFields({ sequence }: { sequence: SequenceModel }) {
+  const messages = (items: SeqItem[]): number =>
+    items.reduce((n, it) => n + (it.type === 'message' ? 1 : it.type === 'group' ? it.sections.reduce((m, s) => m + messages(s.items), 0) : 0), 0);
+  return (
+    <>
+      <dl className="diagram-stats">
+        <div><dt>Participants</dt><dd>{sequence.participants.length}</dd></div>
+        <div><dt>Messages</dt><dd>{messages(sequence.items)}</dd></div>
+      </dl>
+      <p className="muted">Select a participant to edit it here. Double-click its name to rename it on the canvas, or drag it to another place.</p>
     </>
   );
 }

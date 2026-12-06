@@ -1,5 +1,5 @@
 //! PlantUML core: lossless parsing and semantic models of class and sequence diagrams, and canvas
-//! edits of class diagrams as text edits.
+//! edits of both as text edits.
 
 pub mod diagram;
 pub mod duplicate;
@@ -25,5 +25,5 @@ pub use refactor::{
     rename_element, set_element_kind, set_generics, set_member, set_members, set_stereotypes,
     set_supertypes, update_relation,
 };
-pub use sequence::SequenceModel;
+pub use sequence::{ParticipantKind, SequenceModel, StatementRef};
 pub use types::{generic_refs, member_refs};

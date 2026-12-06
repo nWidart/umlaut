@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { actionsFor, connectTargets, hintOf, isEnabled, labelOf, matchesKey, type ActionContext } from './actions';
 import { elementLabel, shortName } from './names';
 import { fuzzyMatch } from './fuzzy';
-import { KindIcon, SearchIcon, type IconKind } from './icons';
+import { KindIcon, SearchIcon, type KindRef } from './icons';
 import type { Element } from './model';
 import { TextInput } from './TextInput';
 
@@ -13,7 +13,7 @@ interface Item {
   /** Secondary text after the label: the package of a "Go to" element. */
   detail?: string;
   hint?: string;
-  icon?: IconKind;
+  icon?: KindRef;
   danger?: boolean;
   run(): void;
 }

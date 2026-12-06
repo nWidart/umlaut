@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CheckIcon, ChevronRightIcon, KindIcon, type IconKind } from './icons';
+import { CheckIcon, ChevronRightIcon, KindIcon, type KindRef } from './icons';
 
 export type MenuItem =
   | { separator: true }
@@ -8,7 +8,7 @@ export type MenuItem =
       /** Shortcut shown on the right (display only). */
       hint?: string;
       /** Kind icon before the label (for items that create or change a kind). */
-      icon?: IconKind;
+      icon?: KindRef;
       action?(): void;
       items?: MenuItem[];
       disabled?: boolean;

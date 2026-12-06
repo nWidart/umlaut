@@ -9,6 +9,9 @@ export interface Naming {
   commit(name: string, final: boolean): boolean;
   /** Escape: the element keeps the name it was created with. */
   cancel(): void;
+  /** Tab, where a row of new elements is named one after the other: commits like Enter, then
+   *  creates the next one and names it. Returns false when the name is refused. */
+  next?(name: string): boolean;
 }
 
 export const NamingContext = createContext<Naming>({ id: null, commit: () => true, cancel: () => {} });
@@ -16,7 +19,7 @@ export const useNaming = () => useContext(NamingContext);
 
 /** Name field drawn in place of a new node's name: Enter renames, Escape keeps the name. */
 export function InlineName({ name }: { name: string }) {
-  const { commit, cancel } = useNaming();
+  const { commit, cancel, next } = useNaming();
   const input = useRef<HTMLInputElement>(null);
   /** Set once Enter or Escape closed the field, so the blur that follows does not commit again. */
   const done = useRef(false);
@@ -43,6 +46,9 @@ export function InlineName({ name }: { name: string }) {
           e.preventDefault();
           done.current = true;
           cancel();
+        } else if (e.key === 'Tab' && !e.shiftKey && next) {
+          e.preventDefault();
+          done.current = next(e.currentTarget.value);
         }
       }}
       onBlur={(e) => { if (!done.current) commit(e.currentTarget.value, true); }}
