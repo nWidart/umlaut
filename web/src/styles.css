@@ -588,6 +588,11 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .inspector .swap:hover { border-color: var(--accent); color: var(--accent); }
 /* Segments wrap onto a second line when the inspector is narrow; the 1px gaps draw the dividers.
    The new-diagram dialog draws its diagram types the same way. */
+/* A group's `else` sections: a label field and its remove button per line. */
+.inspector .group-sections { border: 0; padding: 0; margin: 0; min-width: 0; }
+.inspector .group-section { display: flex; align-items: center; gap: 4px; }
+.inspector .group-section + .group-section { margin-top: 4px; }
+.inspector .group-section > :first-child { flex: 1; min-width: 0; }
 :is(.inspector, .lib-dialog) .segmented { display: flex; flex-wrap: wrap; gap: 1px; border: 1px solid var(--border-node); border-radius: 6px; overflow: hidden; background: var(--border-node); }
 :is(.inspector, .lib-dialog) .segmented label { flex: 1 0 auto; height: 28px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; font-weight: 500; font-size: 12px; cursor: pointer; background: var(--bg-chrome); white-space: nowrap; }
 :is(.inspector, .lib-dialog) .segmented label.checked { background: var(--accent-soft); color: var(--accent-text); }
@@ -1207,6 +1212,31 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 /* A divider's label field is the pill its label is drawn in; a delay's, its italics. */
 .seq-band.divider .uml-name-input { border-radius: 999px; font-size: 11.5px; font-weight: 600; }
 .seq-band.delay .uml-name-input { font-style: italic; color: var(--text-secondary); }
+/* A group's label field: left-aligned like the label it covers; on its head line, the kinds to
+   pick from float above it. */
+.seq-group-field .uml-name-input { text-align: left; font-size: 11.5px; }
+.seq-kinds {
+  position: absolute; bottom: calc(100% + 6px); left: -4px; display: flex; gap: 2px; padding: 3px;
+  background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop);
+}
+.seq-kinds button {
+  height: 22px; padding: 0 7px; border: 0; border-radius: 5px; background: none; cursor: pointer;
+  font: 600 11px/1 var(--sans); color: var(--text-secondary);
+}
+.seq-kinds button:hover { background: var(--accent-soft); color: var(--accent-text); }
+.seq-kinds button[aria-pressed='true'] { background: var(--accent-soft-strong); color: var(--accent-text); }
+/* The `+ else` on the bottom edge of the selected group's frame. */
+.seq-add-else {
+  position: absolute; z-index: 2; transform: translateY(-50%); height: 20px; padding: 0 8px; cursor: pointer;
+  font: 600 11px/1 var(--sans); color: var(--accent-text); background: var(--surface-elevated);
+  border: 1px solid var(--accent); border-radius: 999px; box-shadow: var(--shadow-node);
+}
+.seq-add-else:hover { background: var(--accent-soft); }
+.seq-add-else:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
+/* An empty section of a frame: where rows go. */
+.seq-drop-zone { pointer-events: none; }
+.seq-drop-zone rect { fill: none; stroke: var(--border-strong); stroke-dasharray: 4 3; }
+.seq-drop-zone text { font: 11px var(--sans); fill: var(--text-tertiary); }
 /* A point of the drawing: the bar is centred on it, above it or below. */
 .seq-over { position: absolute; width: 0; display: flex; justify-content: center; }
 .seq-bar { flex: none; cursor: default; transform: translateY(6px); }

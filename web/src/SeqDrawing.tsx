@@ -8,7 +8,7 @@ import { PARTICIPANT_COLORS, PARTICIPANT_GLYPHS, PARTICIPANT_LABELS } from './ic
 import type { DiffStatus, SeqHead } from './model';
 import { changeId, type SeqMarks } from './seqCompare';
 import {
-  BAR, GROUP, HEAD, LINE, NOTE_LINE, NOTE_PAD, SELF, SEQ_FONTS,
+  BAR, GROUP, HEAD, LINE, NOTE_LINE, NOTE_PAD, SELF, SEQ_FONTS, groupLabelX, tabWidth,
   type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow,
 } from './seqLayout';
 import { FRAME_FILLS, baseline, fill, sansFont, stroke, type Tokens } from './svgPaint';
@@ -28,9 +28,11 @@ interface Props {
   tabStop?: string | null;
   /** The participant being dragged along the strip, and how far. */
   drag?: { id: string; dx: number } | null;
-  /** The row (a message, a divider, a delay) whose label, or the note whose text, is typed in a
-   *  field over it: that is not drawn. */
+  /** The row (a message, a divider, a delay, a group) whose label, or the note whose text, is
+   *  typed in a field over it: that is not drawn. Of a group, the label of section `labelSection`
+   *  (0: its head line). */
   labeling?: string | null;
+  labelSection?: number;
   /** More rows selected with the picked item: a range of rows side by side. */
   range?: ReadonlySet<string>;
   /** Rows being dragged up or down, with all they hold: drawn lifted, moved down by the CSS
@@ -92,7 +94,7 @@ export function arrowHead(kind: SeqHead, x: number, y: number, dir: number, colo
 }
 
 // Memoised: a dragged head redraws the strip on every move, not the body under it.
-export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, tabStop = null, drag = null, labeling = null, range, lifted = null, fresh = null, marks = null }: Props) {
+export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, tabStop = null, drag = null, labeling = null, labelSection = 0, range, lifted = null, fresh = null, marks = null }: Props) {
   const picked = (key: string) => key === pickedItem || !!range?.has(key);
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
@@ -116,7 +118,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
 
   /** A small label pill, as on package frames: its left edge at `x`, centred on `y`. */
   const tab = (text: string, x: number, y: number) => {
-    const w = textWidth(text, SEQ_FONTS.tab) + 14;
+    const w = tabWidth(text);
     return (
       <>
         <rect x={x + 0.5} y={y - 8.5} width={w - 1} height={17} rx={5} {...fill(t('package-tab'))} {...stroke(t('package-border'))} />
@@ -318,6 +320,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   const frameLabels = (r: GroupRow) => {
     const f = r.frame;
     const mark = marks?.rows.get(r.key);
+    /** Whether the label of section `i` is typed in a field over it. */
+    const typed = (i: number) => r.key === labeling && i === labelSection;
     /** A label of the frame's head line (section 0) or of an `else` line, in its change's colour. */
     const label = (text: string, x: number, y: number, section: number) => {
       const change = changeOf(mark?.sections?.[section]?.status);
@@ -326,8 +330,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     return (
       <g key={r.key}>
         {tab(r.tab, f.x + 6, f.y + GROUP.head / 2)}
-        {r.label && label(r.label, f.x + 6 + textWidth(r.tab, SEQ_FONTS.tab) + 22, f.y + GROUP.head / 2, 0)}
-        {r.sections.map((s, i) => s.label && <g key={i}>{label(s.label, f.x + 12, s.y + GROUP.section / 2 + 1, i + 1)}</g>)}
+        {r.label && !typed(0) && label(r.label, groupLabelX(r), f.y + GROUP.head / 2, 0)}
+        {r.sections.map((s, i) => s.label && !typed(i + 1) && <g key={i}>{label(s.label, f.x + 12, s.y + GROUP.section / 2 + 1, i + 1)}</g>)}
       </g>
     );
   };

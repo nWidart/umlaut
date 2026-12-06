@@ -2,7 +2,7 @@
 import init, * as wasm from './wasm/umlaut_wasm.js';
 import type { RelationRef } from './anchors';
 import { errorMessage, withAt, type Step } from './textEdits';
-import type { Cause, DiagramKind, Diff, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, SeqNote, Slot, StatementRef, TextEdit } from './model';
+import type { Cause, DiagramKind, Diff, ElementKind, GroupKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, SeqNote, Slot, StatementRef, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -237,7 +237,12 @@ export interface SeqNoteSpec {
 
 
 /** What a new statement of a sequence diagram's body says. */
-export type ItemSpec = ({ type: 'message' } & MessageSpec) | { type: 'divider' | 'delay'; label: string | null } | ({ type: 'note' } & SeqNoteSpec);
+export type ItemSpec =
+  | ({ type: 'message' } & MessageSpec)
+  | { type: 'divider' | 'delay'; label: string | null }
+  | ({ type: 'note' } & SeqNoteSpec)
+  /** An empty group: its head line and its `end`. */
+  | { type: 'group'; kind: GroupKind; label: string | null };
 
 export interface ItemEdit {
   edits: TextEdit[];
@@ -304,3 +309,29 @@ export interface BlockMove {
  *  block) into gap `slot`, with the lines that depend on them, indented as the statements there. */
 export const moveBlocks = (text: string, first: StatementRef, last: StatementRef, slot: Slot): BlockMove =>
   JSON.parse(wasm.move_blocks(text, JSON.stringify(first), JSON.stringify(last), JSON.stringify(slot)));
+
+/** Wraps the blocks from `first` to `last` (side by side in one section) in a group of `kind`
+ *  labelled `label` (blank: none), indenting their lines one level; `at` is where the group starts. */
+export const wrapBlocks = (text: string, first: StatementRef, last: StatementRef, kind: GroupKind, label: string): ItemEdit =>
+  JSON.parse(wasm.wrap_blocks(text, JSON.stringify(first), JSON.stringify(last), kind, label));
+
+/** Takes the head, `else` and `end` lines of a group away: what it held stays, in order, one level
+ *  less indented. */
+export const unwrapGroup = (text: string, group: StatementRef) => edits(wasm.unwrap_group(text, JSON.stringify(group)));
+
+/** Changes a group's keyword only. */
+export const setGroupKind = (text: string, group: StatementRef, kind: GroupKind): ItemEdit =>
+  JSON.parse(wasm.set_group_kind(text, JSON.stringify(group), kind));
+
+/** Labels section `section` of a group (0: its head line, then one per `else`; blank: none). */
+export const setSectionLabel = (text: string, group: StatementRef, section: number, label: string): ItemEdit =>
+  JSON.parse(wasm.set_section_label(text, JSON.stringify(group), section, label));
+
+/** Writes an `else` into a gap of a group: what follows it in that section goes into the new one.
+ *  `at` is where the `else` starts. */
+export const addElse = (text: string, slot: Slot, label: string): ItemEdit =>
+  JSON.parse(wasm.add_else(text, JSON.stringify(slot), label));
+
+/** Removes the `else` opening section `section` (from 1): what it held joins the section above. */
+export const removeElse = (text: string, group: StatementRef, section: number): ItemEdit =>
+  JSON.parse(wasm.remove_else(text, JSON.stringify(group), section));

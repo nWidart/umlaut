@@ -18,9 +18,9 @@ import type { Rect } from './geometry';
 import { FitIcon } from './icons';
 import { InlineName, NamingContext, useNaming, type Naming } from './InlineName';
 import { MessageBar } from './MessageBar';
-import type { Range } from './model';
+import type { GroupKind, Range } from './model';
 import { SeqDrawing, arrowHead } from './SeqDrawing';
-import { DRAFT, GROUP, NEW_PARTICIPANT, SELF, answers, hasLabel, isBand, type BandType, type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
+import { DRAFT, GROUP, GROUP_KINDS, NEW_PARTICIPANT, SELF, answers, groupLabelX, hasLabel, isBand, takesElse, type BandType, type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
 import { TextInput } from './TextInput';
 import { cssTokens } from './svgPaint';
 import { ZoomPill } from './ViewportPill';
@@ -56,13 +56,18 @@ export interface SequenceHandlers {
   connecting(phase: 'drag' | 'click' | null): void;
   /** An end of a message dropped on another lifeline. */
   retarget(message: string, end: 'from' | 'to', participant: string): void;
-  /** A double-click on a row that has a label (a message, a divider, a delay) or on a note. */
-  editLabel(row: string): void;
+  /** A double-click on a row that has a label (a message, a divider, a delay, a group: `section`
+   *  0 its head line, then one per `else`) or on a note. */
+  editLabel(row: string, section?: number): void;
   /** The label field: Enter (`final` false) or leaving it. False when the label is refused,
    *  and the field stays. */
   commitLabel(label: string, final: boolean): boolean;
   /** Escape in the label field. */
   cancelLabel(): void;
+  /** A kind picked over the label field of group `group`, with the label `typed` in it so far. */
+  groupKind(group: string, kind: GroupKind, typed: string): void;
+  /** The `+ else` on the bottom of the selected group's frame. */
+  addElse(group: string): void;
   /** A click on the gutter's `+` at gap `slot`: the menu of rows to insert there, at (x, y). */
   insertMenu(slot: SlotAt, x: number, y: number): void;
   /** The action context now, for the bar over the selected message. */
@@ -92,9 +97,11 @@ interface Props {
   pickedParticipant: string | null;
   /** The participant whose head Tab lands on. */
   tabStop: string | null;
-  /** The row (by key: a message, a divider, a delay) whose label, or the note whose text, is typed
-   *  in a field over it. */
+  /** The row (by key: a message, a divider, a delay, a group) whose label, or the note whose text,
+   *  is typed in a field over it, and (a group's) the section of that label: 0 its head line, then
+   *  one per `else`. */
   labeling: string | null;
+  labelSection: number;
   /** The rows selected, side by side in one section, in text order: `pickedItem` alone or with
    *  more; empty when no row is. */
   range: string[];
@@ -167,7 +174,7 @@ type Aim = number | 'new' | null;
 
 const itemAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-seq-item]')?.dataset;
 /** Whether the event is on something laid over the drawing: a field, the bar. */
-const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar, .seq-gutter');
+const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar, .seq-gutter, .seq-add-else');
 
 /** Whether a point (in the drawing) is on what row `r` draws: a message's arrow and label, a note,
  *  a frame's head line, a whole divider... A press there and a drag up or down moves the row. */
@@ -191,7 +198,7 @@ const onKindIcon = (e: { target: EventTarget }) => (e.target as Element).closest
 
 // Memoised: the workspace renders on every cursor move and keystroke; the drawing changes with
 // the parsed text and the selection only.
-export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, tabStop, labeling, range, drafting, fresh, handlers }: Props) {
+export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, tabStop, labeling, labelSection, range, drafting, fresh, handlers }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<SVGSVGElement>(null);
   const [{ zoom, pin }, setView] = useState<View>({ zoom: 1 });
@@ -582,16 +589,21 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       return;
     }
     const data = itemAt(e);
-    if (data && (hasLabel({ type: data.type ?? '' }) || data.type === 'note') && !onOverlay(e)) handlers.editLabel(data.seqItem!);
+    if (!data || onOverlay(e)) return;
+    if (data.type === 'group') handlers.editLabel(data.seqItem!, Number(data.section ?? 0));
+    else if (hasLabel({ type: data.type ?? '' }) || data.type === 'note') handlers.editLabel(data.seqItem!);
   };
 
   /** The selected message, when it is one and alone. */
-  const picked = range.length > 1 ? undefined : layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === pickedItem);
+  /** The selected row, when it is alone; as a message or a group. */
+  const alone = range.length > 1 ? undefined : layout.rows.find((r) => r.key === pickedItem);
+  const picked = alone?.type === 'message' ? alone : undefined;
   const labeled = labeling === null ? undefined : layout.rows.find((r) => r.key === labeling);
   /** Every note drawn, by key: a row of its own or one on a message. */
   const notes = useMemo(() => new Map(layout.rows.flatMap((r): [string, NoteBox][] => (r.type === 'note' ? [[r.key, r.box]] : r.type === 'message' ? r.notes.map((n) => [n.note.key, n]) : []))), [layout]);
   /** The note whose text is typed over it. */
   const noted = labeling === null ? undefined : notes.get(labeling);
+  const pickedGroup = alone?.type === 'group' ? alone : undefined;
 
   // The selection scrolls into view, below the participants' strip (the source cursor moves it).
   // Measured, so not on a zoom, which keeps what is under the pointer in place.
@@ -819,6 +831,62 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     );
   };
 
+  /** The field over a label of group `r`: beside its tab, under the kinds to pick from (its head
+   *  line, `section` 0), or over an `else` line. */
+  const groupField = (r: GroupRow, section: number) => {
+    const f = r.frame, head = section === 0;
+    const width = Math.max(200, Math.min(320, (f.width - 24) * zoom));
+    const at = head ? over(r.group.kind === 'group' ? f.x + 4 : groupLabelX(r) - 4, f.y + GROUP.head / 2) : over(f.x + 8, r.sections[section - 1].y + GROUP.section / 2);
+    const current = r.group.sections[section]?.label ?? '';
+    /** A kind picked: the label typed so far goes with it. */
+    const pick = (e: MouseEvent, kind: GroupKind) => {
+      const typed = (e.currentTarget as Element).closest('.seq-group-field')?.querySelector('input')?.value ?? current;
+      handlers.groupKind(r.key, kind, typed);
+    };
+    return (
+      <div className={`seq-field seq-group-field${head ? ' head' : ''}`} style={{ left: at.left, top: at.top - 12, width }}>
+        {head && (
+          <div className="seq-kinds" role="group" aria-label="Kind">
+            {GROUP_KINDS.map((k) => (
+              <button
+                key={k} type="button" aria-pressed={r.group.kind === k}
+                // The field keeps the keyboard: a click must not end the label being typed.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => pick(e, k)}
+              >{k}</button>
+            ))}
+          </div>
+        )}
+        <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
+          <InlineName key={`${r.key}:${section}`} name={current} label={head ? 'Group label' : 'Else label'} placeholder={head ? 'Condition' : 'Otherwise'} />
+        </NamingContext>
+      </div>
+    );
+  };
+
+  /** What an empty section of a frame shows: where rows go. */
+  const dropZones = (r: GroupRow) => r.empty.map(({ section, y }) => {
+    const f = r.frame, x = f.x + 8, w = f.width - 16, h = GROUP.empty - 8;
+    const text = w >= 170 ? 'Drop rows here or press M' : 'Drop rows here';
+    return (
+      <g key={`${r.key}:${section}`} className="seq-drop-zone" aria-hidden="true">
+        <rect x={x} y={y + 4} width={w} height={h} rx={6} />
+        <text x={x + w / 2} y={y + 4 + h / 2} textAnchor="middle" dominantBaseline="central">{text}</text>
+      </g>
+    );
+  });
+
+  // Drawn again with the layout only, not on every move of the pointer.
+  const zones = useMemo(() => layout.rows.map((r) => r.type === 'group' && dropZones(r)), [layout.rows]);
+
+  /** The `+ else` on the bottom edge of the frame of group `r`. */
+  const plusElse = (r: GroupRow) => (
+    <button
+      type="button" className="seq-add-else" style={over(r.frame.x + 14, r.frame.y + r.frame.height)}
+      title="Add an else section at the end" onClick={() => handlers.addElse(r.key)}
+    >+ else</button>
+  );
+
   /** The gutter's `+` at gap `i`: a click opens the menu of rows to insert there. */
   const gutterPlus = (i: number) => {
     const slot = layout.slots[i], x = left + GUTTER.width / 2 + PAD / 2, y = slot.y;
@@ -903,7 +971,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
         </div>
         <div className="seq-main">
           <svg className="seq-body" ref={body} tabIndex={-1} width={width * zoom} height={(height - headerHeight + PAD) * zoom} viewBox={`${left} ${headerHeight} ${width} ${height - headerHeight + PAD}`} aria-label="Sequence diagram">
-            <SeqDrawing {...drawing} part="body" labeling={labeling} range={rangeSet} lifted={lifted} fresh={fresh} />
+            <SeqDrawing {...drawing} part="body" labeling={labeling} labelSection={labelSection} range={rangeSet} lifted={lifted} fresh={fresh} />
+            {!gesture && zones}
             {gesture && preview(gesture)}
             {dot && !gesture && (
               <g className="seq-dot" transform={`translate(${columns[dot.column].x},${layout.slots[dot.slot].y})`}>
@@ -920,6 +989,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           {labeled?.type === 'message' && labelField(labeled)}
           {isBand(labeled) && bandField(labeled)}
           {noted && noteField(noted)}
+          {labeled?.type === 'group' && groupField(labeled, labelSection)}
+          {pickedGroup && !gesture && !labeled && takesElse(pickedGroup.group) && plusElse(pickedGroup)}
           {drafted && draftField(drafted)}
           {picked && !gesture && !labeled && !drafted && bar(picked)}
           {scoped && <div className="seq-scope" style={over(scoped.x, scoped.slot.y)}>{scoped.slot.scope ? `Inside ${scoped.slot.scope}` : 'Top level'}</div>}

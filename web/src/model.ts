@@ -89,7 +89,10 @@ export type Cause =
   /** A participant is named `id` already. */
   | { type: 'taken'; id: string }
   /** The statement that starts at `at` says something only its text can change. */
-  | { type: 'source'; at: number };
+  | { type: 'source'; at: number }
+  /** The statements chosen are in different groups or sections: the blocks side by side from the
+   *  one that starts at `first` to the one at `last` hold them whole. */
+  | { type: 'cuts'; first: number; last: number };
 
 export interface ClassModel {
   diagram: 'class';

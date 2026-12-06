@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { MESSAGE_BARS, MESSAGE_STYLES, NOTE_PLACEMENTS, NOTE_SHAPES, actionById, fixedArrow, fixedEnds, fixedPlacement, hintOf, noteTargets, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
@@ -8,13 +8,15 @@ import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, PARTICIPAN
 import { ArrowGlyph } from './MessageBar';
 import {
   EDITABLE_KINDS,
-  type Element, type ClassModel, type Message, type Package, type Participant, type ParticipantKind, type Relation, type SeqEnd, type SeqItem, type SeqNote, type SequenceModel, type StatementRef,
+  type Element, type ClassModel, type Group, type GroupKind, type Message, type Package, type Participant, type ParticipantKind, type Relation, type SeqEnd, type SeqItem, type SeqNote,
+  type SequenceModel, type StatementRef,
 } from './model';
+import { ELSE_KINDS, GROUP_KINDS, takesElse } from './seqLayout';
 import { join, parentOf, plural, shortName, splitList, tail, within } from './names';
 import type { RelationRef } from './anchors';
 import type { Place } from './geometry';
 import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitter';
-import { withId, type Step } from './textEdits';
+import { withAt, withId, type Step } from './textEdits';
 import type { Selection } from './interaction';
 import { useStored } from './stored';
 
@@ -43,10 +45,11 @@ export interface FocusRequest {
 }
 
 /** What the inspector shows, as one key: a new key starts it with fresh fields. */
-export function selectionKey({ participant, message, seqNote, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'message' | 'seqNote' | 'relation' | 'package' | 'elements'>) {
+export function selectionKey({ participant, message, seqNote, item, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'message' | 'seqNote' | 'item' | 'relation' | 'package' | 'elements'>) {
   if (participant) return `participant:${participant.id}`;
   if (seqNote) return `seqNote:${seqNote.note.key}`;
   if (message) return `message:${message.key}`;
+  if (item?.type === 'group') return `group:${item.key}`;
   if (relation) return `rel:${relation.key}`;
   if (pkg) return `pkg:${pkg.id}`;
   if (elements.length === 1) return `el:${elements[0].id}`;
@@ -78,7 +81,7 @@ export interface InspectorProps {
 export function Inspector({ context, getText, relationRef, statementRef, placeBeside, focus, onFocused, floating, size, onResize, onClose }: InspectorProps) {
   const panel = useRef<HTMLElement>(null);
   const panelId = useId();
-  const { model, app, sequence, participant, message, seqNote, relation, package: pkg, elements } = context;
+  const { model, app, sequence, participant, message, seqNote, item, relation, package: pkg, elements } = context;
   const key = selectionKey(context);
 
   // Move the keyboard to the requested field once this selection's fields are rendered.
@@ -102,6 +105,9 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
   } else if (message && sequence) {
     title = 'Message';
     body = <MessageFields context={context} m={message} participants={sequence.participants} statementRef={statementRef} />;
+  } else if (item?.type === 'group' && sequence) {
+    title = 'Group';
+    body = <GroupFields context={context} g={item} statementRef={statementRef} />;
   } else if (sequence) {
     body = <SequenceFields sequence={sequence} context={context} />;
   } else if (relation) {
@@ -671,6 +677,56 @@ function SeqNoteFields({ found, participants, context, statementRef }: {
       {message}
       {on && <p className="muted">On the message above it: it moves and goes with that message.</p>}
       <ActionButtons ids={['seqNote.showInSource', 'seqNote.delete']} context={context} />
+    </>
+  );
+}
+
+/** A group of a sequence diagram: its kind, its label, and its `else` sections with theirs, each
+ *  written as its own edit. */
+function GroupFields({ g, context, statementRef }: { g: Group; context: ActionContext; statementRef(item: SeqItem): StatementRef }) {
+  const id = useId();
+  const { apply, message } = useApply();
+  // Where the group is once written, to keep it selected.
+  let at = g.range.start;
+  const select = () => ({ statement: at });
+  const got = (a: number) => { at = a; };
+  /** The steps of a core command on the group, which hear where it starts once written. */
+  const steps = (command: (text: string, group: StatementRef) => core.ItemEdit): Step[] => [withAt((t) => command(t, statementRef(g)), got)];
+  const label = (section: number) => (text: string) => steps((t, r) => core.setSectionLabel(t, r, section, text));
+  const kind = (k: GroupKind) => steps((t, r) => core.setGroupKind(t, r, k));
+  const removeElse = (section: number) => steps((t, r) => core.removeElse(t, r, section));
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={`${id}-kind`}>Kind</label>
+        <select id={`${id}-kind`} value={g.kind} onChange={(e) => apply(kind(e.target.value as GroupKind), select)}>
+          {[...new Set([...GROUP_KINDS, g.kind])].map((k) => <option key={k} value={k}>{k}</option>)}
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor={`${id}-label`}>Label</label>
+        <CommitInput id={`${id}-label`} data-inspect="label" value={g.sections[0].label ?? ''} placeholder="None" steps={label(0)} select={select} />
+      </div>
+      {g.sections.length > 1 && (
+        <fieldset className="field group-sections">
+          <legend className="label">Else sections</legend>
+          {g.sections.slice(1).map((s, i) => (
+            <div key={s.headRange.start} className="group-section">
+              <CommitInput aria-label={`Else ${i + 1} label`} value={s.label ?? ''} placeholder="else" steps={label(i + 1)} select={select} />
+              <button type="button" className="icon-btn" aria-label={`Remove else ${i + 1}`} title="Remove this else: its rows join the section above" onClick={() => apply(removeElse(i + 1), select)}>
+                <CloseIcon size={12} />
+              </button>
+            </div>
+          ))}
+        </fieldset>
+      )}
+      {message}
+      {!takesElse(g) && (
+        <p className="muted">
+          An <code>{g.kind}</code> has one section; {ELSE_KINDS.map((k, i) => <Fragment key={k}>{i ? (i < ELSE_KINDS.length - 1 ? ', ' : ' and ') : ''}<code>{k}</code></Fragment>)} take <code>else</code> sections.
+        </p>
+      )}
+      <ActionButtons ids={['group.addElse', 'group.unwrap', 'row.showInSource', 'row.delete']} context={context} />
     </>
   );
 }
