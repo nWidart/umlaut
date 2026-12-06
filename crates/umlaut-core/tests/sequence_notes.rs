@@ -5,7 +5,7 @@
 
 use umlaut_core::sequence::{
     self, Item, ItemSpec, Note, NoteShape, NoteSpec, Placement, Slot, StatementRef, add_item,
-    add_message_note, delete_item, update_note,
+    add_message_note, delete_item, set_item_label, update_note,
 };
 use umlaut_core::{EditError, apply};
 
@@ -275,6 +275,8 @@ fn text_goes_onto_lines_of_its_own_and_back_with_minimal_edits() {
             vec!["  note right: by card".into()]
         )
     );
+    // A note's label is its text: the same edit.
+    assert_eq!(set_item_label(DOC, &note(DOC, 0), "by cash").unwrap(), r);
 
     // One line to several: up to `end note`, at the note's indent; still on its message.
     let r = update_note(
@@ -341,7 +343,7 @@ fn text_goes_onto_lines_of_its_own_and_back_with_minimal_edits() {
             ..spec_of(DOC, 1)
         },
     ));
-    assert!(why.contains("`end`"), "{why}");
+    assert!(why.contains("`end note`"), "{why}");
 }
 
 #[test]

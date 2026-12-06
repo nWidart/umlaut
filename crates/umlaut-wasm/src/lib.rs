@@ -594,7 +594,8 @@ pub fn delete_item(src: &str, item: &str) -> Result<String, Refusal> {
     edits(src, umlaut_core::sequence::delete_item(src, &r))
 }
 
-/// Gives message, divider or delay `item` the label `label` (blank: none). Returns `{ edits, at }`.
+/// Gives message, divider or delay `item` the label `label` (blank: none), or note `item` the
+/// text `label`. Returns `{ edits, at }`.
 #[wasm_bindgen]
 pub fn set_item_label(src: &str, item: &str, label: &str) -> Result<String, Refusal> {
     let r = statement_ref(src, item)?;

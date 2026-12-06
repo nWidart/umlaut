@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MESSAGE_BARS, MESSAGE_STYLES, NOTE_PLACEMENTS, NOTE_SHAPES, actionById, fixedArrow, fixedEnds, hintOf, noteTargets, type ActionContext } from './actions';
+import { MESSAGE_BARS, MESSAGE_STYLES, NOTE_PLACEMENTS, NOTE_SHAPES, actionById, fixedArrow, fixedEnds, fixedPlacement, hintOf, noteTargets, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
@@ -14,7 +14,8 @@ import { join, parentOf, plural, shortName, splitList, tail, within } from './na
 import type { RelationRef } from './anchors';
 import type { Place } from './geometry';
 import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitter';
-import { withAt, withId, type Step } from './textEdits';
+import { withId, type Step } from './textEdits';
+import type { Selection } from './interaction';
 import { useStored } from './stored';
 
 /**
@@ -401,6 +402,32 @@ const SWATCHES = ['LightBlue', 'PaleGreen', 'Khaki', 'Orange', 'LightCoral', 'Pi
 /** The optional parts of a participant's declaration, in the order PlantUML reads them. */
 const PARTICIPANT_PARTS: ['alias' | 'stereotype' | 'order' | 'color', string][] = [['alias', 'Alias'], ['stereotype', 'Stereotype'], ['order', 'Order'], ['color', 'Colour']];
 
+/** The colour of a participant or a note: swatches of named colours, any other typed, removed
+ *  with its ×. `select`: what to select once written. */
+function ColorSection({ id, color, placeholder, steps, apply, select, onRemoved }: {
+  id: string;
+  color: string | null;
+  placeholder: string;
+  steps(value: string): Step[];
+  apply(steps: Step[], select?: () => Selection): boolean;
+  select?: () => Selection;
+  onRemoved(): void;
+}) {
+  return (
+    <Section name="color" label="Colour" htmlFor={id} onRemove={() => { if (!color || apply(steps(''), select)) onRemoved(); }}>
+      <div className="swatches" role="group" aria-label="Colours">
+        {SWATCHES.map((c) => (
+          <button
+            key={c} type="button" className="swatch" style={{ background: c }} title={c} aria-label={c}
+            aria-pressed={color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(steps(c), select)}
+          />
+        ))}
+      </div>
+      <CommitInput id={id} className="mono" value={color ?? ''} spellCheck={false} placeholder={placeholder} steps={steps} select={select} />
+    </Section>
+  );
+}
+
 /** A participant of a sequence diagram: its name and kind, and the alias, stereotypes, order and
  *  colour its declaration can hold, each written as its own edit. */
 function ParticipantFields({ p, context }: { p: Participant; context: ActionContext }) {
@@ -466,19 +493,7 @@ function ParticipantFields({ p, context }: { p: Participant; context: ActionCont
           <span className="hint">Lower numbers come first; a participant without one counts as 0</span>
         </Section>
       )}
-      {sections.has('color') && (
-        <Section name="color" label="Colour" htmlFor={`${id}-color`} onRemove={() => { if (!p.color || apply(setColor(''))) sections.hide('color'); }}>
-          <div className="swatches" role="group" aria-label="Colours">
-            {SWATCHES.map((c) => (
-              <button
-                key={c} type="button" className="swatch" style={{ background: c }} title={c} aria-label={c}
-                aria-pressed={p.color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(setColor(c))}
-              />
-            ))}
-          </div>
-          <CommitInput id={`${id}-color`} className="mono" value={p.color ?? ''} spellCheck={false} placeholder="#99FF99" steps={setColor} />
-        </Section>
-      )}
+      {sections.has('color') && <ColorSection id={`${id}-color`} color={p.color} placeholder="#99FF99" steps={setColor} apply={apply} onRemoved={() => sections.hide('color')} />}
       {/* Only a declaration can give a participant another name for messages. */}
       <AddOptions options={PARTICIPANT_PARTS.filter(([part]) => part !== 'alias' || p.declared)} sections={sections} />
       {message}
@@ -600,13 +615,10 @@ function SeqNoteFields({ found, participants, context, statementRef }: {
   // Where the note is once written, to keep it selected: an edit may move its line.
   let at = note.range.start;
   const select = () => ({ statement: at });
-  const steps = (change: Partial<core.SeqNoteSpec>): Step[] => {
-    const ref = statementRef(note);
-    return [withAt((t) => core.updateSeqNote(t, ref, { ...core.seqNoteSpec(note), ...change }), (a) => { at = a; })];
-  };
+  const steps = (change: Partial<core.SeqNoteSpec>): Step[] => [core.noteUpdate(statementRef(note), note, change, (a) => { at = a; })];
   const write = (change: Partial<core.SeqNoteSpec>) => apply(steps(change), select);
   const setColor = (value: string) => steps({ color: value.trim() || null });
-  const placements = NOTE_PLACEMENTS.filter(([p]) => !on || p === 'left' || p === 'right');
+  const placements = NOTE_PLACEMENTS.filter(([p]) => !fixedPlacement(context, p));
   const name = (p: Participant) => p.label.replace(/\\n/g, ' ');
   const segmented = <T extends string>(field: string, label: string, options: readonly (readonly [T, string])[], now: T, pick: (value: T) => void) => (
     <div className="field">
@@ -654,19 +666,7 @@ function SeqNoteFields({ found, participants, context, statementRef }: {
         </fieldset>
       )}
       {segmented('shape', 'Shape', NOTE_SHAPES, note.shape, (shape) => write({ shape }))}
-      {sections.has('color') && (
-        <Section name="color" label="Colour" htmlFor={`${id}-color`} onRemove={() => { if (!note.color || apply(setColor(''), select)) sections.hide('color'); }}>
-          <div className="swatches" role="group" aria-label="Colours">
-            {SWATCHES.map((c) => (
-              <button
-                key={c} type="button" className="swatch" style={{ background: c }} title={c} aria-label={c}
-                aria-pressed={note.color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(setColor(c), select)}
-              />
-            ))}
-          </div>
-          <CommitInput id={`${id}-color`} className="mono" value={note.color ?? ''} spellCheck={false} placeholder="#FFAAAA" steps={setColor} select={select} />
-        </Section>
-      )}
+      {sections.has('color') && <ColorSection id={`${id}-color`} color={note.color} placeholder="#FFAAAA" steps={setColor} apply={apply} select={select} onRemoved={() => sections.hide('color')} />}
       <AddOptions options={[['color', 'Colour']]} sections={sections} />
       {message}
       {on && <p className="muted">On the message above it: it moves and goes with that message.</p>}

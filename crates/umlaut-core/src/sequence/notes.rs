@@ -10,15 +10,21 @@
 use serde::Deserialize;
 
 use super::edit::{
-    Ctx, color_of, err, message_entry, node_of, note_entry, read, same, shape, written,
+    Ctx, color_of, err, message_entry, node_of, note_entry, read, replace, same, shape, written,
 };
 use super::items::{ItemEdit, checked, entry_at};
 use super::model::{Item, Message, Note, NoteShape, Placement, StatementRef};
+use super::parser::{NOTE_KEYWORDS, is_end_of};
 use crate::edit::{EditError, TextEdit, line_start, next_line};
 use crate::model::{Range, tokens};
 use crate::parser::line_end;
 use crate::refactor::{diff, removal_edits, whole_lines};
 use crate::syntax::{SyntaxKind::*, SyntaxToken};
+
+/// Where `token` starts.
+fn start_of(token: &SyntaxToken) -> usize {
+    token.text_range().start().into()
+}
 
 /// What a note says: where it is, its shape, its text and its colour.
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -34,11 +40,16 @@ pub struct NoteSpec {
     pub color: Option<String>,
 }
 
-fn keyword(shape: NoteShape) -> &'static str {
-    match shape {
-        NoteShape::Note => "note",
-        NoteShape::Hnote => "hnote",
-        NoteShape::Rnote => "rnote",
+impl From<&Note> for NoteSpec {
+    /// What the note says now: the spec that changes nothing.
+    fn from(n: &Note) -> Self {
+        NoteSpec {
+            placement: n.placement,
+            over: n.over.clone(),
+            shape: n.shape,
+            text: n.text.clone(),
+            color: n.color.clone(),
+        }
     }
 }
 
@@ -58,20 +69,25 @@ impl Written {
     fn text(&self, indent: &str) -> String {
         match self.lines.as_slice() {
             [line] => format!("{}: {line}", self.head),
-            lines => format!(
+            _ => format!(
                 "{}\n{}{indent}end {}",
                 self.head,
-                self.body(lines, indent),
-                keyword(self.note.shape)
+                self.body(indent),
+                self.note.shape.keyword()
             ),
         }
     }
 
-    /// The lines of a note of several, each with `indent` and a line break.
-    fn body(&self, lines: &[String], indent: &str) -> String {
-        lines.iter().map(|l| format!("{indent}{l}\n")).collect()
+    /// Its lines, each with `indent` and a line break.
+    fn body(&self, indent: &str) -> String {
+        self.lines
+            .iter()
+            .map(|l| format!("{indent}{l}\n"))
+            .collect()
     }
 }
+
+const ON_MESSAGE: &str = "a note on a message is left or right of it";
 
 /// `spec` checked: on a message (`on_message`) a note is left or right of it; else it names the
 /// participants of the diagram it is beside or over, or is across them all.
@@ -85,45 +101,39 @@ fn written_note(ctx: &Ctx, spec: &NoteSpec, on_message: bool) -> Result<Written,
     if lines.is_empty() {
         return err("a note needs some text");
     }
-    if lines
-        .iter()
-        .skip(1)
-        .any(|l| l.to_ascii_lowercase().starts_with("end"))
-    {
-        return err("a line of a note cannot start with `end`, which would close it");
+    if lines.iter().any(|l| is_end_of(l, NOTE_KEYWORDS)) {
+        return err("a line of a note cannot be `end note`, which closes it");
     }
     let n = spec.over.len();
-    let fits = match spec.placement {
-        _ if on_message => n == 0 && matches!(spec.placement, Placement::Left | Placement::Right),
-        Placement::Left | Placement::Right => n == 1,
-        Placement::Over => n > 0,
-        Placement::Across => n == 0,
+    let refused = match spec.placement {
+        Placement::Left | Placement::Right if on_message => (n > 0).then_some(ON_MESSAGE),
+        _ if on_message => Some(ON_MESSAGE),
+        Placement::Left | Placement::Right => {
+            (n != 1).then_some("a note is beside one participant")
+        }
+        Placement::Over => (n == 0).then_some("a note goes over one participant or more"),
+        Placement::Across => (n > 0).then_some("a note across the diagram names no participant"),
     };
-    if !fits {
-        return err(if on_message {
-            "a note on a message is left or right of it"
-        } else {
-            match spec.placement {
-                Placement::Left | Placement::Right => "a note is beside one participant",
-                Placement::Over => "a note goes over one participant or more",
-                Placement::Across => "a note across the diagram names no participant",
-            }
-        });
+    if let Some(why) = refused {
+        return err(why);
     }
     for id in &spec.over {
         ctx.participant(id)?;
     }
     let color = color_of(spec.color.as_deref().unwrap_or_default())?;
     let names: Vec<String> = spec.over.iter().map(|id| written(id)).collect();
+    // On a message: `left`; else `left of A`.
+    let of = names
+        .first()
+        .map(|n| format!(" of {n}"))
+        .unwrap_or_default();
     let place = match spec.placement {
-        Placement::Left if on_message => "left".to_string(),
-        Placement::Right if on_message => "right".to_string(),
-        Placement::Left => format!("left of {}", names[0]),
-        Placement::Right => format!("right of {}", names[0]),
+        Placement::Left => format!("left{of}"),
+        Placement::Right => format!("right{of}"),
         Placement::Over => format!("over {}", names.join(", ")),
         Placement::Across => "across".to_string(),
     };
-    let mut head = format!("{} {place}", keyword(spec.shape));
+    let mut head = format!("{} {place}", spec.shape.keyword());
     if let Some(c) = &color {
         head.push_str(&format!(" {c}"));
     }
@@ -187,10 +197,6 @@ pub fn add_message_note(
     })
 }
 
-fn span(t: &SyntaxToken) -> std::ops::Range<usize> {
-    t.text_range().start().into()..t.text_range().end().into()
-}
-
 /// Makes note `r` say `spec`, rewriting only what differs: its head (shape, place, colour) and
 /// its text, which goes onto lines of its own up to `end note` once it has several, and back
 /// after a colon once it has one. A note on a message stays on it, left or right of it.
@@ -202,17 +208,17 @@ pub fn update_note(src: &str, r: &StatementRef, spec: &NoteSpec) -> Result<ItemE
     let w = written_note(&ctx, spec, on.is_some())?;
     let node = node_of(&ctx, r, r.at, &[NOTE])?;
     let all: Vec<SyntaxToken> = tokens(&node).collect();
-    let is_shape = |t: &SyntaxToken| {
-        t.kind() == WORD && ["note", "hnote", "rnote"].contains(&&*t.text().to_ascii_lowercase())
+    let is_shape = |t: &&SyntaxToken| {
+        t.kind() == WORD && NOTE_KEYWORDS.contains(&&*t.text().to_ascii_lowercase())
     };
-    let Some(kw) = all.iter().find(|t| is_shape(t)) else {
+    let Some(kw) = all.iter().find(is_shape) else {
         return err("the note is no longer there");
     };
-    let kw_at = span(kw).start;
+    let kw_at = start_of(kw);
     let colon = all.iter().find(|t| t.kind() == COLON);
     let eol = line_end(src, kw_at);
     // The head ends before the colon, or with the note's first line.
-    let lead = colon.map_or(eol, |c| span(c).start);
+    let lead = colon.map_or(eol, start_of);
     let lead = kw_at + src[kw_at..lead].trim_end().len();
     let indent = ctx.indent(kw_at);
 
@@ -231,18 +237,13 @@ pub fn update_note(src: &str, r: &StatementRef, spec: &NoteSpec) -> Result<ItemE
     let closer = all
         .iter()
         .rev()
-        .find(|t| t.kind() == WORD && line_start(src, span(t).start) > kw_at);
+        .find(|t| t.kind() == WORD && line_start(src, start_of(t)) > kw_at);
     let one = w.lines.len() == 1;
     match (colon, closer) {
         (Some(_), _) if one => {
             let line = &w.lines[0];
             match texts.first() {
-                Some(t) if t.text() != line => edits.push(TextEdit {
-                    start: span(t).start as u32,
-                    end: span(t).end as u32,
-                    insert: line.clone(),
-                }),
-                Some(_) => {}
+                Some(t) => edits.extend(replace(t, line.clone())),
                 None => edits.push(TextEdit::insert(eol, format!(" {line}"))),
             }
         }
@@ -253,15 +254,15 @@ pub fn update_note(src: &str, r: &StatementRef, spec: &NoteSpec) -> Result<ItemE
         }),
         (None, Some(end)) if one => edits.push(TextEdit {
             start: lead as u32,
-            end: span(end).end as u32,
+            end: end.text_range().end().into(),
             insert: format!(": {}", w.lines[0]),
         }),
         (None, Some(end)) => {
             // The lines between the head and `end note`, with the blanks of the first one.
             let from = next_line(src, kw_at);
-            let to = line_start(src, span(end).start);
-            let blanks = texts.first().map_or(indent, |t| ctx.indent(span(t).start));
-            let body = w.body(&w.lines, blanks);
+            let to = line_start(src, start_of(end));
+            let blanks = texts.first().map_or(indent, |t| ctx.indent(start_of(t)));
+            let body = w.body(blanks);
             edits.extend(diff(&src[from..to], &body).into_iter().map(|e| TextEdit {
                 start: e.start + from as u32,
                 end: e.end + from as u32,
@@ -270,11 +271,7 @@ pub fn update_note(src: &str, r: &StatementRef, spec: &NoteSpec) -> Result<ItemE
             // `end hnote` names the shape: it follows the note's.
             let closing = end.text().to_ascii_lowercase();
             if !same_head && closing != "end note" && closing != "endnote" {
-                edits.push(TextEdit {
-                    start: span(end).start as u32,
-                    end: span(end).end as u32,
-                    insert: format!("end {}", keyword(w.note.shape)),
-                });
+                edits.extend(replace(end, format!("end {}", w.note.shape.keyword())));
             }
         }
         (None, None) => return err("the note has no `end note`: edit it in the source"),
@@ -286,45 +283,39 @@ pub fn update_note(src: &str, r: &StatementRef, spec: &NoteSpec) -> Result<ItemE
     let mut expect = shape(&ctx.model, &same, None);
     let mut note = w.note;
     note.aligned = old.aligned;
-    let entry = match on {
+    // Its line in the outline (its message's, then the note as far after it as before).
+    let (entry, after) = match on {
         Some(m) => {
             let entry = entry_at(&expect, m.range.start);
-            let at = old.range.start;
             expect[entry].text = message_with(m, |notes| {
-                notes
-                    .iter_mut()
-                    .filter(|n| n.range.start == at)
-                    .for_each(|n| *n = note.clone());
+                let mine = notes.iter_mut().find(|n| n.range.start == r.at);
+                *mine.expect("the note is on its message") = note;
             });
-            entry
+            (entry, r.at - m.range.start)
         }
         None => {
             let entry = entry_at(&expect, r.at);
             expect[entry].text = note_entry(&note, &spec.over.join(","));
-            entry
+            (entry, 0)
         }
     };
     let (edits, outline) = checked(&ctx, edits, &expect)?;
-    let at = match on {
-        // Where the message is now, and the note as far after it as before.
-        Some(m) => outline[entry].at + (r.at - m.range.start),
-        None => outline[entry].at,
-    };
-    Ok(ItemEdit { edits, at })
+    Ok(ItemEdit {
+        edits,
+        at: outline[entry].at + after,
+    })
 }
 
-/// Deletes note `r` of message `m` (the lines of the note only).
+/// Deletes `note` of message `m` (the lines of the note only).
 pub(super) fn delete_message_note(
     ctx: &Ctx,
     m: &Message,
-    r: &StatementRef,
+    note: &Note,
 ) -> Result<Vec<TextEdit>, EditError> {
-    let Some(note) = m.notes.iter().find(|n| n.range.start == r.at) else {
-        return err("the note is no longer there");
-    };
     let mut expect = shape(&ctx.model, &same, None);
     let entry = entry_at(&expect, m.range.start);
-    expect[entry].text = message_with(m, |notes| notes.retain(|n| n.range.start != r.at));
+    let at = note.range.start;
+    expect[entry].text = message_with(m, |notes| notes.retain(|n| n.range.start != at));
     let edits = removal_edits(vec![whole_lines(ctx.src, note.range)]);
     Ok(checked(ctx, edits, &expect)?.0)
 }

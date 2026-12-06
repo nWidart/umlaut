@@ -183,6 +183,17 @@ pub enum NoteShape {
     Rnote,
 }
 
+impl NoteShape {
+    /// The keyword that writes a note of this shape.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Note => "note",
+            Self::Hnote => "hnote",
+            Self::Rnote => "rnote",
+        }
+    }
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct Note {
     pub key: String,
@@ -1154,13 +1165,10 @@ impl Builder {
                 Placement::Left
             },
             over: self.refs(node),
-            shape: if has("hnote") {
-                NoteShape::Hnote
-            } else if has("rnote") {
-                NoteShape::Rnote
-            } else {
-                NoteShape::Note
-            },
+            shape: [NoteShape::Hnote, NoteShape::Rnote]
+                .into_iter()
+                .find(|s| has(s.keyword()))
+                .unwrap_or(NoteShape::Note),
             text: text(node),
             color: color(node),
             aligned: words.first().is_some_and(|w| w == "/"),

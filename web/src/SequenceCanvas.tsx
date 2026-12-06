@@ -16,7 +16,7 @@ import { DASH } from './edges';
 import { flatItems } from './anchors';
 import type { Rect } from './geometry';
 import { FitIcon } from './icons';
-import { InlineName, InlineText, NamingContext, useNaming, type Naming } from './InlineName';
+import { InlineName, NamingContext, useNaming, type Naming } from './InlineName';
 import { MessageBar } from './MessageBar';
 import type { Range } from './model';
 import { SeqDrawing, arrowHead } from './SeqDrawing';
@@ -166,8 +166,6 @@ interface Lift { kind: 'lift'; keys: ReadonlySet<string>; slot: number | null }
 type Aim = number | 'new' | null;
 
 const itemAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-seq-item]')?.dataset;
-/** The note on a message under the event, by key. */
-const noteAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-seq-note]')?.dataset.seqNote;
 /** Whether the event is on something laid over the drawing: a field, the bar. */
 const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar, .seq-gutter');
 
@@ -543,11 +541,13 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       if (icon) handlers.kindMenu(column.p.id, icon.left, icon.bottom + 4);
       return;
     }
-    const data = itemAt(e), note = noteAt(e);
-    if (note) return handlers.pick(notes.get(note)!.note.range, { item: note });
+    const data = itemAt(e);
     const row = layout.rows.find((r) => r.key === data?.seqItem);
+    // On a message, a note of its own is no row.
+    const note = data?.seqItem === undefined ? undefined : notes.get(data.seqItem)?.note;
     // A frame's head line or one of its `else` lines.
     if (row) handlers.pick(row.type === 'group' ? row.group.sections[Number(data!.section ?? 0)].headRange : row.range, { item: row.key }, e.shiftKey);
+    else if (note) handlers.pick(note.range, { item: note.key });
     else if (!target.closest('.seq-add, .seq-gap')) handlers.pick(null);
   };
 
@@ -571,7 +571,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
 
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
-    const participant = participantAt(e), item = noteAt(e) ?? itemAt(e)?.seqItem;
+    const participant = participantAt(e), item = itemAt(e)?.seqItem;
     handlers.menu(participant !== undefined ? { participant } : item !== undefined ? { item } : null, e.clientX, e.clientY);
   };
 
@@ -581,10 +581,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       if (!onKindIcon(e)) handlers.rename(id);
       return;
     }
-    const data = itemAt(e), note = noteAt(e);
-    if (onOverlay(e)) return;
-    if (note) handlers.editLabel(note);
-    else if (data && (hasLabel({ type: data.type ?? '' }) || data.type === 'note')) handlers.editLabel(data.seqItem!);
+    const data = itemAt(e);
+    if (data && (hasLabel({ type: data.type ?? '' }) || data.type === 'note') && !onOverlay(e)) handlers.editLabel(data.seqItem!);
   };
 
   /** The selected message, when it is one and alone. */
@@ -815,7 +813,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     return (
       <div className="seq-field seq-note-field" style={{ left: at.left, top: at.top, width, minHeight: b.rect.height * zoom }}>
         <NamingContext value={{ id: b.note.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
-          <InlineText key={b.note.key} text={b.note.text} label="Note text" />
+          <InlineName key={b.note.key} name={b.note.text} label="Note text" lines />
         </NamingContext>
       </div>
     );

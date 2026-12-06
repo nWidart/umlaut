@@ -641,7 +641,7 @@ export function noteTargets(c: ActionContext, placement: SeqNote['placement']): 
 }
 
 /** Why note placement `placement` is not offered for the selected note. */
-const fixedPlacement = (c: ActionContext, placement: SeqNote['placement']) =>
+export const fixedPlacement = (c: ActionContext, placement: SeqNote['placement']) =>
   c.seqNote?.on && (placement === 'over' || placement === 'across') ? 'A note on a message is left or right of it' : null;
 
 const noteActions: Action[] = [

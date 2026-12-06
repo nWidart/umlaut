@@ -235,8 +235,6 @@ export interface SeqNoteSpec {
   color: string | null;
 }
 
-/** What `n` says now: the spec that changes nothing. */
-export const seqNoteSpec = (n: SeqNote): SeqNoteSpec => ({ placement: n.placement, over: n.over, shape: n.shape, text: n.text, color: n.color });
 
 /** What a new statement of a sequence diagram's body says. */
 export type ItemSpec = ({ type: 'message' } & MessageSpec) | { type: 'divider' | 'delay'; label: string | null } | ({ type: 'note' } & SeqNoteSpec);
@@ -271,7 +269,8 @@ export const addReply = (text: string, message: StatementRef, label: string | nu
  *  other `autonumber` (a start, a format, `stop`...) is refused: the source's to change. */
 export const setAutonumber = (text: string, on: boolean) => edits(wasm.set_autonumber(text, on));
 
-/** Gives a message, a divider or a delay a label (blank: none), rewriting only the label where it can. */
+/** Gives a message, a divider or a delay a label (blank: none), rewriting only the label where it
+ *  can, or a note its text. */
 export const setItemLabel = (text: string, item: StatementRef, label: string): ItemEdit =>
   JSON.parse(wasm.set_item_label(text, JSON.stringify(item), label));
 
@@ -284,6 +283,11 @@ export const addMessageNote = (text: string, message: StatementRef, spec: SeqNot
  *  stays on it. */
 export const updateSeqNote = (text: string, note: StatementRef, spec: SeqNoteSpec): ItemEdit =>
   JSON.parse(wasm.update_sequence_note(text, JSON.stringify(note), JSON.stringify(spec)));
+
+/** The step that changes what note `n`, at `ref`, says by `change`; `got` hears where it starts in
+ *  the edited text. */
+export const noteUpdate = (ref: StatementRef, n: SeqNote, change: Partial<SeqNoteSpec>, got: (at: number) => void): Step =>
+  withAt((t) => updateSeqNote(t, ref, { placement: n.placement, over: n.over, shape: n.shape, text: n.text, color: n.color, ...change }), got);
 
 /** Deletes a statement with the lines that depend on it (a message's notes and `activate`
  *  lines, all a group holds, the `/ note` beside a note), or a note on a message. */

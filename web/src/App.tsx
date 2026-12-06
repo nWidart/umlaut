@@ -38,7 +38,7 @@ import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { SequenceCanvas, type DraftHandlers, type SeqTarget, type SequenceHandlers } from './SequenceCanvas';
-import { DRAFT, NEW_PARTICIPANT, answers, findItem, hasLabel, holderOf, isBand, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, noteIn, rowsBetween, sameSlot, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
+import { DRAFT, NEW_PARTICIPANT, answers, findItem, hasLabel, holderOf, isBand, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, noteAt, noteIn, rowsBetween, sameSlot, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast, type ToastAction } from './toast';
 import { Timeline } from './Timeline';
@@ -715,13 +715,13 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     if ('participant' in seqPick) return seq.participants.some((p) => p.id === seqPick.participant) ? seqPick : {};
     if ('item' in seqPick) {
       // A note on a message is no row: selected alone.
-      if (!seqLayout?.rows.some((r) => r.key === seqPick.item)) return noteIn(seq.items, seqPick.item) ? { item: seqPick.item, rows: [] } : {};
+      if (!seqLayout?.rows.some((r) => r.key === seqPick.item)) return noteIn(seq.items, seqPick.item) ? { item: seqPick.item, rows: NO_ROWS } : {};
       return { item: seqPick.item, rows: rowsBetween(seq.items, seqPick.item, seqPick.through ?? seqPick.item) };
     }
     const { at } = seqPick;
     const item = itemAt(seq.items, at);
-    const note = item?.type === 'message' ? item.notes.find((n) => n.range.start <= at && at <= n.range.end) : undefined;
-    if (note) return { item: note.key, rows: [] };
+    const note = noteAt(item, at);
+    if (note) return { item: note.key, rows: NO_ROWS };
     if (item) return { item: item.key, rows: [item.key] };
     return { participant: seq.participants.find((p) => p.declared && p.range.start <= at && at <= p.range.end)?.id };
   }, [seq, seqLayout, seqPick]);
@@ -735,7 +735,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   /** The row selected alone. */
   const seqItem = useMemo(() => (seq && seqPicked.item !== undefined && seqPicked.rows?.length === 1 ? findItem(seq.items, seqPicked.item) ?? null : null), [seq, seqPicked]);
   /** The note selected alone: a row of its own or one on a message (then with that message). */
-  const seqNote = useMemo(() => (seq && seqPicked.item !== undefined && (seqPicked.rows?.length ?? 0) <= 1 ? noteIn(seq.items, seqPicked.item) : null), [seq, seqPicked]);
+  const seqNote = useMemo(() => {
+    if (seqItem?.type === 'note') return { note: seqItem, on: null };
+    // A note on a message is picked with no rows.
+    return seq && seqPicked.item !== undefined && seqPicked.rows === NO_ROWS ? noteIn(seq.items, seqPicked.item) : null;
+  }, [seq, seqItem, seqPicked.item, seqPicked.rows]);
   /** The label (or a note's text) being typed, while its row or note is the one selected: an undo
    *  may take it away under the field. */
   const labeling = seqLabel && (seqItem?.key === seqLabel.key || seqNote?.note.key === seqLabel.key) ? seqLabel : null;
@@ -1159,9 +1163,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   /** Selects the statement that starts at `at` of the text just parsed; its key. */
   const pickStatement = useCallback((at: number) => {
     const item = seqRef.current && itemAt(seqRef.current.items, at);
-    // A note on a message, where it starts.
-    const note = item?.type === 'message' ? item.notes.find((n) => n.range.start === at) : undefined;
-    const key = (note ?? item)?.key ?? null;
+    const key = (noteAt(item, at) ?? item)?.key ?? null;
     setSeqPick(key === null ? null : { item: key });
     return key;
   }, []);
@@ -1205,8 +1207,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
 
   /** Deletes a row, or a note on a message (which selects that message then). */
   const deleteRow = useCallback((key: string) => {
-    const item = itemOf(key) ?? noteOf(key)?.note;
-    const on = noteOf(key)?.on;
+    const found = noteOf(key);
+    const item = itemOf(key) ?? found?.note, on = found?.on;
     if (!item || !runEdit((t) => core.deleteItem(t, seqIds.ref(item)))) return;
     // Keys follow the text: the message keeps its own.
     setSeqPick(on ? { item: on.key } : null);
@@ -1247,44 +1249,38 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     });
   }, [slotRef, getText, runEdit, labelFresh]);
 
-  /** Writes a divider or a delay into gap `slot`, selects it and opens its label field; the label
-   *  typed is written with it, as one undo step. */
-  const insertRow = useCallback((type: BandType, slot: SlotAt) => {
+  /** How the core addresses gap `slot` now (last in the body once its row is gone). */
+  const liveRef = useCallback((slot: SlotAt) => {
     const s = seqRef.current;
-    if (!s) return;
-    const at = slotRef(s, liveSlot(s, slot));
-    addLabelled((t, label) => core.addItem(t, at, { type, label }));
-  }, [slotRef, addLabelled]);
+    return s && slotRef(s, liveSlot(s, slot));
+  }, [slotRef]);
 
-  /** Writes the note `spec` makes with the text typed (one undo step with it, see labelFresh),
-   *  selects it and opens its text field. */
-  const freshNote = useCallback((write: (text: string, spec: core.SeqNoteSpec) => core.ItemEdit, spec: core.SeqNoteSpec) => {
-    addLabelled((t, text) => write(t, { ...spec, text: text || spec.text }));
-  }, [addLabelled]);
+  /** Writes a divider or a delay into gap `slot` with the label typed over it. */
+  const insertRow = useCallback((type: BandType, slot: SlotAt) => {
+    const at = liveRef(slot);
+    if (at) addLabelled((t, label) => core.addItem(t, at, { type, label }));
+  }, [liveRef, addLabelled]);
 
-  /** A note right of message `key`. */
+  /** Writes a note right of message `key` with the text typed over it. */
   const noteOnMessage = useCallback((key: string) => {
     const m = messageOf(key);
     if (!m) return;
     const ref = seqIds.ref(m);
-    freshNote((t, spec) => core.addMessageNote(t, ref, spec), { ...NEW_NOTE, placement: 'right', over: [] });
-  }, [messageOf, seqIds, freshNote]);
+    addLabelled((t, text) => core.addMessageNote(t, ref, { ...NEW_NOTE, placement: 'right', text: text || NEW_NOTE.text }));
+  }, [messageOf, seqIds, addLabelled]);
 
-  /** A note over participants `over` in gap `slot`. */
+  /** Writes a note over participants `over` into gap `slot` with the text typed over it. */
   const noteOver = useCallback((slot: SlotAt, over: string[]) => {
-    const s = seqRef.current;
-    if (!s) return;
-    const at = slotRef(s, liveSlot(s, slot));
-    freshNote((t, spec) => core.addItem(t, at, { type: 'note', ...spec }), { ...NEW_NOTE, placement: 'over', over });
-  }, [slotRef, freshNote]);
+    const at = liveRef(slot);
+    if (at) addLabelled((t, text) => core.addItem(t, at, { type: 'note', ...NEW_NOTE, over, text: text || NEW_NOTE.text }));
+  }, [liveRef, addLabelled]);
 
   /** Changes what note `key` says (one undo step) and keeps it selected. */
   const updateNote = useCallback((key: string, change: Partial<core.SeqNoteSpec>) => {
     const found = noteOf(key);
     if (!found) return;
-    const ref = seqIds.ref(found.note);
     let at = -1;
-    if (runEdit(withAt((t) => core.updateSeqNote(t, ref, { ...core.seqNoteSpec(found.note), ...change }), (a) => { at = a; }))) pickStatement(at);
+    if (runEdit(core.noteUpdate(seqIds.ref(found.note), found.note, change, (a) => { at = a; }))) pickStatement(at);
   }, [noteOf, seqIds, runEdit, pickStatement]);
 
   /** Moves rows `first` to `last` (side by side in one section) into gap `slot` (one undo step),
@@ -1381,21 +1377,19 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   }, [commitDraft, showToast]);
 
   /** Writes the label (or a note's text) typed over a row; false when it is refused. A row just
-   *  written is written again with what was typed, as one undo step. A blank note keeps its text. */
+   *  written is written again with what was typed, as one undo step. */
   const commitLabel = useCallback((typed: string, final: boolean) => {
     const n = seqLabel;
-    const item = n && itemOf(n.key);
-    const note = n && noteOf(n.key)?.note;
-    const text = note ? typed.trim().replace(/[ \t]*\n[ \t]*/g, '\n') : typed.trim();
-    const now = note ? note.text : hasLabel(item) ? item.label ?? '' : null;
-    if (!n || now === null || text === now || (note && !text) || !editor.current) {
+    const item = n && (itemOf(n.key) ?? noteOf(n.key)?.note);
+    const text = typed.trim();
+    const now = item && 'text' in item ? item.text : hasLabel(item) ? item.label ?? '' : null;
+    if (!n || now === null || text === now || !editor.current) {
       setSeqLabel(null);
       return true;
     }
-    const ref = seqIds.ref(note ?? item!);
+    const ref = seqIds.ref(item!);
     let at = -1;
-    const write = note ? (t: string) => core.updateSeqNote(t, ref, { ...core.seqNoteSpec(note), text }) : (t: string) => core.setItemLabel(t, ref, text);
-    const relabel = [withAt(write, (a) => { at = a; })];
+    const relabel = [withAt((t) => core.setItemLabel(t, ref, text), (a) => { at = a; })];
     const steps = n.fresh ? nameCreated(text, n.fresh.before, n.fresh.create(text), relabel) : relabel;
     const written = !!steps && !!runEdit(steps);
     if (written) pickStatement(n.fresh ? n.fresh.made() : at);
@@ -1797,9 +1791,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
         }
         const s = seqRef.current;
         const note = on && noteOf(on.item);
-        if (s && note) {
+        if (s && on && note) {
           setSeqPick(on);
-          const c = contextFor.current({ participant: null, collateral: null, message: null, seqNote: note, item: note.on ? null : itemOf(on!.item) ?? null, rows: note.on ? [] : [on!.item], slot: note.on ? null : slotBelow(s, on!.item) });
+          // A note of its own is a row, with a gap below it; one on a message is not.
+          const row = note.on ? null : on.item;
+          const c = contextFor.current({ participant: null, collateral: null, message: null, seqNote: note, item: row ? itemOf(row) : null, rows: row ? [row] : NO_ROWS, slot: row ? slotBelow(s, row) : null });
           return setMenu({ x, y, title: 'Note', items: buildMenu(MENUS.seqNote, c) });
         }
         const item = on && itemOf(on.item);
@@ -2017,17 +2013,19 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const selectedPackage: Package | null = (selectedPkg && model?.packages.find((p) => p.id === selectedPkg)) || null;
 
   const selectedRel = selectedEdge ? model?.relations.find((r) => r.key === selectedEdge) : undefined;
+  /** The gap below the selected rows (none: last in the body). */
+  const below = (s: SequenceModel) => slotBelow(s, seqPicked.rows?.at(-1) ?? null);
   const commands: AppCommands = {
     ...interaction,
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     goToward, walkRelations, focusElement, selectAll, copy, duplicate,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
     newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editLabel, updateMessage, replyTo, deleteRow,
-    insertRow: (type, slot) => seq && insertRow(type, slot ?? slotBelow(seq, seqPicked.rows?.at(-1) ?? null)),
+    insertRow: (type, slot) => seq && insertRow(type, slot ?? below(seq)),
     noteOnMessage, updateNote,
     insertNote: (slot, over) => {
       if (!seq?.participants.length) return;
-      const at = slot ?? slotBelow(seq, seqPicked.rows?.at(-1) ?? null);
+      const at = slot ?? below(seq);
       // Over the ends of the message above the gap, else the first participant.
       const above = seqLayout?.slots.find((x) => sameSlot(x.at, at))?.prev;
       const ends = above ? [above.from, above.to].flatMap((e) => ('id' in e ? [e.id] : [])) : [];

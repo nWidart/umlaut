@@ -395,7 +395,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     );
     // A note on a message takes its own clicks, over the message's band.
     const note = ({ note: n, rect: b }: NoteBox) => (
-      <rect key={n.key} className="seq-note-hit" data-seq-item={r.key} data-seq-note={n.key} x={b.x} y={b.y} width={b.width} height={b.height} />
+      <rect key={n.key} className="seq-note-hit" data-seq-item={n.key} data-type="note" x={b.x} y={b.y} width={b.width} height={b.height} />
     );
     if (r.type === 'message') return [one(r.y, r.height), ...r.notes.map(note)];
     return r.type === 'group' ? [one(r.y, r.height), ...r.sections.map((s, i) => one(s.y, GROUP.section, i + 1))] : one(r.y, r.height);

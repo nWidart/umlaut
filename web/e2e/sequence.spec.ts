@@ -1052,7 +1052,7 @@ test('N writes a note right of the selected message or over the selected partici
   /** The band that takes the clicks of the note that says `text`: its own on a message, its row else. */
   const noteOf = async (text: string) => {
     const key = await page.locator('[data-note]', { hasText: text }).getAttribute('data-note');
-    return page.locator(`.seq-note-hit[data-seq-note="${key}"], .seq-row[data-seq-item="${key}"]`);
+    return page.locator(`[data-seq-item="${key}"]`);
   };
   const box = (text: string) => page.locator('[data-note]', { hasText: text }).locator('rect, path').first();
 

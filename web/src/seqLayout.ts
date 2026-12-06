@@ -228,6 +228,10 @@ export function noteIn(items: SeqItem[], key: string): { note: SeqNote; on: Mess
   return null;
 }
 
+/** The note on message `item` (an item at offset `at`, see itemAt) that holds `at`. */
+export const noteAt = (item: SeqItem | null | undefined, at: number) =>
+  item?.type === 'message' ? item.notes.find((n) => n.range.start <= at && at <= n.range.end) : undefined;
+
 /** Whether item `it` itself (not what a frame holds) is about participant `id`. */
 export function involves(it: SeqItem, id: string): boolean {
   switch (it.type) {

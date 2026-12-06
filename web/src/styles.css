@@ -1200,7 +1200,7 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 /* A note's text field covers the note, a card of its colours that grows with the lines typed. */
 .seq-note-field { height: auto; }
 .seq-note-field .uml-name-input {
-  flex: 1; box-sizing: border-box; min-height: 100%; resize: none; overflow: hidden; padding: 5px 9px 5px 12px;
+  flex: 1; box-sizing: border-box; min-height: 100%; field-sizing: content; resize: none; overflow: hidden; padding: 5px 9px 5px 12px;
   font: 400 12px/1.5 var(--sans); text-align: left; color: var(--text-primary); background: var(--note-bg);
   border: 1px solid var(--accent); border-left: 3px solid var(--note-accent); border-radius: 4px; box-shadow: 0 0 0 3px var(--accent-ring);
 }
