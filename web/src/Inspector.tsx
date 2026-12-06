@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MESSAGE_STYLES, fixedArrow, fixedEnds, hintOf, type ActionContext } from './actions';
+import { MESSAGE_BARS, MESSAGE_STYLES, actionById, fixedArrow, fixedBar, fixedEnds, hintOf, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
@@ -97,7 +97,7 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
     title = 'Message';
     body = <MessageFields context={context} m={message} participants={sequence.participants} statementRef={statementRef} />;
   } else if (sequence) {
-    body = <SequenceFields sequence={sequence} />;
+    body = <SequenceFields sequence={sequence} context={context} />;
   } else if (relation) {
     title = 'Relation';
     body = <RelationFields {...props} rel={relation} relationRef={relationRef} />;
@@ -560,22 +560,54 @@ function MessageFields({ m, participants, context, statementRef }: { m: Message;
           </div>
         </>
       )}
+      {!m.isReturn && (
+        <div className="field">
+          <span className="label" id={`${id}-bars`}>Activation</span>
+          <div className="checks" role="group" aria-labelledby={`${id}-bars`}>
+            {MESSAGE_BARS.map((b) => {
+              const why = fixedBar(context, b.end);
+              return (
+                <label key={b.id} className="check" title={why ?? undefined}>
+                  <input type="checkbox" checked={m[b.id]} disabled={!!why} onChange={(e) => apply(steps({ [b.id]: e.target.checked }), select)} />
+                  {b.label}
+                  <kbd aria-hidden>{hintOf(actionById(`message.${b.id}`))}</kbd>
+                </label>
+              );
+            })}
+          </div>
+          {m.autoactivated && <p className="muted"><code>autoactivate on</code> activates the receiver of every message here: change it in the source.</p>}
+        </div>
+      )}
       {message}
       {m.isReturn && <p className="muted">A <code>return</code> goes back along the message it answers: its ends and its arrow are that message's.</p>}
-      <ActionButtons ids={['message.swap', 'message.showInSource', 'message.delete']} context={context} />
+      <ActionButtons ids={['message.reply', 'message.swap', 'message.showInSource', 'message.delete']} context={context} />
     </>
   );
 }
 
-function SequenceFields({ sequence }: { sequence: SequenceModel }) {
+function SequenceFields({ sequence, context }: { sequence: SequenceModel; context: ActionContext }) {
   const messages = (items: SeqItem[]): number =>
     items.reduce((n, it) => n + (it.type === 'message' ? 1 : it.type === 'group' ? it.sections.reduce((m, s) => m + messages(s.items), 0) : 0), 0);
+  const numbering = actionById('sequence.autonumber');
+  const custom = sequence.customAutonumber;
   return (
     <>
       <dl className="diagram-stats">
         <div><dt>Participants</dt><dd>{sequence.participants.length}</dd></div>
         <div><dt>Messages</dt><dd>{messages(sequence.items)}</dd></div>
       </dl>
+      <div className="field">
+        <label className="switch">
+          Autonumber
+          <input type="checkbox" role="switch" checked={sequence.autonumber} disabled={!!custom} onChange={() => numbering.run(context)} />
+        </label>
+        {custom && (
+          <>
+            <p className="muted">The <code>autonumber</code> in the source sets a start, a step, a format or a stop: change the numbering there.</p>
+            <div className="inspector-actions"><button onClick={() => context.app.showInSource(custom)}>Show in source</button></div>
+          </>
+        )}
+      </div>
       <p className="muted">
         Select a participant or a message to edit it here. Double-click a name or a label to edit it on the canvas. Drag from a lifeline to another to add a message.
       </p>

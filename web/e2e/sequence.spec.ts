@@ -605,7 +605,7 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
     await line(text);
   }
   for (const [name, text] of [['Async', 'Bob ->> Alice : hello'], ['Dashed', 'Bob -->> Alice : hello'], ['Reply', 'Bob --> Alice : hello'], ['Swap ends', 'Alice --> Bob : hello']]) {
-    await bar.getByRole('button', { name }).click();
+    await bar.getByRole('button', { name, exact: true }).click();
     await line(text);
   }
   await expect(bar.getByRole('button', { pressed: true })).toHaveText(['Reply3', 'Dashed4']);
@@ -647,7 +647,10 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   // Its menu, then the key.
   const before = await source(page);
   await selectedRows(page).click({ button: 'right' });
-  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit label↵', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Swap endsS', 'Insert below', 'Show in source', 'Delete⌫']);
+  await expect(menu(page).locator('.ctx-item')).toHaveText([
+    'Edit label↵', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Activate targetX', /^Deactivate source(⇧X|Shift\+X)$/, 'Add replyR',
+    'Swap endsS', 'Insert below', 'Show in source', 'Delete⌫',
+  ]);
   await menu(page).locator('.ctx-item', { hasText: 'Delete' }).click();
   await expectSource(page, 'participant Carol\n\nBob -> Carol : forward\n');
   await expect(selectedRows(page)).toHaveCount(0);
@@ -953,4 +956,91 @@ test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert bel
   await paletteOption(page, 'Diagram', 'New delay').click();
   await page.keyboard.press('Escape');
   await expectSource(page, 'Carol --> Alice : done\n== ==\n...\n@enduml');
+});
+
+test('X and Shift+X, the bar, the menu and the inspector start a bar on a message\'s receiver and end its sender\'s, as `++` and `--` or the `activate` lines the text has; R writes the reply below with its label typed over it; the diagram\'s Autonumber switch writes a plain `autonumber`; `autoactivate on` and a custom `autonumber` stay the source\'s, and each edit is one undo step', async ({ page }) => {
+  const text = '@startuml\nparticipant Alice\nparticipant Bob\nparticipant Carol\n\nAlice -> Bob : order\nBob -> Carol : check\n\' Carol answers\nactivate Carol\n@enduml\n';
+  await openSequence(page, text);
+  const bar = page.getByRole('toolbar', { name: 'Message actions' });
+  const bars = page.locator('[data-bar]');
+  const fields = inspector(page);
+  await expect(bars).toHaveCount(1);
+
+  // The suffix: a key, then the bar's toggle, which shows it pressed; the bar on Bob is drawn.
+  await (await rowOf(page, 'order')).click();
+  await page.keyboard.press('x');
+  await expectSource(page, '\nAlice -> Bob ++ : order\n');
+  await expect(bars).toHaveCount(2);
+  await expect(bar.getByRole('button', { name: 'Activate target' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(fields.getByRole('checkbox', { name: 'Activate target' })).toBeChecked();
+  await page.keyboard.press('Shift+X');
+  await expectSource(page, '\nAlice -> Bob --++ : order\n');
+  await bar.getByRole('button', { name: 'Deactivate source' }).click();
+  await expectSource(page, '\nAlice -> Bob ++ : order\n');
+  await fields.getByRole('checkbox', { name: 'Activate target' }).uncheck();
+  await expectSource(page, '\nAlice -> Bob : order\n');
+  await expect(bars).toHaveCount(1);
+  await undo(page);
+  await expectSource(page, '\nAlice -> Bob ++ : order\n');
+  await expect(bars).toHaveCount(2);
+
+  // A message with an `activate` line: the line goes, then a `deactivate` line comes, from the
+  // menu. (The keys select it: the bar is over it.)
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('x');
+  await expectSource(page, 'Bob -> Carol : check\n\' Carol answers\n@enduml');
+  await expect(bars).toHaveCount(1);
+  await undo(page);
+  await selectedRows(page).click({ button: 'right' });
+  await menu(page).locator('.ctx-item', { hasText: 'Deactivate source' }).click();
+  await expectSource(page, 'Bob -> Carol : check\ndeactivate Bob\n\' Carol answers\nactivate Carol\n');
+
+  // R: the reply below the message, with its label typed over it, as one undo step. It ends the
+  // bar the message opened, unless something below ends it (here `deactivate Bob`).
+  const reply = async (written: string) => {
+    await page.keyboard.press('r');
+    await expect(labelField(page)).toBeFocused();
+    await page.keyboard.type('ok');
+    await page.keyboard.press('Enter');
+    await expectSource(page, `\nAlice -> Bob ++ : order\n${written}\nBob -> Carol : check\n`);
+    await expect(selectedRows(page)).toHaveCount(1);
+    await expect(fields.getByLabel('Label')).toHaveValue('ok');
+    await undo(page);
+    await expectNotInSource(page, 'Bob --> Alice');
+  };
+  await page.keyboard.press('ArrowUp');
+  await reply('Bob --> Alice : ok');
+  await undo(page);
+  await expectNotInSource(page, 'deactivate Bob');
+  await page.keyboard.press('Escape');
+  await (await rowOf(page, 'order')).click();
+  await reply('Bob --> Alice -- : ok');
+
+  // `autoactivate on` activates every message: its toggle says why it is off.
+  await page.evaluate((t) => window.__umlaut.setText(t), '@startuml\nautoactivate on\nAlice -> Bob : call\n@enduml\n');
+  await (await rowOf(page, 'call')).click();
+  const auto = '`autoactivate on` activates the receiver of every message: change it in the source';
+  await expect(bar.getByRole('button', { name: 'Activate target' })).toBeDisabled();
+  await expect(bar.getByRole('button', { name: 'Activate target' })).toHaveAttribute('title', auto);
+  await expect(fields.getByRole('checkbox', { name: 'Activate target' })).toBeDisabled();
+  await page.keyboard.press('x');
+  expect(await source(page)).toBe('@startuml\nautoactivate on\nAlice -> Bob : call\n@enduml\n');
+
+  // Autonumber, with nothing selected: on, off; one that says more is the source's.
+  await page.evaluate((t) => window.__umlaut.setText(t), text);
+  await page.keyboard.press('Escape');
+  const numbering = fields.getByRole('switch', { name: 'Autonumber' });
+  await expect(numbering).not.toBeChecked();
+  await numbering.check();
+  await expectSource(page, 'participant Carol\n\nautonumber\nAlice -> Bob : order\n');
+  await expect(page.locator('[data-message]', { hasText: 'order' })).toContainText('1');
+  await numbering.uncheck();
+  expect(await source(page)).toBe(text);
+  await undo(page);
+  await expect(numbering).toBeChecked();
+  await page.evaluate((t) => window.__umlaut.setText(t), text.replace('\nAlice', '\nautonumber 10\nAlice'));
+  await expect(numbering).toBeChecked();
+  await expect(numbering).toBeDisabled();
+  await fields.getByRole('button', { name: 'Show in source' }).click();
+  await expect(activeLine(page)).toHaveText('autonumber 10');
 });

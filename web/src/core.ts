@@ -214,6 +214,10 @@ export interface MessageSpec {
   dashed: boolean;
   /** As written: a literal `\n` breaks its lines; null for none. */
   label: string | null;
+  /** Whether it activates its receiver (`++`) and deactivates its sender (`--`), written in the
+   *  form the text uses (a suffix, or `activate` lines); left out: as it does (a new message: not). */
+  activate?: boolean;
+  deactivate?: boolean;
 }
 
 /** What `m` says now: the spec that changes nothing. */
@@ -233,8 +237,8 @@ export interface ItemEdit {
 export const addItem = (text: string, slot: Slot, spec: ItemSpec): ItemEdit =>
   JSON.parse(wasm.add_item(text, JSON.stringify(slot), JSON.stringify(spec)));
 
-/** Rewrites what differs from `spec`: an end, the arrow's head or line, the label. The side the
- *  arrow points to, its colour and a `++` after it stay as written. */
+/** Rewrites what differs from `spec`: an end, the arrow's head or line, the label, the bars it
+ *  starts and ends. The side the arrow points to and its colour stay as written. */
 export const updateMessage = (text: string, message: StatementRef, spec: MessageSpec): ItemEdit =>
   JSON.parse(wasm.update_message(text, JSON.stringify(message), JSON.stringify(spec)));
 
@@ -242,6 +246,15 @@ export const updateMessage = (text: string, message: StatementRef, spec: Message
  *  in the edited text. */
 export const messageUpdate = (ref: StatementRef, m: Message, change: Partial<MessageSpec>, got: (at: number) => void): Step =>
   withAt((t) => updateMessage(t, ref, { ...messageSpec(m), ...change }), got);
+
+/** Writes the reply to `message` right below it: a dashed arrow back (never a `return`), which ends
+ *  the bar the message opened on its receiver when nothing else ends it. */
+export const addReply = (text: string, message: StatementRef, label: string | null): ItemEdit =>
+  JSON.parse(wasm.add_reply(text, JSON.stringify(message), label));
+
+/** Numbers the messages with a plain `autonumber` at the top of the body, or removes it. Any
+ *  other `autonumber` (a start, a format, `stop`...) is refused: the source's to change. */
+export const setAutonumber = (text: string, on: boolean) => edits(wasm.set_autonumber(text, on));
 
 /** Gives a message, a divider or a delay a label (blank: none), rewriting only the label where it can. */
 export const setItemLabel = (text: string, item: StatementRef, label: string): ItemEdit =>

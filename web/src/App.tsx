@@ -206,7 +206,7 @@ function withDraft(s: SequenceModel, d: Draft): SequenceModel {
     type: 'message', key: DRAFT, range: { start: 0, end: 0 }, from: { id: d.from }, to: { id: d.to }, reversed: false,
     arrow: d.reply ? '-->' : '->', head: 'filled', tail: 'none', headCircle: false, tailCircle: false, dashed: d.reply, color: null,
     // A blank label: room for the field it is typed in, no width (the columns stay while it is typed).
-    label: ' ', number: null, isReturn: false, activate: false, deactivate: false, create: false, destroy: false, notes: [],
+    label: ' ', number: null, isReturn: false, activate: false, deactivate: false, create: false, destroy: false, autoactivated: false, notes: [],
   };
   return { ...s, participants, items: insertItem(s.items, liveSlot(s, d.at), m) };
 }
@@ -1170,6 +1170,20 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     if (runEdit(core.messageUpdate(ref, m, change, (a) => { at = a; }))) pickStatement(at);
   }, [messageOf, seqIds, runEdit, pickStatement]);
 
+  /** Writes the reply to message `key` right below it, selects it and opens its label field; the
+   *  label typed is written with it, as one undo step. */
+  const replyTo = useCallback((key: string) => {
+    const m = messageOf(key);
+    if (!m) return;
+    setMenu(null);
+    setDraft(null);
+    const ref = seqIds.ref(m);
+    const before = getText();
+    let made = -1;
+    const create = (label: string | null): Step[] => [withAt((t) => core.addReply(t, ref, label), (a) => { made = a; })];
+    if (runEdit(create(null))) labelFresh(before, create, () => made);
+  }, [messageOf, seqIds, getText, runEdit, labelFresh]);
+
   const deleteRow = useCallback((key: string) => {
     const item = itemOf(key);
     if (item && runEdit((t) => core.deleteItem(t, seqIds.ref(item)))) setSeqPick(null);
@@ -1950,7 +1964,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     goToward, walkRelations, focusElement, selectAll, copy, duplicate,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
-    newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editLabel, updateMessage, deleteRow,
+    newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editLabel, updateMessage, replyTo, deleteRow,
     insertRow: (type, slot) => seq && insertRow(type, slot ?? slotBelow(seq, seqPicked.rows?.at(-1) ?? null)),
     stepRow: (by) => {
       const rows = seqLayout?.rows ?? [], picked = seqPicked.rows ?? [];
@@ -2118,7 +2132,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     : message
       ? message.isReturn
         ? `↵ label · ⌫ delete · ${more}`
-        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · drag an end to another lifeline · ⌫ delete`
+        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · X activate · R reply · drag an end to another lifeline · ⌫ delete`
     : isBand(seqItem)
       ? `↵ label · drag or ${ALT}+↑/↓ move · M message · D divider · . delay below · ⌫ delete`
     : participant

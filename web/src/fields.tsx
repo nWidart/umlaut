@@ -493,7 +493,7 @@ export function ActionButton({ action: a, context, label = labelOf(a, context), 
       className={a.danger ? 'danger' : pressed ? 'active' : undefined}
       aria-pressed={pressed}
       aria-label={children === undefined ? undefined : label}
-      disabled={!pressed && !enabled}
+      disabled={(!pressed && !enabled) || !!blocked}
       title={blocked ?? (hint ? `${label} (${hint})` : undefined)}
       onClick={() => { if (enabled) a.run(context); }}
     >

@@ -160,6 +160,7 @@ export interface Message {
   deactivate: boolean; // deactivates its sender
   create: boolean; // creates its receiver
   destroy: boolean; // destroys its receiver
+  autoactivated: boolean; // `autoactivate on` is in effect: it activates its receiver whatever it says
   notes: SeqNote[]; // bare `note left` / `note right` lines right after it
 }
 
@@ -222,7 +223,10 @@ export interface SequenceModel {
   boxes: ParticipantBox[];
   items: SeqItem[]; // the body, in text order
   activations: Activation[];
-  autonumber: boolean;
+  autonumber: boolean; // an `autonumber` numbers the messages
+  /** The first `autonumber` that says more than `autonumber` (a start, a step, a format, `stop`,
+   *  `resume`, `inc`): the numbering is then the source's to change. */
+  customAutonumber: Range | null;
   diagnostics: Diagnostic[];
 }
 
