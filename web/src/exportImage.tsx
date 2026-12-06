@@ -1,7 +1,9 @@
 // Export of the diagram as a picture: a standalone SVG drawn from the model and the layout the
 // canvas computed (box sizes, package frames, routed edges; a sequence diagram's columns and
 // rows), not a screenshot of the page, so it is crisp at any size and needs nothing from the app. PNG is that SVG rasterised at a chosen scale.
+import type { ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import { changeId, MEMBER_GLYPH, type ClassMarks } from './classCompare';
 import { createRoot } from 'react-dom/client';
 import { DASH, Markers, nearEnd } from './edges';
 import {
@@ -10,10 +12,10 @@ import {
   type PackageFrame, type Rect,
 } from './geometry';
 import { GLYPHS } from './icons';
-import type { Element, Head, Member, Relation } from './model';
+import type { DiffStatus, Element, Head, Member, Relation } from './model';
 import { SEPARATOR, VISIBILITY, memberParts } from './nodes';
 import { midpoint, roundedPath, type Pt } from './routing';
-import { SeqDrawing } from './SeqDrawing';
+import { CHANGE, SeqDrawing, changeBadge } from './SeqDrawing';
 import type { SeqLayout } from './seqLayout';
 import { FRAME_FILLS, baseline, fill, paint, sansFont, stroke, type Tokens } from './svgPaint';
 
@@ -42,13 +44,13 @@ export interface ExportOptions {
 
 const PAD = 24;
 
-/** Bounds of everything drawn: boxes, frames, edges and their labels. */
-function bounds(scene: Scene): Rect {
+/** Bounds of everything drawn: boxes, frames, edges and their labels, and the `more` rects. */
+function bounds(scene: Scene, more: Rect[] = []): Rect {
   if ('sequence' in scene) {
     const { x0, width, height } = scene.sequence;
     return { x: x0 - PAD, y: -PAD, width: width + 2 * PAD, height: height + 2 * PAD };
   }
-  const rects = [...scene.elements.map((e) => e.rect), ...scene.frames.map((f) => f.rect)];
+  const rects = [...scene.elements.map((e) => e.rect), ...scene.frames.map((f) => f.rect), ...more];
   const points = scene.relations.flatMap((r) => r.route);
   const xs = [...rects.flatMap((r) => [r.x, r.x + r.width]), ...points.map((p) => p.x)];
   const ys = [...rects.flatMap((r) => [r.y, r.y + r.height]), ...points.map((p) => p.y)];
@@ -65,8 +67,28 @@ function bounds(scene: Scene): Rect {
 /** A main label's pill: 7px padding and a 1px border on each side, as .uml-edge-label.main. */
 const labelWidth = (text: string) => textWidth(text, FONTS.label) + 16;
 
-export function Diagram({ scene, background, t }: { scene: Scene; background: Background; t: Tokens }) {
-  const view = bounds(scene);
+/** A change's colours and glyph; a package moved (its empty frame) reads as changed. */
+const changeOf = (status: DiffStatus | undefined) => (status ? CHANGE[status === 'moved' ? 'changed' : status] : undefined);
+
+/** A marked member line: a bar at its left, a band behind it, its glyph at the right. */
+const MEMBER_BAR = 3;
+
+interface DiagramProps {
+  scene: Scene;
+  background: Background;
+  t: Tokens;
+  /** What changed, on a comparison's drawing (classCompare.ts): changed things are coloured and
+   *  get a glyph, unchanged ones are dimmed. */
+  marks?: ClassMarks | null;
+  /** The change stepped to (its id): a moved box shows where it was. */
+  focus?: string | null;
+  /** Drawn over everything, in the drawing's coordinates. */
+  children?: ReactNode;
+}
+
+export function Diagram({ scene, background, t, marks = null, focus = null, children }: DiagramProps) {
+  const was = marks ? [...marks.elements.values()].flatMap((m) => (m.was ? [m.was] : [])) : [];
+  const view = bounds(scene, was);
   const canvas = background !== 'transparent' && <rect x={view.x} y={view.y} width={view.width} height={view.height} {...fill(t('bg-canvas'))} />;
   const svg = { xmlns: 'http://www.w3.org/2000/svg', width: view.width, height: view.height, viewBox: `${view.x} ${view.y} ${view.width} ${view.height}` };
   if ('sequence' in scene) return <svg {...svg}>{canvas}<SeqDrawing layout={scene.sequence} t={t} part="all" /></svg>;
@@ -76,19 +98,32 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
   const routed = scene.relations.filter((r) => r.route.length >= 2);
   const sans = sansFont(t);
   const mono = (size: number) => ({ fontFamily: t('mono'), fontSize: size });
+  /** What does not change on a comparison's drawing is dimmed, by the theme's amount. */
+  const dim = { style: { opacity: t('compare-dim') } };
+  /** What a marked shape changed, in words (the compare canvas's hover reads it by `data-words`). */
+  const tagged = (id: string, status: DiffStatus) => ({ 'data-change-id': id, 'data-words': id, 'data-change': status });
 
   const frame = (f: ClassScene['frames'][number]) => {
     const { rect: r } = f;
     const tab = tabRect(f);
     const fillToken = FRAME_FILLS[f.depth % 3];
+    const mark = marks?.packages.get(f.pkg.id);
+    const change = changeOf(mark?.status);
+    const border = { ...stroke(t(change ? change.color : 'package-border')), strokeWidth: change ? 1.5 : 1, strokeDasharray: mark?.status === 'removed' ? DASH : undefined };
     return (
-      <g key={`pkg:${f.pkg.id}`} data-package={f.pkg.id}>
-        <rect x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={10} {...fill(t(fillToken))} {...stroke(t('package-border'))} />
-        <rect x={tab.x + 0.5} y={tab.y + 0.5} width={tab.width - 1} height={tab.height - 1} rx={6} {...fill(t('package-tab'))} {...stroke(t('package-border'))} />
+      <g key={`pkg:${f.pkg.id}`} data-package={f.pkg.id} {...(mark ? tagged(changeId.package(f.pkg.id), mark.status) : marks && dim)}>
+        <rect x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={10} {...fill(t(fillToken))} {...border} />
+        <rect x={tab.x + 0.5} y={tab.y + 0.5} width={tab.width - 1} height={tab.height - 1} rx={6} {...fill(t('package-tab'))} {...border} strokeDasharray={undefined} />
         <svg x={tab.x + BORDER + TAB_PAD} y={tab.y + tab.height / 2 - 6} width={12} height={12} viewBox="0 0 16 16" fill="none" stroke={t('text-secondary')} strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
           {GLYPHS.package}
         </svg>
-        <text x={tab.x + BORDER + TAB_PAD + TAB_ICON} y={baseline(tab.y + tab.height / 2, 11.5)} {...sans(11.5, 600)} fill={t('text-primary')}>{f.label}</text>
+        <text
+          x={tab.x + BORDER + TAB_PAD + TAB_ICON} y={baseline(tab.y + tab.height / 2, 11.5)} {...sans(11.5, 600)} fill={t('text-primary')}
+          textDecoration={mark?.status === 'removed' ? 'line-through' : undefined}
+        >
+          {f.label}
+        </text>
+        {change && changeBadge(t, change, tab.x + tab.width + 12, tab.y + tab.height / 2)}
         {f.empty && (
           <text x={r.x + r.width / 2} y={baseline(r.y + r.height - 14 - 7, 11)} textAnchor="middle" {...sans(11, undefined, true)} fill={t('text-tertiary')}>empty</text>
         )}
@@ -97,11 +132,12 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
   };
 
   const note = (el: Element, r: Rect, i: number) => (
-    <g key={el.id} data-element={el.id}>
+    <g key={el.id} data-element={el.id} {...marked(el)}>
       <clipPath id={`clip-${i}`}><rect x={r.x} y={r.y} width={r.width} height={r.height} rx={8} /></clipPath>
-      <rect x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('note-bg'))} {...stroke(t('note-border'))} />
+      <rect x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('note-bg'))} {...border(el, 'note-border')} />
       <rect x={r.x} y={r.y} width={NOTE_BAR} height={r.height} clipPath={`url(#clip-${i})`} {...fill(t('note-accent'))} />
-      <text {...sans(12)} fill={t('text-primary')} style={{ whiteSpace: 'pre' }}>
+      {badge(el, r)}
+      <text {...sans(12)} fill={t('text-primary')} style={{ whiteSpace: 'pre' }} textDecoration={struck(el)}>
         {(el.text ?? '').split('\n').map((line, j) => (
           <tspan key={j} x={r.x + NOTE_BAR + NOTE_PAD.left} y={baseline(r.y + BORDER + NOTE_PAD.y + j * LINE_H + LINE_H / 2, 12)}>{line}</tspan>
         ))}
@@ -109,17 +145,71 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
     </g>
   );
 
-  /** One member line of box `r`, centred on `mid`: a separator, or a member's text. */
-  const member = (m: Member, r: Rect, mid: number, key: number) => {
+  /** An element's mark, the status a box is drawn with (a move only shows when focused or
+   *  hovered: not here), and its attributes: unchanged and moved boxes are dimmed. */
+  const markOf = (el: Element) => marks?.elements.get(el.id);
+  const changeOfEl = (el: Element) => changeOf(markOf(el)?.status === 'moved' ? undefined : markOf(el)?.status);
+  const removed = (el: Element) => markOf(el)?.status === 'removed';
+  const marked = (el: Element) => {
+    const mark = markOf(el);
+    if (!marks) return { opacity: el.declared ? undefined : 0.72 };
+    return {
+      ...(mark && tagged(changeId.element(el.id), mark.status)),
+      ...(removed(el) ? { opacity: 0.55 } : (!mark || mark.status === 'moved') && dim),
+    };
+  };
+  const border = (el: Element, token: string) => {
+    const change = changeOfEl(el);
+    return { ...stroke(t(change ? change.color : token)), strokeWidth: change ? 1.5 : 1, strokeDasharray: removed(el) ? DASH : el.declared ? undefined : '4 3' };
+  };
+  const struck = (el: Element) => (removed(el) ? 'line-through' : undefined);
+  const badge = (el: Element, r: Rect) => {
+    const change = changeOfEl(el);
+    return change && changeBadge(t, change, r.x + r.width - 1, r.y + 1);
+  };
+  /** Where a box was: a dashed outline and a dotted line from there, shown on a moved box when it
+   *  is focused or hovered (styles.css), always on a removed box drawn aside. */
+  const trail = (el: Element, r: Rect) => {
+    const mark = markOf(el);
+    const w = mark?.was;
+    if (!w) return null;
+    const line = <line x1={w.x + w.width / 2} y1={w.y + w.height / 2} x2={r.x + r.width / 2} y2={r.y + r.height / 2} {...stroke(t('text-tertiary'))} strokeWidth={1.5} strokeDasharray="1 5" strokeLinecap="round" />;
+    if (mark.nudged) return <g key={`was:${el.id}`} className="ghost-trail" pointerEvents="none">{line}</g>;
+    return (
+      <g key={`was:${el.id}`} className="move-trail" data-shown={focus === changeId.element(el.id) || undefined} pointerEvents="none">
+        <rect x={w.x + 0.5} y={w.y + 0.5} width={w.width - 1} height={w.height - 1} rx={8} fill="none" {...stroke(t('text-tertiary'))} strokeDasharray="4 4" />
+        {line}
+      </g>
+    );
+  };
+
+  /** One member line of box `r`, centred on `mid`: a separator, or a member's text; a marked one
+   *  on a band of its colour, with its glyph. */
+  const member = (el: Element, m: Member, r: Rect, mid: number, key: number) => {
     const sep = isSeparator(m) && m.text.match(SEPARATOR);
     if (!sep) {
       const { vis, name, type } = memberParts(m.text);
-      return (
-        <text key={key} x={r.x + BORDER + MEMBER_PAD} y={baseline(mid, 11.5)} {...mono(11.5)} fill={t('text-primary')} style={{ whiteSpace: 'pre' }}>
+      const mark = markOf(el)?.members.get(m);
+      const change = changeOf(mark?.status);
+      const gone = mark?.status === 'removed';
+      const text = (
+        <text
+          key={key} x={r.x + BORDER + MEMBER_PAD} y={baseline(mid, 11.5)} {...mono(11.5)} fill={t(gone ? 'danger-text' : 'text-primary')} style={{ whiteSpace: 'pre' }}
+          textDecoration={gone ? 'line-through' : undefined}
+        >
           {vis && <tspan fill={t(`vis-${VISIBILITY[vis]}`)}>{vis}</tspan>}
           {name}
           {type && <tspan fill={t('text-secondary')}>{type}</tspan>}
         </text>
+      );
+      if (!mark || !change) return text;
+      return (
+        <g key={key} data-words={changeId.member(el.id, el.members.indexOf(m))} data-member-change={mark.status}>
+          <rect x={r.x + BORDER} y={mid - LINE_H / 2} width={r.width - 2 * BORDER} height={LINE_H} {...fill(t(change.band))} />
+          <rect x={r.x + BORDER} y={mid - LINE_H / 2} width={MEMBER_BAR} height={LINE_H} {...fill(t(change.color))} />
+          {text}
+          <text x={r.x + r.width - BORDER - MEMBER_GLYPH / 2} y={baseline(mid, 12)} textAnchor="middle" {...sans(12, 700)} fill={t(change.color)} aria-hidden="true">{change.glyph}</text>
+        </g>
       );
     }
     const label = sep[2].trim();
@@ -140,18 +230,20 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
 
   const box = (el: Element, r: Rect, i: number) => {
     const color = t(`kind-${el.kind}-fg`);
+    const oldName = markOf(el)?.oldName;
+    const oldW = oldName ? textWidth(oldName, FONTS.title) + GAP : 0;
     const stereo = stereoText(el);
     const head = headerHeight(el);
     const titleY = r.y + BORDER + ACCENT_H + (stereo ? STEREO_H : 0) + TITLE_H / 2;
     const italic = italicName(el);
     const nameW = textWidth(el.name, italic ? FONTS.titleItalic : FONTS.title);
     const genW = el.generics ? textWidth(el.generics, FONTS.generics) + 8 : 0;
-    const left = r.x + r.width / 2 - (ICON + GAP + nameW + (genW ? GAP + genW : 0)) / 2;
+    const left = r.x + r.width / 2 - (ICON + GAP + oldW + nameW + (genW ? GAP + genW : 0)) / 2 + oldW;
     let top = r.y + BORDER + head;
-    const shown = shownCompartments(el);
+    const shown = shownCompartments(el, markOf(el)?.status === 'changed');
     const lines = lineCounts(shown);
     return (
-      <g key={el.id} data-element={el.id} opacity={el.declared ? undefined : 0.72}>
+      <g key={el.id} data-element={el.id} {...marked(el)}>
         <clipPath id={`clip-${i}`}><rect x={r.x + BORDER} y={r.y + BORDER} width={r.width - 2 * BORDER} height={r.height - 2 * BORDER} rx={7} /></clipPath>
         <rect x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('surface-node'))} />
         <g clipPath={`url(#clip-${i})`}>
@@ -161,11 +253,14 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
         {stereo && (
           <text x={r.x + r.width / 2} y={baseline(r.y + BORDER + ACCENT_H + STEREO_H / 2, 11)} textAnchor="middle" {...sans(11)} fill={t('text-secondary')}>{stereo}</text>
         )}
-        <rect x={left + 0.5} y={titleY - ICON / 2 + 0.5} width={ICON - 1} height={ICON - 1} rx={4.5} {...fill(color, kindTint)} {...stroke(color, 0.32)} />
-        <svg x={left + (ICON - 13) / 2} y={titleY - 13 / 2} width={13} height={13} viewBox="0 0 16 16" fill="none" stroke={paint(color)[0]} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+        <rect x={left - oldW + 0.5} y={titleY - ICON / 2 + 0.5} width={ICON - 1} height={ICON - 1} rx={4.5} {...fill(color, kindTint)} {...stroke(color, 0.32)} />
+        <svg x={left - oldW + (ICON - 13) / 2} y={titleY - 13 / 2} width={13} height={13} viewBox="0 0 16 16" fill="none" stroke={paint(color)[0]} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
           {GLYPHS[el.kind]}
         </svg>
-        <text x={left + ICON + GAP} y={baseline(titleY, 13)} {...sans(13, 600, italic)} fill={t('text-primary')}>{el.name}</text>
+        {oldName && (
+          <text x={left - oldW + ICON + GAP} y={baseline(titleY, 13)} {...sans(13, 600)} fill={t('text-secondary')} textDecoration="line-through" data-old-name>{oldName}</text>
+        )}
+        <text x={left + ICON + GAP} y={baseline(titleY, 13)} {...sans(13, 600, italic)} fill={t('text-primary')} textDecoration={struck(el)}>{el.name}</text>
         {el.generics && (
           <>
             <rect x={left + ICON + GAP + nameW + GAP + 0.5} y={titleY - 8.5} width={genW - 1} height={17} rx={4} {...fill(t('surface-node'))} {...stroke(t('border-strong'))} strokeDasharray="3 2" />
@@ -179,7 +274,7 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
           return (
             <g key={c}>
               <line x1={r.x + BORDER} x2={r.x + r.width - BORDER} y1={at + 0.5} y2={at + 0.5} {...stroke(t('border-subtle'))} />
-              {members.map((m, j) => member(m, r, mid(j), j))}
+              {members.map((m, j) => member(el, m, r, mid(j), j))}
               {shown.more > 0 && c === shown.lists.length - 1 && (
                 <text x={r.x + BORDER + MEMBER_PAD} y={baseline(mid(members.length), 11.5)} {...mono(11.5)} fontStyle="italic" fill={t('text-secondary')}>{moreText(shown.more)}</text>
               )}
@@ -187,21 +282,33 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
           );
         })}
         <rect
-          x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} fill="none" {...stroke(t('border-node'))}
-          strokeDasharray={el.declared ? undefined : '4 3'}
+          x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} fill="none" {...border(el, 'border-node')}
         />
+        {badge(el, r)}
       </g>
     );
   };
 
+  const relMark = (rel: Relation) => marks?.relations.get(rel.key);
   const edge = ({ rel, route }: ClassScene['relations'][number]) => {
-    const marker = (h: Head) => (h === 'none' ? undefined : `url(#head-${h})`);
-    return (
+    const mark = relMark(rel);
+    const change = changeOf(mark?.status);
+    const marker = (h: Head) => (h === 'none' ? undefined : `url(#head-${change ? `${mark!.status}-` : ''}${h})`);
+    const d = roundedPath(route);
+    const path = (
       <path
-        key={rel.key} data-relation={rel.key} d={roundedPath(route)} fill="none" {...stroke(t('edge'))} strokeWidth={1.25}
-        strokeLinecap="round" strokeLinejoin="round" strokeDasharray={rel.dashed ? DASH : undefined}
+        key={rel.key} data-relation={rel.key} d={d} fill="none" {...stroke(t(change ? change.color : 'edge'))} strokeWidth={change ? 1.75 : 1.25}
+        strokeLinecap="round" strokeLinejoin="round" strokeDasharray={rel.dashed || mark?.status === 'removed' ? DASH : undefined}
         markerStart={marker(rel.leftHead)} markerEnd={marker(rel.rightHead)}
       />
+    );
+    if (!marks) return path;
+    return (
+      <g key={rel.key} {...(mark ? tagged(changeId.relation(rel.key), mark.status) : dim)}>
+        {path}
+        {/* A wider stroke the pointer finds. */}
+        {mark && <path d={d} fill="none" stroke="transparent" strokeWidth={10} />}
+      </g>
     );
   };
 
@@ -212,12 +319,15 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
     );
     const m = midpoint(route);
     const w = rel.label ? labelWidth(rel.label) : 0;
+    const mark = relMark(rel);
+    const change = changeOf(mark?.status);
+    const gone = mark?.status === 'removed';
     return (
-      <g key={rel.key}>
+      <g key={rel.key} {...(marks && !mark && dim)} data-words={mark && changeId.relation(rel.key)}>
         {rel.label && (
           <>
-            <rect x={m.x - w / 2 + 0.5} y={m.y - 8.5} width={w - 1} height={17} rx={8.5} {...fill(t('surface-node'))} {...stroke(t('border-subtle'))} />
-            <text x={m.x} y={baseline(m.y, 11)} textAnchor="middle" {...mono(11)} fill={t('text-primary')}>{rel.label}</text>
+            <rect x={m.x - w / 2 + 0.5} y={m.y - 8.5} width={w - 1} height={17} rx={8.5} {...fill(t('surface-node'))} {...stroke(t(change ? change.color : 'border-subtle'))} />
+            <text x={m.x} y={baseline(m.y, 11)} textAnchor="middle" {...mono(11)} fill={t(gone ? 'danger-text' : 'text-primary')} textDecoration={gone ? 'line-through' : undefined}>{rel.label}</text>
           </>
         )}
         {rel.fromCard && card(rel.fromCard, nearEnd(route[0], route[1]), 'from')}
@@ -230,12 +340,17 @@ export function Diagram({ scene, background, t }: { scene: Scene; background: Ba
     <svg {...svg}>
       <defs>
         <Markers id={(h) => `head-${h}`} color={paint(t('edge'))[0]} bg={paint(markerBg)[0]} />
+        {marks && (['added', 'removed', 'changed'] as const).map((s) => (
+          <Markers key={s} id={(h) => `head-${s}-${h}`} color={paint(t(CHANGE[s]!.color))[0]} bg={paint(markerBg)[0]} />
+        ))}
       </defs>
       {canvas}
       {[...scene.frames].sort((a, b) => a.depth - b.depth).map(frame)}
       {routed.map(edge)}
-      {scene.elements.map(({ el, rect }, i) => (el.kind === 'note' ? note(el, rect, i) : box(el, rect, i)))}
+      {/* A box's trail right before it: styles.css shows a moved one's while the box is hovered. */}
+      {scene.elements.map(({ el, rect }, i) => [trail(el, rect), el.kind === 'note' ? note(el, rect, i) : box(el, rect, i)])}
       {routed.map(labels)}
+      {children}
     </svg>
   );
 }

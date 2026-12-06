@@ -2299,6 +2299,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
               connectionMode={ConnectionMode.Loose}
               zoomOnDoubleClick={false}
               deleteKeyCode={null}
+              // While comparing, Space peeks at the comparison without its marks (Timeline.tsx).
+              panActivationKeyCode={comparing ? null : 'Space'}
               // Same platform test as the shortcuts (xyflow's own reads the user agent).
               multiSelectionKeyCode={isMac ? 'Meta' : 'Control'}
               minZoom={0.1}
@@ -2340,7 +2342,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
               panelOpen={!!versionsShown}
               toast={toastPill}
               onRestore={restoreVersion}
-              onShowVersions={commands.showVersions}
+              onRelease={() => commands.showVersions(true)}
               onClose={endCompare}
             />
           ) : (

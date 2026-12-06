@@ -1,6 +1,6 @@
 // The words for a diff (core.ts `diff`): a short summary, and one line per change. Every place that
 // shows what changed between two versions says it with these.
-import type { Diff, DiffEntry, DiffSummary, ElementKind, FieldChange, ParticipantDiff, RowDiff, SectionDiff, SeqItem } from './model';
+import type { Diff, DiffEntry, DiffStatus, DiffSummary, ElementDiff, ElementKind, FieldChange, MemberDiff, ParticipantDiff, RelationDiff, RowDiff, SectionDiff, SeqItem } from './model';
 
 export type Glyph = '+' | '−' | '~';
 
@@ -10,6 +10,12 @@ export const GLYPH_CLASS: Record<Glyph, string> = { '+': 'added', '−': 'remove
 export interface ChangeLine {
   glyph: Glyph;
   text: string;
+}
+
+/** How a thing drawn on a comparison changed, and that in words: none for an unchanged thing. */
+export interface ChangeMark {
+  status: DiffStatus;
+  lines: ChangeLine[];
 }
 
 /** A change drawn on a comparison, by the id its shape carries there (`data-change-id`), with
@@ -33,25 +39,8 @@ export function describe(diff: Diff): ChangeLine[] {
   switch (diff.diagram) {
     case 'kind_changed':
       return [{ glyph: '~', text: `Changed the diagram from a ${diff.before} diagram to a ${diff.after} diagram` }];
-    case 'class': {
-      const out: ChangeLine[] = [];
-      for (const e of diff.elements) {
-        const what = `${kindName(e.kind)} ${e.name}`;
-        if (e.status !== 'changed') out.push(line(e, what));
-        for (const c of e.changes) out.push({ glyph: '~', text: elementChange(e.name, e.kind, c) });
-        for (const m of e.members) {
-          if (m.status === 'unchanged') continue;
-          const moved = m.changes.some((c) => c.field === 'order');
-          const text = m.status === 'changed' && !moved ? `changed member ${m.changes[0].before} to ${m.text}` : `${verb(m.status)} member ${m.text}`;
-          out.push({ glyph: glyph(m.status), text: `${e.name}: ${text}${moved ? ' in the order' : ''}` });
-        }
-      }
-      for (const r of diff.relations) {
-        out.push(line(r, `relation ${r.text}`, r.changes));
-      }
-      for (const p of diff.packages) out.push(line(p, `package ${(p.after ?? p.before)!}`));
-      return out;
-    }
+    case 'class':
+      return [...diff.elements.flatMap(elementLines), ...diff.relations.map(relationLine), ...diff.packages.map(packageLine)];
     case 'sequence': {
       const out = diff.participants.flatMap(participantLines);
       rowLines(diff.rows, out);
@@ -59,6 +48,26 @@ export function describe(diff: Diff): ChangeLine[] {
     }
   }
 }
+
+/** What changed about one element of a class diagram, its members included. */
+export function elementLines(e: ElementDiff): ChangeLine[] {
+  const out: ChangeLine[] = [];
+  if (e.status !== 'changed') out.push(line(e, `${kindName(e.kind)} ${e.name}`));
+  for (const c of e.changes) out.push({ glyph: '~', text: elementChange(e.name, e.kind, c) });
+  for (const m of e.members) if (m.status !== 'unchanged') out.push(memberLine(e.name, m));
+  return out;
+}
+
+/** What changed about one member of element `name`. */
+export function memberLine(name: string, m: MemberDiff): ChangeLine {
+  const moved = m.changes.some((c) => c.field === 'order');
+  const text = m.status === 'changed' && !moved ? `changed member ${m.changes[0].before} to ${m.text}` : `${verb(m.status)} member ${m.text}`;
+  return { glyph: glyph(m.status), text: `${name}: ${text}${moved ? ' in the order' : ''}` };
+}
+
+export const relationLine = (r: RelationDiff): ChangeLine => line(r, `relation ${r.text}`, r.changes);
+
+export const packageLine = (p: DiffEntry<string>): ChangeLine => line(p, `package ${(p.after ?? p.before)!}`);
 
 /** What changed about one participant of a sequence diagram: nothing for an unchanged one. */
 export function participantLines(p: ParticipantDiff): ChangeLine[] {

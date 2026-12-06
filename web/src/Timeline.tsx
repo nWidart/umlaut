@@ -31,8 +31,8 @@ interface Props {
   /** Shown above the timeline (the workspace's toast). */
   toast: ReactNode;
   onRestore(version: Version, text: string): void;
-  /** Opens the versions panel, at its release form or its list. */
-  onShowVersions(release: boolean): void;
+  /** Opens the versions panel at its release form. */
+  onRelease(): void;
   onClose(): void;
 }
 
@@ -73,7 +73,7 @@ function targetOf(diff: Comparison['diff'] | undefined, changes: ChangeTarget[],
   return changes.map((c, i) => (c.lines.some(same(lines[k])) ? i : -1)).filter((i) => i >= 0)[nth] ?? -1;
 }
 
-export function Timeline({ versions, current, pin, request, panelOpen, toast, onRestore, onShowVersions, onClose }: Props) {
+export function Timeline({ versions, current, pin, request, panelOpen, toast, onRestore, onRelease, onClose }: Props) {
   const [list, setList] = useState<Version[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stops = useMemo(() => stopsOf(list ?? []), [list]);
@@ -242,16 +242,13 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
         : list.length === 0 ? (
           <>
             <span className="compare-what">No versions yet: release one to compare with it later.</span>
-            <button type="button" onClick={() => onShowVersions(true)}>Release…</button>
+            <button type="button" onClick={onRelease}>Release…</button>
           </>
         ) : shown && (
           <>
             {previewing && <span className="compare-preview">Preview</span>}
             <span className="compare-what">{pairName(stops, shown)}</span>
             <Changes diff={diff} onPick={comparison?.marked ? (k) => goTo(targetOf(diff, changes, k)) : undefined} />
-            {comparison && !comparison.marked && diff?.diagram === 'class' && (
-              <button type="button" className="compare-link" onClick={() => onShowVersions(false)}>Changes are listed in Versions</button>
-            )}
             {diff?.diagram === 'kind_changed' && <span className="compare-note">{stops[shown.after].tag} is drawn as it is</span>}
           </>
         )}
@@ -386,7 +383,7 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
   const [outline, setOutline] = useState<DOMRect | null>(null);
   useLayoutEffect(() => {
     const box = el.current!;
-    const shape = focus && svg.current?.querySelector<SVGGraphicsElement>(`[data-change-id="${CSS.escape(focus.id)}"]`);
+    const shape = focus && box.querySelector<SVGGraphicsElement>(`[data-change-id="${CSS.escape(focus.id)}"]`);
     setOutline(shape ? shape.getBBox() : null);
     if (!shape) return;
     const s = shape.getBoundingClientRect(), b = box.getBoundingClientRect();
@@ -405,10 +402,17 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
     : null;
   const fit = room === null || !view ? 1 : Math.min(1, Math.max(MIN_FIT, room / view.width));
 
-  /** The words for the change under a point of the drawing: a participant's head, else the
-   *  innermost changed row or `else` line there. */
-  const changeAt = (x: number, y: number): ChangeLine[] | undefined => {
-    if (drawing.diagram !== 'sequence' || !drawing.marks) return;
+  /** The words for the change under the pointer. On a sequence diagram: a participant's head,
+   *  else the innermost changed row or `else` line there. On a class diagram: the innermost
+   *  marked shape (a member, else its box; a relation, a package). */
+  const changeAt = (e: PointerEvent): ChangeLine[] | undefined => {
+    if (drawing.diagram === 'class') {
+      const words = e.target instanceof Element && e.target.closest<SVGElement>('[data-words]')?.dataset.words;
+      return words ? drawing.marks?.words.get(words) : undefined;
+    }
+    const m = svg.current?.getScreenCTM();
+    if (!drawing.marks || !m) return;
+    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
     const { layout, marks } = drawing;
     const head = layout.columns.find((c) => x >= c.head.x && x <= c.head.x + c.head.width && y >= c.head.y && y <= c.head.y + c.head.height);
     if (head) return marks.participants.get(head.p.id)?.lines;
@@ -419,6 +423,18 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
     });
     return bands.findLast((b) => y >= b.y && y < b.y + b.h && b.lines?.length)?.lines;
   };
+
+  const focusRing = outline && focus && (
+    <rect
+      key={focus.tick} className="change-focus" data-focus={focus.id} rx={6}
+      x={outline.x - 3} y={outline.y - 3} width={outline.width + 6} height={outline.height + 6}
+    />
+  );
+  // Drawn again only when what it shows changes, not as the pointer moves over it.
+  const classDrawing = useMemo(
+    () => drawing.diagram === 'class' && <Diagram scene={drawing.scene} marks={drawing.marks} focus={focus?.id} background="transparent" t={t}>{focusRing}</Diagram>,
+    [drawing, t, focus?.id, focus?.tick, outline], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -438,10 +454,7 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
       box.scrollTo(p.left - dx, p.top - dy);
       return;
     }
-    const m = svg.current?.getScreenCTM();
-    if (!m) return;
-    const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
-    const lines = changeAt(at.x, at.y);
+    const lines = changeAt(e);
     const r = box.getBoundingClientRect();
     setHover(lines?.length ? { lines, x: e.clientX - r.left + box.scrollLeft, y: e.clientY - r.top + box.scrollTop } : null);
   };
@@ -457,17 +470,10 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
       {room !== null && (view && drawing.diagram === 'sequence' ? (
         <svg ref={svg} width={view.width * fit} height={view.height * fit} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} aria-label="Comparison">
           <SeqDrawing layout={drawing.layout} t={t} part="all" marks={drawing.marks} />
-          {outline && focus && (
-            <rect
-              key={focus.tick} className="change-focus" data-focus={focus.id} rx={6}
-              x={outline.x - 3} y={outline.y - 3} width={outline.width + 6} height={outline.height + 6}
-            />
-          )}
+          {focusRing}
         </svg>
       ) : drawing.diagram === 'class' && (
-        <div className="compare-class" aria-label="Comparison">
-          <Diagram scene={drawing.scene} background="transparent" t={t} />
-        </div>
+        <div className="compare-class" aria-label="Comparison">{classDrawing}</div>
       ))}
       {hover && (
         <ul className="compare-tip changes-list" style={{ left: hover.x + 12, top: hover.y + 14 }} aria-label="What changed">

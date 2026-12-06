@@ -2,15 +2,9 @@
 // rows of both sides, in the order of their diff (core.ts `diff`), so that a removed row is drawn
 // where it was and nothing around it moves. The result is an ordinary SequenceModel, laid out
 // and drawn as any other (seqLayout.ts, SeqDrawing.tsx), with a mark per row and participant.
-import { participantLines, rowLine, sectionLine, type ChangeLine, type ChangeTarget } from './changes';
-import type { DiffStatus, Participant, RowDiff, SeqEnd, SeqItem, SeqNote, SequenceDiff, SequenceModel } from './model';
+import { participantLines, rowLine, sectionLine, type ChangeMark, type ChangeTarget } from './changes';
+import type { Participant, RowDiff, SeqEnd, SeqItem, SeqNote, SequenceDiff, SequenceModel } from './model';
 import type { SeqLayout } from './seqLayout';
-
-export interface ChangeMark {
-  status: DiffStatus;
-  /** What changed, in words: none for an unchanged thing. */
-  lines: ChangeLine[];
-}
 
 /** A row's mark. A message whose label changed carries its old label first, `oldLines` lines,
  *  then its new one: the layout makes room for both. A group has one mark per section, the first

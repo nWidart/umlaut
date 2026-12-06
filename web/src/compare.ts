@@ -3,13 +3,11 @@
 // made once per stop or pair, so stepping along the timeline draws at once.
 import * as core from './core';
 import type { ChangeTarget } from './changes';
+import { changesOf as classChanges, classScene, mergeClass, type ClassMarks } from './classCompare';
 import type { ClassScene } from './exportImage';
-import { elementSize, packageFrames, tabRect, type Rect } from './geometry';
 import type { Versions } from './host';
-import { elkLayout } from './layout';
 import type { Version } from './library';
-import type { ClassModel, Diff, Model } from './model';
-import { computeRoutes } from './routing';
+import type { Diff, Model } from './model';
 import { changesOf, mergeSequence, type SeqMarks } from './seqCompare';
 import { layoutSequence, type SeqLayout } from './seqLayout';
 
@@ -37,7 +35,7 @@ export interface Pair {
 /** The after side as drawn on the canvas of its diagram type. */
 export type Drawing =
   | { diagram: 'sequence'; layout: SeqLayout; marks: SeqMarks | null }
-  | { diagram: 'class'; scene: ClassScene };
+  | { diagram: 'class'; scene: ClassScene; marks: ClassMarks | null };
 
 export interface Comparison {
   /** Null for the first version, which has nothing before it. */
@@ -50,31 +48,8 @@ export interface Comparison {
   changes: ChangeTarget[];
 }
 
-/** A class diagram's boxes, frames and relations, at their saved places (laid out where none). */
-async function classScene(model: ClassModel): Promise<ClassScene> {
-  const places = new Map(model.elements.flatMap((e) => (e.position ? [[e.id, e.position] as const] : [])));
-  if (places.size < model.elements.length) {
-    const laid = await elkLayout(model);
-    for (const e of model.elements) if (!places.has(e.id)) places.set(e.id, laid.get(e.id) ?? [0, 0]);
-  }
-  const rects = new Map<string, Rect>(model.elements.map((e) => {
-    const [x, y] = places.get(e.id)!;
-    return [e.id, { x, y, ...elementSize(e) }];
-  }));
-  const frames = packageFrames(model.packages, model.elements, rects);
-  const relations = model.relations
-    .filter((r) => !r.hidden && rects.has(r.from) && rects.has(r.to))
-    .map((r) => ({ ...r, key: String(r.index) }));
-  const routes = computeRoutes(rects, relations, { tabs: frames.map(tabRect), frames: frames.map((f) => f.rect) });
-  return {
-    elements: model.elements.map((el) => ({ el, rect: rects.get(el.id)! })),
-    frames: frames.map((f) => ({ ...f, empty: false })),
-    relations: relations.map((rel) => ({ rel, route: routes.get(rel.key) ?? [] })),
-  };
-}
-
 const drawing = async (model: Model): Promise<Drawing> =>
-  model.diagram === 'sequence' ? { diagram: 'sequence', layout: layoutSequence(model), marks: null } : { diagram: 'class', scene: await classScene(model) };
+  model.diagram === 'sequence' ? { diagram: 'sequence', layout: layoutSequence(model), marks: null } : { diagram: 'class', scene: await classScene(model), marks: null };
 
 /** Memoises `make` by key; a failure is not kept, so the next call tries again. */
 function memo<T>(make: (key: string) => Promise<T>) {
@@ -106,6 +81,10 @@ export function comparer(versions: Versions, current: string) {
     // A text that decides no type (an empty one) is read as the other side's, as the diff reads it.
     const kind = diff.diagram === 'kind_changed' ? undefined : diff.diagram;
     const [bm, am] = [core.parse(before, kind), core.parse(after, kind)];
+    if (diff.diagram === 'class' && bm.diagram === 'class' && am.diagram === 'class') {
+      const { plain, marked, marks } = await mergeClass(bm, am, diff);
+      return { diff, plain: { diagram: 'class' as const, scene: plain, marks: null }, marked: { diagram: 'class' as const, scene: marked, marks }, changes: classChanges(marked, marks) };
+    }
     const plain = await drawing(am);
     if (diff.diagram !== 'sequence' || bm.diagram !== 'sequence' || am.diagram !== 'sequence') return { diff, plain, marked: null, changes: [] };
     const { model, marks } = mergeSequence(bm, am, diff);
