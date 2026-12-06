@@ -1,11 +1,12 @@
 //! The diagram library: a folder on disk. Its subfolders are the library's folders and its PlantUML
 //! files are the diagrams, so the library stays plain files (and works with git or a sync folder).
-//! Which folder it is, and which diagrams are starred, is kept in a small JSON config file.
+//! Which folder it is, which diagrams are starred and the type each diagram is shown as are kept
+//! in a small JSON config file.
 //!
 //! The web app addresses everything by a path relative to the library folder, with `/` between
 //! names. Every such path is checked before use, so the web app cannot reach outside the folder.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
@@ -27,6 +28,17 @@ struct Config {
     root: Option<PathBuf>,
     #[serde(default)]
     starred: Vec<String>,
+    /// By library path: the type each diagram was last shown as (see [`Library::set_diagram`]).
+    #[serde(default)]
+    diagrams: BTreeMap<String, DiagramKind>,
+}
+
+/// A diagram type, as the web app names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DiagramKind {
+    Class,
+    Sequence,
 }
 
 #[derive(Debug)]
@@ -114,14 +126,15 @@ impl Library {
         json_file::save(&self.config_file, &self.config)
     }
 
-    /// Uses another folder as the library. Stars belong to the old folder's files and are dropped.
+    /// Uses another folder as the library. Stars and types belong to the old folder's files and
+    /// are dropped.
     pub fn set_root(&mut self, root: &Path) -> io::Result<()> {
         if !root.is_dir() {
             return Err(invalid(format!("{} is not a folder.", root.display())));
         }
         self.config = Config {
             root: Some(root.to_owned()),
-            starred: Vec::new(),
+            ..Config::default()
         };
         self.save_config()
     }
@@ -152,19 +165,19 @@ impl Library {
         Ok(root)
     }
 
-    /// The listing of `entries` (a [`scan`] of `root`) with its stars. Stars of files deleted or
-    /// renamed by other programs are dropped.
+    /// The listing of `entries` (a [`scan`] of `root`) with its stars. Stars and types of files
+    /// deleted or renamed by other programs are dropped.
     pub fn listing(&mut self, root: &Path, entries: Vec<Entry>) -> io::Result<Listing> {
         let diagrams: HashSet<&str> = entries
             .iter()
             .filter(|e| e.kind == Kind::Diagram)
             .map(|e| e.path.as_str())
             .collect();
-        let before = self.config.starred.len();
-        self.config
-            .starred
-            .retain(|s| diagrams.contains(s.as_str()));
-        if self.config.starred.len() != before {
+        let before = (self.config.starred.len(), self.config.diagrams.len());
+        let config = &mut self.config;
+        config.starred.retain(|s| diagrams.contains(s.as_str()));
+        config.diagrams.retain(|p, _| diagrams.contains(p.as_str()));
+        if (config.starred.len(), config.diagrams.len()) != before {
             self.save_config()?;
         }
         Ok(Listing {
@@ -219,7 +232,7 @@ impl Library {
         unreachable!()
     }
 
-    /// Renames or moves a folder or diagram. Never replaces an existing one. Stars follow.
+    /// Renames or moves a folder or diagram. Never replaces an existing one. Stars and types follow.
     pub fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
         if from.is_empty() || to.is_empty() {
             return Err(invalid("The library folder itself cannot be renamed."));
@@ -231,7 +244,7 @@ impl Library {
             return Err(invalid("A folder cannot move into itself."));
         }
         rename_new(&self.resolve(from)?, &self.resolve(to)?)?;
-        self.move_stars(from, Some(to))
+        self.move_records(from, Some(to))
     }
 
     /// The library path of `file`, when it is inside the library folder.
@@ -258,7 +271,7 @@ impl Library {
         trash::delete_all(versions::with_versions(&path))
             .map_err(|e| io::Error::other(e.to_string()))?;
         versions::tidy(&path);
-        self.move_stars(rel, None)
+        self.move_records(rel, None)
     }
 
     pub fn set_starred(&mut self, rel: &str, starred: bool) -> io::Result<()> {
@@ -270,27 +283,49 @@ impl Library {
         self.save_config()
     }
 
-    /// Stars of `from` and of everything under it move to `to`, or go with `None`.
-    fn move_stars(&mut self, from: &str, to: Option<&str>) -> io::Result<()> {
-        let prefix = format!("{from}/");
+    /// The type the diagram at `rel` was last shown as, if kept.
+    pub fn diagram(&self, rel: &str) -> Option<DiagramKind> {
+        self.config.diagrams.get(rel).copied()
+    }
+
+    /// Keeps the type the diagram at `rel` is shown as, for a text that decides none (an empty
+    /// one): PlantUML reads the type from the text, so it is never written into the file.
+    pub fn set_diagram(&mut self, rel: &str, kind: DiagramKind) -> io::Result<()> {
+        self.resolve(rel)?;
+        if self.config.diagrams.insert(rel.to_owned(), kind) == Some(kind) {
+            return Ok(());
+        }
+        self.save_config()
+    }
+
+    /// Stars and types of `from` and of everything under it move to `to`, or go with `None`.
+    fn move_records(&mut self, from: &str, to: Option<&str>) -> io::Result<()> {
         let mut changed = false;
-        self.config.starred = std::mem::take(&mut self.config.starred)
-            .into_iter()
-            .filter_map(|s| {
-                let rest = if s == from {
-                    Some("")
-                } else {
-                    s.strip_prefix(&prefix)
-                };
-                let Some(rest) = rest else { return Some(s) };
-                changed = true;
-                let to = to?;
-                Some(if rest.is_empty() {
-                    to.to_owned()
-                } else {
-                    format!("{to}/{rest}")
-                })
+        let mut follow = |path: String| {
+            let rest = if path == from {
+                ""
+            } else {
+                match path.strip_prefix(from).and_then(|r| r.strip_prefix('/')) {
+                    Some(rest) => rest,
+                    None => return Some(path),
+                }
+            };
+            changed = true;
+            let to = to?;
+            Some(if rest.is_empty() {
+                to.to_owned()
+            } else {
+                format!("{to}/{rest}")
             })
+        };
+        let config = &mut self.config;
+        config.starred = std::mem::take(&mut config.starred)
+            .into_iter()
+            .filter_map(&mut follow)
+            .collect();
+        config.diagrams = std::mem::take(&mut config.diagrams)
+            .into_iter()
+            .filter_map(|(path, kind)| Some((follow(path)?, kind)))
             .collect();
         if changed {
             self.save_config()?;
@@ -300,7 +335,7 @@ impl Library {
 }
 
 /// Renames the file `from` to `name` in its folder, never replacing another file. A file in the
-/// library is renamed through `library`, so its star follows. Returns the new path.
+/// library is renamed through `library`, so its star and type follow. Returns the new path.
 pub fn rename_file(library: Option<&mut Library>, from: &Path, name: &str) -> io::Result<PathBuf> {
     check_name(name)?;
     let to = from.with_file_name(name);
@@ -490,14 +525,19 @@ mod tests {
     }
 
     #[test]
-    fn rename_never_replaces_and_stars_follow() {
+    fn rename_never_replaces_and_stars_and_types_follow() {
         let (_dir, mut lib) = library();
         lib.list().unwrap();
         lib.create_folder("a").unwrap();
         lib.create_diagram("a", "one", "1").unwrap();
         lib.create_diagram("", "two", "2").unwrap();
+        lib.create_diagram("", "ab", "3").unwrap();
         lib.set_starred("a/one.puml", true).unwrap();
         lib.set_starred("two.puml", true).unwrap();
+        lib.set_diagram("a/one.puml", DiagramKind::Sequence)
+            .unwrap();
+        lib.set_diagram("ab.puml", DiagramKind::Class).unwrap();
+        assert!(lib.set_diagram("../x.puml", DiagramKind::Class).is_err());
 
         assert!(lib.rename("two.puml", "a").is_err(), "taken");
         assert!(lib.rename("a", "a/b").is_err(), "into itself");
@@ -505,10 +545,15 @@ mod tests {
         lib.rename("two.puml", "b/two.puml").unwrap();
         let listing = lib.list().unwrap();
         assert_eq!(listing.starred, ["b/one.puml", "b/two.puml"]);
+        // Only what is under the folder moves, not a file whose name starts the same.
+        assert_eq!(lib.diagram("b/one.puml"), Some(DiagramKind::Sequence));
+        assert_eq!(lib.diagram("a/one.puml"), None);
+        assert_eq!(lib.diagram("ab.puml"), Some(DiagramKind::Class));
 
         // Persisted.
         let mut again = Library::load(lib.config_file.clone(), lib.default_root.clone());
         assert_eq!(again.list().unwrap().starred, ["b/one.puml", "b/two.puml"]);
+        assert_eq!(again.diagram("b/one.puml"), Some(DiagramKind::Sequence));
     }
 
     #[test]
@@ -596,25 +641,29 @@ mod tests {
     }
 
     #[test]
-    fn stars_of_files_gone_are_dropped() {
+    fn stars_and_types_of_files_gone_are_dropped() {
         let (_dir, mut lib) = library();
         lib.list().unwrap();
         lib.create_diagram("", "x", "").unwrap();
         lib.set_starred("x.puml", true).unwrap();
+        lib.set_diagram("x.puml", DiagramKind::Sequence).unwrap();
         fs::remove_file(lib.resolve("x.puml").unwrap()).unwrap();
         assert_eq!(lib.list().unwrap().starred, Vec::<String>::new());
+        assert_eq!(lib.config.diagrams.len(), 0);
     }
 
     #[test]
-    fn another_root_starts_without_stars() {
+    fn another_root_starts_without_stars_or_types() {
         let (dir, mut lib) = library();
         lib.list().unwrap();
         lib.create_diagram("", "x", "").unwrap();
         lib.set_starred("x.puml", true).unwrap();
+        lib.set_diagram("x.puml", DiagramKind::Sequence).unwrap();
         let other = dir.path().join("other");
         assert!(lib.set_root(&other).is_err(), "missing folder");
         fs::create_dir(&other).unwrap();
         lib.set_root(&other).unwrap();
+        assert_eq!(lib.diagram("x.puml"), None);
         let listing = lib.list().unwrap();
         assert_eq!((listing.entries.len(), listing.starred.len()), (0, 0));
         fs::remove_dir(&other).unwrap();

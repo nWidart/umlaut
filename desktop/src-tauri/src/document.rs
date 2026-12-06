@@ -6,6 +6,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::library::DiagramKind;
+
 #[derive(Debug, Default)]
 pub struct Document {
     path: Option<PathBuf>,
@@ -24,6 +26,9 @@ pub struct Loaded {
     pub path: PathBuf,
     pub name: String,
     pub text: String,
+    /// The type kept for a library diagram (see [`crate::library::Library::diagram`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagram: Option<DiagramKind>,
 }
 
 impl Document {
@@ -103,6 +108,7 @@ impl Document {
             path: self.path.clone().unwrap_or_default(),
             name: self.name(),
             text,
+            diagram: None,
         }
     }
 }
@@ -162,7 +168,8 @@ mod tests {
             Loaded {
                 path: path.clone(),
                 name: "a.puml".into(),
-                text: SOURCE.into()
+                text: SOURCE.into(),
+                diagram: None,
             }
         );
         assert_eq!(doc.path(), Some(path.as_path()));
