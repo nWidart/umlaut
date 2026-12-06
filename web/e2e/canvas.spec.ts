@@ -321,9 +321,13 @@ test('dropping a connection on empty canvas names a new element; Enter or Create
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     }
     const b = pane.getBoundingClientRect();
-    // Just past xyflow's auto-pan margin (40px), so the view holds still under the drag.
+    // Just past xyflow's auto-pan margin (40px), so the view holds still under the drag, and clear
+    // of every box by more than its connection radius (20px), so the drop connects to none.
+    const free = (x: number, y: number) => document.elementFromPoint(x, y)?.classList.contains('react-flow__pane');
+    const around = [[0, 0], [32, 0], [-32, 0], [0, 32], [0, -32], [32, 32], [-32, -32], [32, -32], [-32, 32]];
     for (let d = 48; d < 400; d += 8) {
-      if (document.elementFromPoint(b.right - d, b.bottom - d)?.classList.contains('react-flow__pane')) return { x: b.right - d, y: b.bottom - d };
+      const x = b.right - d, y = b.bottom - d;
+      if (around.every(([dx, dy]) => free(x + dx, y + dy))) return { x, y };
     }
     throw new Error('no empty corner');
   });
