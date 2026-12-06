@@ -2,7 +2,7 @@
 // hands it to the host, which shows it in the editor.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { isTyping } from './actions';
-import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
+import { ContextMenu, createMenuHandle, MenuTrigger, SharedMenu, type MenuContent, type MenuItem, type MenuState } from './ui/Menu';
 import type { Host } from './host';
 import type { DiagramKind } from './model';
 import { Chevron, DiagramIcon, FolderIcon, GridIcon, ImportIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, SequenceIcon, StarIcon } from './icons';
@@ -193,9 +193,10 @@ export function LibraryPage({ host }: { host: Host }) {
     { separator: true },
     { label: lib.trash ? 'Move to Trash' : 'Delete…', danger: true, action: () => void remove(e) },
   ];
-  const showMenu = (e: LibraryEntry, x: number, y: number) => setMenu({ x, y, title: displayName(e.path), items: menuFor(e) });
+  /** An entry's menu, the same from a right-click and from its ⋯ button. */
+  const menuOf = (e: LibraryEntry): MenuContent => () => ({ title: displayName(e.path), items: menuFor(e) });
   const menuProps = (e: LibraryEntry) => ({
-    onContextMenu: (ev: MouseEvent) => { ev.preventDefault(); showMenu(e, ev.clientX, ev.clientY); },
+    onContextMenu: (ev: MouseEvent) => { ev.preventDefault(); setMenu({ x: ev.clientX, y: ev.clientY, ...menuOf(e)() }); },
   });
 
   // "/" or ⌘F focuses the search field.
@@ -512,7 +513,8 @@ export function LibraryPage({ host }: { host: Host }) {
                         sort={sort}
                         onOpen={() => open(d)}
                         onStar={() => toggleStar(d)}
-                        onMenu={(x, y) => showMenu(d, x, y)}
+                        menu={menuOf(d)}
+                        {...menuProps(d)}
                         drag={dragProps(d)}
                       />
                     ))}
@@ -540,7 +542,7 @@ export function LibraryPage({ host }: { host: Host }) {
                     <td className="muted-cell">{parentOf(f.path) || '—'}</td>
                     <td className="col-num muted-cell">{plural(countIn(f.path), 'diagram')}</td>
                     <td className="muted-cell" title={exactly(f.modified)}>{when(f.modified)}</td>
-                    <td className="col-actions"><MoreButton name={baseName(f.path)} onMenu={(x, y) => showMenu(f, x, y)} /></td>
+                    <td className="col-actions"><MoreButton name={baseName(f.path)} menu={menuOf(f)} /></td>
                   </tr>
                 ))}
                 {shownDiagrams.map((d) => (
@@ -553,7 +555,8 @@ export function LibraryPage({ host }: { host: Host }) {
                     sort={sort}
                     onOpen={() => open(d)}
                     onStar={() => toggleStar(d)}
-                    onMenu={(x, y) => showMenu(d, x, y)}
+                    menu={menuOf(d)}
+                    {...menuProps(d)}
                     drag={dragProps(d)}
                   />
                 ))}
@@ -578,6 +581,7 @@ export function LibraryPage({ host }: { host: Host }) {
         </div>
       )}
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+      <SharedMenu handle={moreMenu} align="end" />
       {dialog && (
         <LibraryDialog
           dialog={dialog}
@@ -600,19 +604,20 @@ interface ItemProps {
   sort: SortKey;
   onOpen(): void;
   onStar(): void;
-  onMenu(x: number, y: number): void;
+  /** The entry's menu, from its ⋯ button or a right-click. */
+  menu: MenuContent;
+  onContextMenu(e: MouseEvent): void;
   drag: { draggable: boolean; onDragStart(e: DragEvent): void };
 }
 
 /** What a card and a row both show: the preview (drawn once on screen), name and time. */
-function useItem<T extends HTMLElement>({ entry, sort, onMenu }: ItemProps) {
+function useItem<T extends HTMLElement>({ entry, sort }: ItemProps) {
   const ref = useRef<T>(null);
   return {
     ref,
     preview: usePreview(entry.path, entry.text, ref),
     time: sort === 'created' ? entry.created : entry.modified,
     name: displayName(entry.path),
-    onContextMenu: (e: MouseEvent) => { e.preventDefault(); onMenu(e.clientX, e.clientY); },
   };
 }
 
@@ -642,8 +647,8 @@ function summary(preview: Preview | null | undefined): string | null {
 }
 
 function DiagramCard(props: ItemProps & { showFolder: boolean }) {
-  const { entry, starred, matched, showFolder, sort, onOpen, onOpenAt, onStar, onMenu, drag } = props;
-  const { ref, preview, time, name, onContextMenu } = useItem<HTMLLIElement>(props);
+  const { entry, starred, matched, showFolder, sort, onOpen, onOpenAt, onStar, menu, onContextMenu, drag } = props;
+  const { ref, preview, time, name } = useItem<HTMLLIElement>(props);
   const badge = summary(preview);
   return (
     <li ref={ref} className="card" onContextMenu={onContextMenu} {...drag}>
@@ -663,15 +668,15 @@ function DiagramCard(props: ItemProps & { showFolder: boolean }) {
           </span>
         </div>
         <StarButton name={name} starred={starred} onClick={onStar} />
-        <MoreButton name={name} onMenu={onMenu} />
+        <MoreButton name={name} menu={menu} />
       </div>
     </li>
   );
 }
 
 function DiagramRow(props: ItemProps) {
-  const { entry, starred, matched, onOpen, onOpenAt, onStar, onMenu, drag } = props;
-  const { ref, preview, time, name, onContextMenu } = useItem<HTMLTableRowElement>(props);
+  const { entry, starred, matched, onOpen, onOpenAt, onStar, menu, onContextMenu, drag } = props;
+  const { ref, preview, time, name } = useItem<HTMLTableRowElement>(props);
   return (
     <tr ref={ref} onContextMenu={onContextMenu}>
       <td className="col-name">
@@ -686,7 +691,7 @@ function DiagramRow(props: ItemProps) {
       <td className="muted-cell" title={exactly(time)}>{when(time)}</td>
       <td className="col-actions">
         <StarButton name={name} starred={starred} onClick={onStar} />
-        <MoreButton name={name} onMenu={onMenu} />
+        <MoreButton name={name} menu={menu} />
       </td>
     </tr>
   );
@@ -707,16 +712,14 @@ function StarButton({ name, starred, onClick }: { name: string; starred: boolean
   );
 }
 
-function MoreButton({ name, onMenu }: { name: string; onMenu(x: number, y: number): void }) {
+/** The menu every ⋯ button opens, with the entry's items. */
+const moreMenu = createMenuHandle();
+
+function MoreButton({ name, menu }: { name: string; menu: MenuContent }) {
   return (
-    <button
-      className="icon-btn more"
-      aria-label={`More actions for ${name}`}
-      aria-haspopup="menu"
-      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onMenu(r.right - 200, r.bottom + 4); }}
-    >
+    <MenuTrigger handle={moreMenu} payload={menu} className="icon-btn more" aria-label={`More actions for ${name}`}>
       <MoreIcon />
-    </button>
+    </MenuTrigger>
   );
 }
 

@@ -187,7 +187,17 @@ test('rename, move and delete', async ({ page }) => {
   await page.getByRole('button', { name: 'Rename' }).click();
   await expect(cards(page)).toHaveText(['Greenhouse', 'Visitor pattern', 'State pattern', 'Decorator pattern']);
 
-  await page.getByRole('button', { name: 'More actions for Greenhouse' }).click();
+  // From the keyboard: Enter opens the menu on its first item, Escape gives the focus back.
+  const more = page.getByRole('button', { name: 'More actions for Greenhouse' });
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'Open' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: 'Star', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.click();
   await page.getByText('Move to…').click();
   await page.getByRole('combobox', { name: 'Folder' }).selectOption('archive');
   await page.getByRole('button', { name: 'Move', exact: true }).click();

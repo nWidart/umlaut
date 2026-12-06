@@ -3,7 +3,7 @@
 // written once. To add a feature: add its actions to ACTIONS (and the commands they need to
 // AppCommands, implemented in App.tsx), then put their ids in MENUS where they belong.
 import type { XYPosition } from '@xyflow/react';
-import type { MenuItem } from './ContextMenu';
+import type { MenuItem } from './ui/Menu';
 import * as core from './core';
 import { ELEMENT_KINDS, plural, shortName, within } from './names';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';

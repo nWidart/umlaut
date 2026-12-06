@@ -11,7 +11,7 @@ test('class menu changes the kind through a submenu', async ({ page }) => {
   await expectSource(page, '            interface Vessel\n');
 });
 
-test('menus work from the keyboard; ArrowRight only opens submenus', async ({ page }) => {
+test('menus work from the keyboard; ArrowRight only opens submenus; a menu keeps its keys and Escape gives the focus back to its button', async ({ page }) => {
   await open(page);
   const h = await header(page, `${P}.entity.Vessel`);
   await page.mouse.click(h.x, h.y, { button: 'right' });
@@ -26,6 +26,18 @@ test('menus work from the keyboard; ArrowRight only opens submenus', async ({ pa
   await expect(page.locator('.ctx-menu')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(page.locator('.ctx-menu')).toHaveCount(0);
+
+  // A menu opened by its button keeps its keys (Delete does not delete the selected class), and
+  // Escape gives the focus back to the button.
+  const exportButton = page.getByRole('button', { name: 'Export' });
+  await exportButton.click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Delete');
+  await expect(page.locator('.ctx-menu')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.ctx-menu')).toHaveCount(0);
+  await expect(exportButton).toBeFocused();
+  await expectSource(page, 'entity Vessel\n');
 });
 
 async function moveViaMenu(page: import('@playwright/test').Page, id: string, target: string) {

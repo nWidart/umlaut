@@ -7,7 +7,7 @@ import { MENUS, actionForKey, actionById, exportScope, scopeSubject, buildMenu, 
 import { CanvasDock, SequenceDock } from './CanvasDock';
 import { ClassBar } from './ClassBar';
 import { CommandPalette } from './CommandPalette';
-import { ContextMenu, type MenuState } from './ContextMenu';
+import { ContextMenu, DropdownMenu, type MenuState } from './ui/Menu';
 import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -2203,21 +2203,18 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
         >
           Compare
         </button>
-        <button
-          className="export-btn"
-          disabled={!!comparing}
-          aria-haspopup="menu"
-          aria-expanded={menu?.id === 'export'}
-          title="Copy or download the diagram"
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
+        <DropdownMenu
+          trigger={
+            <button className="export-btn" disabled={!!comparing} title="Copy or download the diagram">
+              Export<Chevron open />
+            </button>
+          }
+          content={() => {
             const c = contextFor.current();
             const subject = scopeSubject(exportScope(c));
-            setMenu({ id: 'export', x: r.left, y: r.bottom + 4, title: subject ? `Export ${subject}` : 'Export', items: buildMenu(MENUS.export, c) });
+            return { title: subject ? `Export ${subject}` : 'Export', items: buildMenu(MENUS.export, c) };
           }}
-        >
-          Export<Chevron open />
-        </button>
+        />
         {diagnostics.length ? (
           <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
             {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
