@@ -92,6 +92,8 @@ export interface AppCommands extends Interaction {
   /** Declares a participant of a sequence diagram, last in the order, and opens the name field
    *  on its head. */
   newParticipant(kind: ParticipantKind): void;
+  /** Selects a participant of the sequence canvas, and its text in the source. */
+  selectParticipant(id: string): void;
   /** Opens the name field on a participant's head. */
   renameParticipant(id: string): void;
   /** Moves a participant to place `to` of the order (one undo step). */
@@ -104,7 +106,9 @@ export interface AppCommands extends Interaction {
   updateMessage(key: string, change: Partial<core.MessageSpec>): void;
   /** Deletes a message with the lines that depend on it (one undo step). */
   deleteMessage(key: string): void;
-  /** Selects the row above (-1) or below (1) the selected rows of the sequence canvas. */
+  /** Selects the row above (-1) or below (1) the selected rows of the sequence canvas. Below a
+   *  selected participant: the first row about it, else the first row. Above the first row: the
+   *  participant selected last, else the first one that row is about. */
   stepRow(by: 1 | -1): void;
   /** Moves the selected rows one gap up (-1) or down (1), into and out of frames (one undo step). */
   moveRowsBy(by: 1 | -1): void;
@@ -371,7 +375,10 @@ const participantKindActions = PARTICIPANT_KINDS.map((kind): Action => ({
 /** The selected participant's place in the order, or -1. */
 const placeOf = (c: ActionContext) => (c.sequence && c.participant ? c.sequence.participants.findIndex((p) => p.id === c.participant!.id) : -1);
 
-const participantMoveActions = ([['left', -1, 'ArrowLeft'], ['right', 1, 'ArrowRight']] as const).map(([side, step, key]): Action => ({
+/** The sides of a participant: the step to the one beside it there, and the arrow key. */
+const SIDES = [['left', -1, 'ArrowLeft'], ['right', 1, 'ArrowRight']] as const;
+
+const participantMoveActions = SIDES.map(([side, step, key]): Action => ({
   id: `participant.move.${side}`,
   group: 'Participant',
   label: `Move ${side}`,
@@ -382,6 +389,23 @@ const participantMoveActions = ([['left', -1, 'ArrowLeft'], ['right', 1, 'ArrowR
   },
   run: (c) => c.app.moveParticipant(c.participant!.id, placeOf(c) + step),
 }));
+
+// ←/→ go from participant to participant, ↓ down into the rows (↑ from the first row comes back).
+const participantGoActions: Action[] = [
+  ...SIDES.map(([side, step, key]): Action => ({
+    id: `participant.go.${side}`,
+    group: 'Selection',
+    label: `Select the participant to the ${side}`,
+    keys: [key],
+    enabled: (c) => placeOf(c) >= 0 && !!c.sequence!.participants[placeOf(c) + step],
+    run: (c) => c.app.selectParticipant(c.sequence!.participants[placeOf(c) + step].id),
+  })),
+  {
+    id: 'participant.go.down', group: 'Selection', label: 'Select its first row', keys: ['ArrowDown'],
+    enabled: (c) => !!c.participant && !!c.sequence?.items.length,
+    run: (c) => c.app.stepRow(1),
+  },
+];
 
 /** "Delete Bob and 4 messages": what goes with the participant, counted. */
 function deleteParticipantLabel(c: ActionContext): string {
@@ -535,6 +559,7 @@ export const ACTIONS: ActionSource[] = [
     run: (c) => c.app.renameParticipant(c.participant!.id),
   },
   ...participantMoveActions,
+  ...participantGoActions,
   {
     id: 'participant.declare', group: 'Participant', label: 'Declare',
     enabled: (c) => !!c.participant && !c.participant.declared,

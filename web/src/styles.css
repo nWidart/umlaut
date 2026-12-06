@@ -1099,6 +1099,10 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 .seq-row:hover { fill: color-mix(in srgb, var(--surface-hover) 70%, transparent); }
 .seq-row[aria-selected='true'] { fill: var(--accent-soft-strong); }
 .seq-canvas [data-participant] { cursor: pointer; }
+.seq-canvas [data-participant], .seq-body { outline: none; }
+/* Not drawn (nor in the head's box) until the head has the keyboard's focus. */
+.seq-focus { display: none; fill: none; stroke: var(--accent); stroke-width: 2; }
+[data-participant]:focus-visible > .seq-focus { display: inline; }
 .seq-canvas.dragging, .seq-canvas.dragging [data-participant] { cursor: grabbing; }
 /* A head's icon is a button for its kind. */
 .seq-canvas [data-kind-of]:hover > rect { fill-opacity: 0.28; stroke-opacity: 0.9; }

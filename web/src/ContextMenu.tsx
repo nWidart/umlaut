@@ -75,6 +75,17 @@ export function ContextMenu({ x, y, items, title, onClose, onBack, onPointerInsi
     };
   }, [onClose, onBack]);
 
+  // Closed, the menu gives the focus back to what had it (a participant's head the menu key opened
+  // it on), unless what it ran put the focus somewhere.
+  useEffect(() => {
+    if (onBack) return;
+    const opener = document.activeElement;
+    return () => {
+      const back = opener instanceof HTMLElement || opener instanceof SVGElement ? opener : null;
+      if (document.activeElement === document.body && back?.isConnected) back.focus({ preventScroll: true });
+    };
+  }, [onBack]);
+
   useEffect(() => {
     if (!sub) ref.current?.focus();
   }, [sub]);

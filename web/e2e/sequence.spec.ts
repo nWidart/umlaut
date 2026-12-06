@@ -764,3 +764,73 @@ test('a message is drafted with the keyboard below the selection: typed, aimed w
   await undo(page);
   expect(await source(page)).toBe(written.replace('Bob -> Alice : back\n', '').replace('Carol --> Dave : thanks\n', ''));
 });
+
+test('the heads are one tab stop, named by name and kind: the arrows go between them and down into the rows and back, the focus following the selection and the source; Enter renames, Alt with an arrow moves, the menu key opens the menu, M drafts from the head, and Delete deletes, each returning the focus to a head', async ({ page }) => {
+  await openSequence(page, DECLARED);
+  const focused = (name: string) => expect(page.getByRole('option', { name })).toBeFocused();
+  const add = page.getByRole('button', { name: 'Add participant' });
+
+  // Shift+Tab from the + lands on the first head, which is selected; one more leaves the strip.
+  await add.focus();
+  await page.keyboard.press('Shift+Tab');
+  await focused('Alice, participant');
+  await expect(head(page, 'Alice')).toHaveAttribute('aria-selected', 'true');
+  await expect(head(page, 'Alice').locator('.seq-focus')).toBeVisible();
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.locator('[data-participant]:focus')).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  await focused('Alice, participant');
+
+  // ←/→ go along the strip, no further than its ends; the source follows.
+  for (const [key, name] of [['ArrowRight', 'Bob'], ['ArrowRight', 'Carol'], ['ArrowRight', 'Carol'], ['ArrowLeft', 'Bob']]) {
+    await page.keyboard.press(key);
+    await focused(`${name}, participant`);
+    await expect(head(page, name)).toHaveAttribute('aria-selected', 'true');
+    await expect(activeLine(page)).toHaveText(`participant ${name}`);
+  }
+  await expect(page.locator('.hint-pill')).toContainText('←/→ select · ↓ rows');
+
+  // Enter renames on the box, Alt+← moves; the head keeps the focus.
+  await page.keyboard.press('Enter');
+  await nameNew(page, 'Bert');
+  await focused('Bert, participant');
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(heads(page)).toHaveText(['Bert', 'Alice', 'Carol']);
+  await focused('Bert, participant');
+
+  // ↓ goes to the first row about the participant; ↑ from the top row back to its head.
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await expect(await rowOf(page, 'forward')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.seq-body')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(await rowOf(page, 'hello')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowUp');
+  await focused('Carol, participant');
+
+  // The menu key and Shift+F10 open the participant's menu; Escape gives the focus back.
+  for (const key of ['ContextMenu', 'Shift+F10']) {
+    await page.keyboard.press(key);
+    await expect(page.locator('.ctx-menu')).toHaveCount(1);
+    await expect(menu(page).locator('.ctx-title')).toHaveText('Carol');
+    await page.keyboard.press('Escape');
+    await expect(menu(page)).toHaveCount(0);
+    await focused('Carol, participant');
+  }
+
+  // M drafts from the head; Escape drops the draft and goes back to the head.
+  await page.keyboard.press('m');
+  await page.keyboard.press('Escape');
+  await focused('Carol, participant');
+
+  // Delete takes Carol and her message; the head beside her takes the focus, and drafts from there.
+  await page.keyboard.press('Delete');
+  await expect(heads(page)).toHaveText(['Bert', 'Alice']);
+  await expectNotInSource(page, 'Carol');
+  await focused('Alice, participant');
+  await page.keyboard.press('m');
+  await page.keyboard.type('ping');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Alice -> Bert : hello\nAlice -> Bert : ping\n@enduml');
+});

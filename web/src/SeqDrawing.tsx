@@ -22,6 +22,9 @@ interface Props {
   /** What is selected on the canvas: an item of the body (by key) or a participant (by id). */
   pickedItem?: string | null;
   pickedParticipant?: string | null;
+  /** The participant whose head Tab lands on: the heads are one tab stop, the arrow keys go
+   *  between them. */
+  tabStop?: string | null;
   /** The participant being dragged along the strip, and how far. */
   drag?: { id: string; dx: number } | null;
   /** The message whose label is typed in a field over it: the label is not drawn. */
@@ -60,7 +63,7 @@ export function arrowHead(kind: SeqHead, x: number, y: number, dir: number, colo
 }
 
 // Memoised: a dragged head redraws the strip on every move, not the body under it.
-export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, drag = null, labeling = null, range, lifted = null, fresh = null }: Props) {
+export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, tabStop = null, drag = null, labeling = null, range, lifted = null, fresh = null }: Props) {
   const picked = (key: string) => key === pickedItem || !!range?.has(key);
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
@@ -90,10 +93,14 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     const left = c.x - (HEAD.icon + HEAD.gap + text) / 2;
     return (
       <g
-        key={p.id} data-participant={p.id} aria-selected={interactive ? selected : undefined}
-        className={drag?.id === p.id ? 'seq-dragged' : undefined} transform={drag?.id === p.id ? `translate(${drag.dx},0)` : undefined}
+        key={p.id} data-participant={p.id} className={drag?.id === p.id ? 'seq-dragged' : undefined} transform={drag?.id === p.id ? `translate(${drag.dx},0)` : undefined}
+        {...(interactive && {
+          role: 'option', 'aria-selected': selected, tabIndex: p.id === tabStop ? 0 : -1,
+          'aria-label': `${p.label}, ${PARTICIPANT_LABELS[p.kind].toLowerCase()}${p.declared ? '' : ', not declared'}`,
+        })}
       >
         <title>{`${PARTICIPANT_LABELS[p.kind]} ${p.id}${p.declared ? '' : ' (not declared)'}`}</title>
+        {interactive && <rect className="seq-focus" x={r.x - 3} y={r.y - 3} width={r.width + 6} height={r.height + 6} rx={11} />}
         <rect
           x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('surface-node'))}
           {...stroke(t(selected ? 'accent' : 'border-node'))} strokeWidth={selected ? 1.5 : 1} strokeDasharray={p.declared ? undefined : '4 3'}
@@ -343,7 +350,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
           </g>
         </>
       )}
-      {heads.map(head)}
+      <g {...(interactive && heads.length > 0 && { role: 'listbox', 'aria-label': 'Participants', 'aria-orientation': 'horizontal' })}>{heads.map(head)}</g>
     </g>
   );
 });
