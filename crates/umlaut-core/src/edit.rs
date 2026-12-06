@@ -84,6 +84,9 @@ pub enum Cause {
     /// The statement that starts at `at` says something only its text can change: a `return`
     /// takes its ends from the message it answers; the canvas does not write the diagram's edge.
     Source { at: u32 },
+    /// The statements chosen are in different groups or sections: the blocks side by side from
+    /// the one that starts at `first` to the one at `last` hold them whole.
+    Cuts { first: u32, last: u32 },
 }
 
 impl Cause {
@@ -91,6 +94,10 @@ impl Cause {
         match self {
             Cause::Return { at } => Cause::Return { at: map.offset(at) },
             Cause::Source { at } => Cause::Source { at: map.offset(at) },
+            Cause::Cuts { first, last } => Cause::Cuts {
+                first: map.offset(first),
+                last: map.offset(last),
+            },
             other => other,
         }
     }

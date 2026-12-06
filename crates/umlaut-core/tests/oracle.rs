@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use umlaut_core::model::ElementKind;
-use umlaut_core::sequence::{End, Item};
+use umlaut_core::sequence::{End, GroupKind, Item};
 use umlaut_core::{Diagram, RelationKind, analyze, apply, read};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -730,5 +730,159 @@ package a {
             eprintln!("skipped: .tools/plantuml.jar or java not available");
             return;
         }
+    }
+}
+
+/// The group heads and section labels PlantUML draws, in text order: a group's keyword (a
+/// `group`'s own label), then `[label]` for each section with one.
+fn oracle_groups(svg: &str) -> Vec<String> {
+    svg.split("<text ")
+        .skip(1)
+        .filter_map(|t| {
+            let tag = &t[..t.find('>')?];
+            let text = &t[t.find('>')? + 1..t.find("</text>")?];
+            let size = attr(tag, "font-size")?;
+            let head = size == "13" && text != "ref";
+            (attr(tag, "font-weight") == Some("700") && (head || size == "11"))
+                .then(|| text.to_string())
+        })
+        .collect()
+}
+
+fn our_groups(src: &str) -> Vec<String> {
+    fn walk(items: &[Item], out: &mut Vec<String>) {
+        for item in items {
+            let Item::Group(g) = item else { continue };
+            for (i, s) in g.sections.iter().enumerate() {
+                let label = s.label.as_deref();
+                match (i, g.kind, label) {
+                    (0, GroupKind::Group, Some(l)) => match l.find('[') {
+                        Some(at) => out.extend([l[..at].trim().into(), l[at..].trim().into()]),
+                        None => out.push(l.into()),
+                    },
+                    (0, kind, _) => {
+                        out.push(kind.keyword().into());
+                        out.extend(label.map(|l| format!("[{l}]")));
+                    }
+                    _ => out.extend(label.map(|l| format!("[{l}]"))),
+                }
+                walk(&s.items, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&umlaut_core::sequence::analyze(src).items, &mut out);
+    out
+}
+
+/// Each group edit leaves a text PlantUML reads as we do: the same messages, and the same group
+/// heads and section labels.
+#[test]
+fn group_edits_match_plantuml() {
+    use umlaut_core::sequence::{self as seq, ItemSpec, Slot, StatementRef};
+    let path = Path::new(ROOT).join("fixtures/sequence/notes-groups.puml");
+    let src = std::fs::read_to_string(path).unwrap();
+    let nth = |kind: &str, n: usize| {
+        fn flat<'a>(items: &'a [Item], out: &mut Vec<&'a Item>) {
+            for item in items {
+                out.push(item);
+                if let Item::Group(g) = item {
+                    g.sections.iter().for_each(|s| flat(&s.items, out));
+                }
+            }
+        }
+        let model = seq::analyze(&src);
+        let mut all = Vec::new();
+        flat(&model.items, &mut all);
+        let item = all.into_iter().filter(|i| i.kind() == kind).nth(n).unwrap();
+        StatementRef {
+            at: item.range().start,
+            kind: kind.into(),
+        }
+    };
+    let (hello, opt, par) = (nth("message", 0), nth("group", 1), nth("group", 2));
+    let critical = nth("group", 3);
+    let cases = [
+        (
+            "wrap",
+            seq::wrap_blocks(&src, &hello, &hello, GroupKind::Loop, Some("again")),
+        ),
+        (
+            "wrap in a group",
+            seq::wrap_blocks(
+                &src,
+                &critical,
+                &nth("group", 4),
+                GroupKind::Group,
+                Some("both [inner]"),
+            ),
+        ),
+        (
+            "unwrap",
+            seq::unwrap_group(&src, &opt).map(|edits| seq::ItemEdit { edits, at: 0 }),
+        ),
+        (
+            "unwrap with an else",
+            seq::unwrap_group(&src, &par).map(|edits| seq::ItemEdit { edits, at: 0 }),
+        ),
+        ("kind", seq::set_group_kind(&src, &par, GroupKind::Critical)),
+        ("label", seq::set_section_label(&src, &par, 1, "late")),
+        ("no label", seq::set_section_label(&src, &critical, 0, "")),
+        (
+            "else",
+            seq::add_else(
+                &src,
+                &Slot::EndOf {
+                    end_of: critical.clone(),
+                    section: 0,
+                },
+                Some("fails"),
+            ),
+        ),
+        (
+            "else above",
+            seq::add_else(
+                &src,
+                &Slot::Before {
+                    before: nth("message", 2),
+                },
+                None,
+            ),
+        ),
+        ("no else", seq::remove_else(&src, &par, 1)),
+        (
+            "empty group",
+            seq::add_item(
+                &src,
+                &Slot::Before {
+                    before: hello.clone(),
+                },
+                &ItemSpec::Group {
+                    kind: GroupKind::Break,
+                    label: Some("now".into()),
+                },
+            ),
+        ),
+    ];
+    for (label, edit) in cases {
+        let edited = apply(&src, &edit.unwrap().edits);
+        let Some(svg) = rendered(label, &edited) else {
+            eprintln!("skipped: .tools/plantuml.jar or java not available");
+            return;
+        };
+        assert!(
+            drawn_as_sequence(&svg),
+            "{label}: a sequence diagram for PlantUML"
+        );
+        assert_eq!(
+            our_sequence(&edited),
+            oracle_sequence(&svg),
+            "{label}: messages (left = ours)"
+        );
+        assert_eq!(
+            our_groups(&edited),
+            oracle_groups(&svg),
+            "{label}: groups (left = ours)"
+        );
     }
 }

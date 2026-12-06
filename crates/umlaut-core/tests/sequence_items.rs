@@ -247,10 +247,6 @@ fn set_label_rewrites_only_the_label_when_there_is_one_before_and_after() {
         relabel(DOC, &nth(DOC, "message", 0), "buy").0,
         "Alice -> Bob : buy"
     );
-    assert_eq!(
-        refusal(set_item_label(DOC, &nth(DOC, "group", 0), "x")),
-        "a group has no label of its own"
-    );
     let gone = StatementRef {
         at: checkout.at + 1,
         kind: "divider".into(),

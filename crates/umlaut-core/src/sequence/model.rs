@@ -208,7 +208,7 @@ pub struct Note {
     pub aligned: bool,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum GroupKind {
     Alt,
@@ -219,6 +219,30 @@ pub enum GroupKind {
     Critical,
     Group,
     Partition,
+}
+
+impl std::str::FromStr for GroupKind {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        serde_json::from_value(serde_json::Value::String(s.into()))
+            .map_err(|_| format!("unknown group kind `{s}`"))
+    }
+}
+
+impl GroupKind {
+    /// The keyword that opens a group of this kind.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Self::Alt => "alt",
+            Self::Opt => "opt",
+            Self::Loop => "loop",
+            Self::Par => "par",
+            Self::Break => "break",
+            Self::Critical => "critical",
+            Self::Group => "group",
+            Self::Partition => "partition",
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -1181,20 +1205,10 @@ impl Builder {
         for (i, s) in node.children().filter(|n| n.kind() == SECTION).enumerate() {
             let head: Vec<_> = tokens(&s).take_while(|t| t.kind() != NEWLINE).collect();
             if i == 0 {
-                kind = match head
-                    .first()
-                    .map(|t| t.text().to_ascii_lowercase())
-                    .as_deref()
-                {
-                    Some("alt") => GroupKind::Alt,
-                    Some("opt") => GroupKind::Opt,
-                    Some("loop") => GroupKind::Loop,
-                    Some("par") => GroupKind::Par,
-                    Some("break") => GroupKind::Break,
-                    Some("critical") => GroupKind::Critical,
-                    Some("partition") => GroupKind::Partition,
-                    _ => GroupKind::Group,
-                };
+                let keyword = head.first().map(|t| t.text().to_ascii_lowercase());
+                kind = keyword
+                    .and_then(|k| k.parse().ok())
+                    .unwrap_or(GroupKind::Group);
             }
             let start = s.text_range().start();
             let end = head

@@ -13,12 +13,11 @@ use std::ops::Range as Span;
 use serde::Serialize;
 
 use super::edit::{end, err, keeps, listed, message_entry, read, same, shape, start, written};
-use super::items::{Slot, aligned, block_end, entries, holder, index, place};
+use super::items::{Slot, aligned, block_end, blocks, entries, holder, own_lines, place};
 use super::messages::{head_text, message};
 use super::model::{End, Item, Message, Participant, SeqHead, StatementRef};
 use crate::edit::{Cause, EditError, TextEdit};
 use crate::model::Range;
-use crate::refactor::whole_lines;
 
 /// The edit that moves blocks, and where each moved statement (every item they are or hold,
 /// and every note on a message, in text order) starts: in the text, then in the edited text.
@@ -150,16 +149,12 @@ pub fn move_blocks(
     slot: &Slot,
 ) -> Result<BlockMove, EditError> {
     let ctx = read(src)?;
-    let Some((list, i)) = holder(&ctx.model.items, first) else {
-        return err(format!("the {} is no longer there", first.kind));
-    };
-    super::edit::statement(&ctx.model, last)?;
-    let Some(j) = index(list, last) else {
-        return err(
-            "the rows to move are in different groups: select rows of one section, or the group around them",
-        );
-    };
-    let (i, j) = (i.min(j), i.max(j));
+    let (list, i, j) = blocks(
+        &ctx.model,
+        first,
+        last,
+        "the rows to move are in different groups: select rows of one section, or the group around them",
+    )?;
     if aligned(list.get(i)) {
         return err("a `/ note` stays beside the note above it: move that note");
     }
@@ -169,10 +164,9 @@ pub fn move_blocks(
         start: head.range().start,
         end: tail.range().end,
     };
-    let range = whole_lines(src, lines);
-    if range == lines {
+    let Some(range) = own_lines(src, lines) else {
         return err("the rows share a line with another statement: move them in the source");
-    }
+    };
 
     let outline = shape(&ctx.model, &same, None);
     let Span { start: e0, end: e1 } = entries(&outline, head, tail);

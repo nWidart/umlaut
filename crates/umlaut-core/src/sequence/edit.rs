@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::model::{
-    self, End, Item, Message, Note, Participant, ParticipantKind, SequenceModel, StatementRef,
-    naming, order_tokens,
+    self, End, GroupKind, Item, Message, Note, Participant, ParticipantKind, SequenceModel,
+    StatementRef, naming, order_tokens,
 };
 use super::parser::{self, is_name_char};
 use crate::diagram::DiagramKind;
@@ -310,6 +310,15 @@ pub(super) fn labelled_entry(kind: &str, label: Option<&str>) -> String {
     format!("{kind} {label:?}")
 }
 
+/// The line in the outline of the head of a group's section `i`: the group's own (`alt label`),
+/// then an `else`.
+pub(super) fn section_entry(i: usize, kind: GroupKind, label: Option<&str>) -> String {
+    match i {
+        0 => format!("group {kind:?} {label:?}"),
+        _ => format!("else {label:?}"),
+    }
+}
+
 /// What the body says, statement by statement, with participants named through `rename` and
 /// without what only concerns `drop`: an edit must leave it as it was, but for what it means to
 /// change.
@@ -350,14 +359,11 @@ pub(super) fn shape(
                 }
                 Item::Note(_) | Item::Ref { .. } | Item::Lifecycle { .. } => {}
                 Item::Group(g) => {
-                    push(format!("group {:?}", g.kind));
                     for (i, s) in g.sections.iter().enumerate() {
-                        if i > 0 {
-                            out.push(Entry {
-                                at: s.head_range.start,
-                                text: "else".into(),
-                            });
-                        }
+                        out.push(Entry {
+                            at: s.head_range.start,
+                            text: section_entry(i, g.kind, s.label.as_deref()),
+                        });
                         walk(&s.items, out, rename, drop);
                     }
                     out.push(Entry {

@@ -2,6 +2,7 @@
 //! canvas edits of their participants and messages.
 
 pub mod edit;
+pub mod groups;
 pub mod items;
 pub mod messages;
 pub mod model;
@@ -14,6 +15,9 @@ pub use edit::{
     delete_participant, move_participant, participant_collateral, remove_participant_orders,
     rename_participant, set_participant_alias, set_participant_color, set_participant_kind,
     set_participant_order, set_participant_stereotypes, statement,
+};
+pub use groups::{
+    add_else, remove_else, set_group_kind, set_section_label, unwrap_group, wrap_blocks,
 };
 pub use items::{ItemEdit, ItemSpec, Slot, add_item, delete_item, set_item_label};
 pub use messages::{MessageSpec, add_reply, set_autonumber, update_message};
