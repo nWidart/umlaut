@@ -92,9 +92,9 @@ export interface AppCommands extends Interaction {
   /** Shows the timeline of versions over the canvas, to compare them there; with `pin`, that
    *  version (by id) compared with the one before it. */
   compareVersions(pin?: string): void;
-  /** Declares a participant of a sequence diagram, last in the order, and opens the name field
-   *  on its head. */
-  newParticipant(kind: ParticipantKind): void;
+  /** Declares a participant of a sequence diagram right before participant `before` in the order
+   *  (by default last), and opens the name field on its head. */
+  newParticipant(kind: ParticipantKind, before?: string | null): void;
   /** Selects a participant of the sequence canvas, and its text in the source. */
   selectParticipant(id: string): void;
   /** Opens the name field on a participant's head. */
@@ -393,6 +393,19 @@ const participantMoveActions = SIDES.map(([side, step, key]): Action => ({
   run: (c) => c.app.moveParticipant(c.participant!.id, placeOf(c) + step),
 }));
 
+// A new participant goes before (Alt+Shift+←) or after (Alt+Shift+→) the selected one.
+const participantInsertActions = SIDES.map(([, step, key]): Action => {
+  const where = step < 0 ? 'before' : 'after';
+  return {
+    id: `participant.insert.${where}`,
+    group: 'Participant',
+    label: `Insert participant ${where}`,
+    keys: [`Alt+Shift+${key}`],
+    enabled: (c) => placeOf(c) >= 0,
+    run: (c) => c.app.newParticipant('participant', c.sequence!.participants[placeOf(c) + (step < 0 ? 0 : 1)]?.id ?? null),
+  };
+});
+
 // ←/→ go from participant to participant, ↓ down into the rows (↑ from the first row comes back).
 const participantGoActions: Action[] = [
   ...SIDES.map(([side, step, key]): Action => ({
@@ -562,6 +575,7 @@ export const ACTIONS: ActionSource[] = [
     run: (c) => c.app.renameParticipant(c.participant!.id),
   },
   ...participantMoveActions,
+  ...participantInsertActions,
   ...participantGoActions,
   {
     id: 'participant.declare', group: 'Participant', label: 'Declare',
@@ -827,9 +841,9 @@ export function matchesKey(e: KeyboardEvent, key: string): boolean {
   const k = parts.pop()!;
   const mod = parts.includes('Mod'), shift = parts.includes('Shift');
   if ((e.metaKey || e.ctrlKey) !== mod || e.altKey !== parts.includes('Alt')) return false;
-  // Shifted digits and punctuation are told apart by e.key itself; letters by the Shift key (e.key
-  // is compared lowercased, so Caps Lock does not matter).
-  if ((mod || /^[a-z]$/i.test(k)) && e.shiftKey !== shift) return false;
+  // Shifted digits and punctuation are told apart by e.key itself; letters and named keys (Enter,
+  // ArrowLeft) by the Shift key (e.key is compared lowercased, so Caps Lock does not matter).
+  if ((mod || k.length > 1 || /^[a-z]$/i.test(k)) && e.shiftKey !== shift) return false;
   return e.key?.toLowerCase() === k.toLowerCase(); // autofill sends keydowns without a key
 }
 
@@ -902,6 +916,9 @@ export const MENUS = {
     { label: 'Kind', items: PARTICIPANT_KIND_MENU },
     'participant.move.left',
     'participant.move.right',
+    '-',
+    'participant.insert.before',
+    'participant.insert.after',
     '-',
     'participant.showInSource',
     '-',

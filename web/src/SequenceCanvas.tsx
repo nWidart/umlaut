@@ -11,6 +11,7 @@ import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, 
 import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
 import { flatItems } from './anchors';
+import type { Rect } from './geometry';
 import { FitIcon } from './icons';
 import { InlineName, NamingContext, useNaming, type Naming } from './InlineName';
 import { MessageBar } from './MessageBar';
@@ -38,8 +39,8 @@ export interface SequenceHandlers {
   rename(participant: string): void;
   /** A participant dropped at place `to` of the order. */
   move(participant: string, to: number): void;
-  /** The `+` at the end of the strip. */
-  add(): void;
+  /** The `+` at the end of the strip (`before` null), or one in the gap before a participant. */
+  add(before: string | null): void;
   kindMenu(participant: string, x: number, y: number): void;
   /** A right-click: on a participant's head, on an item of the body, else on the canvas. */
   menu(target: { participant: string } | { item: string } | null, x: number, y: number): void;
@@ -103,6 +104,17 @@ interface Props {
 const PAD = 16;
 /** The `+` after the last participant: its radius and how far it is from the box. */
 const ADD = { r: 10, gap: 12 };
+/** The `+` in the gap before a participant's head: its radius, and how far from the heads either
+ *  side it answers to the pointer (a selected head's ring is drawn past its box). */
+const GAP_ADD = { r: 7, inset: 5 };
+/** How far left of the first head, or right of the last, a place in the strip is drawn. */
+const STRIP_END = 12;
+
+/** The path of a `+` at (x, y), each arm `arm` long. */
+const plus = (x: number, y: number, arm: number) => `M${x - arm},${y}h${2 * arm}M${x},${y - arm}v${2 * arm}`;
+/** The middle of the gap between two heads of the strip, or beside the one there is. */
+const between = (before: Rect | undefined, after: Rect | undefined) =>
+  before && after ? (before.x + before.width + after.x) / 2 : before ? before.x + before.width + STRIP_END : after!.x - STRIP_END;
 /** The class canvas' range. */
 const MIN_ZOOM = 0.1, MAX_ZOOM = 2;
 /** How far (screen px) a press moves before it pans the canvas or drags a participant. */
@@ -508,7 +520,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const row = layout.rows.find((r) => r.key === data?.seqItem);
     // A frame's head line or one of its `else` lines.
     if (row) handlers.pick(row.type === 'group' ? row.group.sections[Number(data!.section ?? 0)].headRange : row.range, { item: row.key }, e.shiftKey);
-    else if (!target.closest('.seq-add')) handlers.pick(null);
+    else if (!target.closest('.seq-add, .seq-gap')) handlers.pick(null);
   };
 
   // Tabbing onto a head selects its participant, as a click does.
@@ -593,15 +605,34 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
     e.stopPropagation(); // not the selected participant's Enter
-    handlers.add();
+    handlers.add(null);
+  };
+
+  /** The `+` in the gap before each head of the strip, shown under the pointer: a click inserts
+   *  a participant there. The keyboard does it with Alt+Shift+←/→ from a head (actions.ts). */
+  const gaps = () => {
+    const heads = columns.filter((c) => !c.created);
+    return heads.map((c, i) => {
+      const prev = heads[i - 1]?.head, x = between(prev, c.head), y = strip.y + strip.height / 2;
+      const w = (prev ? c.head.x - prev.x - prev.width : 2 * STRIP_END) - 2 * GAP_ADD.inset;
+      const label = `Insert participant before ${c.p.label}`;
+      return (
+        <g key={c.p.id} className="seq-gap" role="button" aria-label={label} onClick={() => { if (!dragged.current) handlers.add(c.p.id); }}>
+          <title>{label}</title>
+          <rect className="seq-gap-hit" x={x - w / 2} y={strip.y - 4} width={w} height={strip.height + 8} />
+          <rect className="seq-gap-line" x={x - 0.75} y={strip.y} width={1.5} height={strip.height} rx={0.75} />
+          <circle cx={x} cy={y} r={GAP_ADD.r} />
+          <path d={plus(x, y, 3)} />
+        </g>
+      );
+    });
   };
 
   /** Where the dragged head would drop: between the heads either side of the place. */
   const dropBar = (d: Drag) => {
     if (d.to === d.from) return null;
     const others = columns.filter((c) => c.p.id !== d.id);
-    const before = others[d.to - 1]?.head, after = others[d.to]?.head;
-    const x = before && after ? (before.x + before.width + after.x) / 2 : before ? before.x + before.width + 8 : after.x - 8;
+    const x = between(others[d.to - 1]?.head, others[d.to]?.head);
     return <rect className="seq-drop" x={x - 1.5} y={strip.y - 4} width={3} height={strip.height + 8} rx={1.5} />;
   };
 
@@ -667,7 +698,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           <line x1={from.x} x2={tip - 5} y1={y} y2={y} {...line} />
           {arrowHead('filled', tip, y, 1, accent)}
           <circle className="seq-new" cx={add.x} cy={y} r={ADD.r} />
-          <path className="seq-new" d={`M${add.x - 4},${y}h8M${add.x},${y - 4}v8`} />
+          <path className="seq-new" d={plus(add.x, y, 4)} />
         </>
       );
     } else if (!to) {
@@ -780,11 +811,11 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
         <div className="seq-header">
           <svg width={width * zoom} height={headerHeight * zoom} viewBox={`${x0 - PAD} 0 ${width} ${headerHeight}`} aria-label="Participants">
             <SeqDrawing {...drawing} part="header" drag={drag} />
-            {drag && dropBar(drag)}
-            <g className="seq-add" role="button" tabIndex={0} aria-label="Add participant" onClick={handlers.add} onKeyDown={onAddKey}>
+            {drag ? dropBar(drag) : !gesture && gaps()}
+            <g className="seq-add" role="button" tabIndex={0} aria-label="Add participant" onClick={() => handlers.add(null)} onKeyDown={onAddKey}>
               <title>Add participant</title>
               <circle cx={add.x} cy={add.y} r={ADD.r} />
-              <path d={`M${add.x - 4},${add.y}h8M${add.x},${add.y - 4}v8`} />
+              <path d={plus(add.x, add.y, 4)} />
             </g>
           </svg>
           {nameField(named && !named.created ? named : undefined, 0)}

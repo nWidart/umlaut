@@ -263,8 +263,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   draftRef.current = draft;
   const [drafted, setDrafted] = useState<string | null>(null);
   /** The participant whose name is typed on its head (see InlineName). A new one has the kind it
-   *  was created with and the text before it was. */
-  const [seqName, setSeqName] = useState<{ id: string; fresh?: { kind: ParticipantKind; before: string } } | null>(null);
+   *  was created with, the participant it went before (null: last) and the text before it was. */
+  const [seqName, setSeqName] = useState<{ id: string; fresh?: { kind: ParticipantKind; place: string | null; before: string } } | null>(null);
   /** The message (by key) whose label is typed over it. One just drawn has the text before it
    *  was, the steps that draw it with a label, and where those put it. */
   const [seqLabel, setSeqLabel] = useState<{ key: string; fresh?: { before: string; create(label: string): Step[]; made(): number } } | null>(null);
@@ -1076,9 +1076,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       cancel: () => { if (newName) finish(newName.id); },
     };
   }, [newName, nameCreated, runEdit, selectOnly]);
-  /** Declares a participant with a default name (`Actor`, `Actor2`…), last in the order, selects
-   *  it and opens the name field on its head. */
-  const newParticipant = useCallback((kind: ParticipantKind) => {
+  /** Declares a participant with a default name (`Actor`, `Actor2`…) right before participant
+   *  `place` in the order (null: last), selects it and opens the name field on its head. */
+  const newParticipant = useCallback((kind: ParticipantKind, place: string | null = null) => {
     setMenu(null);
     const s = seqRef.current;
     if (!s) return;
@@ -1086,9 +1086,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     const before = getText();
     // Its id is the name, or the alias the core gives a name of several words.
     let id = name;
-    if (!runEdit(withId((t) => core.addParticipant(t, kind, name), (made) => { id = made; }))) return;
+    if (!runEdit(withId((t) => core.addParticipant(t, kind, name, place), (made) => { id = made; }))) return;
     setSeqPick({ participant: id });
-    setSeqName({ id, fresh: { kind, before } });
+    setSeqName({ id, fresh: { kind, place, before } });
   }, [getText, runEdit]);
 
   const renameParticipant = useCallback((id: string) => {
@@ -1310,7 +1310,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       let id = n.id;
       const got = (made: string) => { id = made; };
       const rename = [withId((t) => core.renameParticipant(t, n.id, name), got)];
-      const steps = fresh ? nameCreated(name, fresh.before, [withId((t) => core.addParticipant(t, fresh.kind, name), got)], rename) : rename;
+      const steps = fresh ? nameCreated(name, fresh.before, [withId((t) => core.addParticipant(t, fresh.kind, name, fresh.place), got)], rename) : rename;
       return steps && runEdit(steps) ? id : null;
     };
     const commit = (typed: string, final: boolean) => {
@@ -1324,11 +1324,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       id: seqName?.id ?? null,
       commit,
       cancel: () => setSeqName(null),
-      // A row of new participants is named one after the other.
+      // A row of new participants is named one after the other, each right of the one before.
       next: seqName?.fresh && ((typed) => {
-        const { kind } = seqName.fresh!;
+        const { kind, place } = seqName.fresh!;
         if (!commit(typed, false)) return false;
-        newParticipant(kind);
+        newParticipant(kind, place);
         return true;
       }),
     };
@@ -1679,7 +1679,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       draft: draftHandlers,
       rename: renameParticipant,
       move: moveParticipant,
-      add: () => newParticipant('participant'),
+      add: (before) => newParticipant('participant', before),
       kindMenu: (id, x, y) => {
         const c = target(id, false);
         if (c) setMenu({ x, y, title: 'Kind', items: buildMenu(MENUS.participantKind, c) });

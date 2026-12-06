@@ -145,10 +145,10 @@ export interface ParticipantEdit {
   id: string;
 }
 
-/** Declares a participant of a sequence diagram, last in the order. A name of several words is
- *  its label, with a one-word alias for messages to use. */
-export const addParticipant = (text: string, kind: ParticipantKind, name: string): ParticipantEdit =>
-  JSON.parse(wasm.add_participant(text, kind, name));
+/** Declares a participant of a sequence diagram right before participant `before` in the order,
+ *  else last. A name of several words is its label, with a one-word alias for messages to use. */
+export const addParticipant = (text: string, kind: ParticipantKind, name: string, before: string | null = null): ParticipantEdit =>
+  JSON.parse(wasm.add_participant(text, kind, name, before));
 
 /** Renames every mention; a participant with an alias gets a new label only. */
 export const renameParticipant = (text: string, id: string, name: string): ParticipantEdit =>

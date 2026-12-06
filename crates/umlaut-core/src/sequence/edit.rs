@@ -663,13 +663,14 @@ impl<'a> Ctx<'a> {
 
     /// Declares participants so that the text first names them in the order `desired`: those
     /// that only messages name are pinned with a declaration under the last one (or above the
-    /// body), as far down the order as needed. `moved` is taken out of its place and put where
-    /// `desired` has it; `through` is pinned whatever the order; `lines` gives the declaration to
-    /// write for a participant instead of a plain one.
+    /// body), as far down the order as needed. `placing` is taken out of its place (a new one has
+    /// none) and put where `desired` has it, joining a box between two of its members; `through`
+    /// is pinned whatever the order; `lines` gives the declaration to write for a participant
+    /// instead of a plain one.
     fn arrange(
         &self,
         desired: &[String],
-        moved: Option<&str>,
+        placing: Option<&str>,
         through: Option<&str>,
         lines: &HashMap<String, String>,
     ) -> Result<Vec<TextEdit>, EditError> {
@@ -685,11 +686,11 @@ impl<'a> Ctx<'a> {
             }
         }
         let placed = |id: &str| zone.iter().find(|d| d.id == id).copied();
-        // Those that stay where they are: all but the moved one.
+        // Those that stay where they are: all but the placing one.
         let staying: Vec<&Decl> = zone
             .iter()
             .copied()
-            .filter(|d| Some(d.id.as_str()) != moved)
+            .filter(|d| Some(d.id.as_str()) != placing)
             .collect();
         let stays = |id: &str| staying.iter().find(|d| d.id == id).copied();
 
@@ -718,7 +719,7 @@ impl<'a> Ctx<'a> {
             if stays(id).is_some() {
                 continue;
             }
-            let is_moved = Some(id.as_str()) == moved;
+            let is_placing = Some(id.as_str()) == placing;
             // Its own declaration moves: the one that places it, or one below the body.
             let own = decls
                 .iter()
@@ -737,14 +738,14 @@ impl<'a> Ctx<'a> {
             let beside = |j: Option<usize>| stays(head.get(j?)?);
             let (prev, next) = (beside(i.checked_sub(1)), beside(Some(i + 1)));
             let in_box = |d: Option<&Decl>| d.and_then(|d| d.boxed.clone());
-            let own_box = in_box(own).filter(|_| is_moved);
-            // A moved participant stays in its box beside a neighbour of that box, and joins a
+            let own_box = in_box(own).filter(|_| is_placing);
+            // A placing participant stays in its box beside a neighbour of that box, and joins a
             // box between two of its members.
             let (at, indent) = match (prev, next) {
                 (Some(p), _) if own_box.is_some() && in_box(Some(p)) == own_box => after(&p.node),
                 (_, Some(n)) if own_box.is_some() && in_box(Some(n)) == own_box => before(&n.node),
                 (Some(p), Some(n))
-                    if is_moved
+                    if is_placing
                         && in_box(Some(p)).is_some()
                         && in_box(Some(p)) == in_box(Some(n)) =>
                 {
@@ -810,13 +811,20 @@ fn taken(id: &str) -> EditError {
     EditError::because(message, Cause::Taken { id: id.to_string() })
 }
 
-/// Declares a participant of `kind` named `name`, last in the order: under the last declaration,
-/// else above the body. A name of several words is its label, with a one-word name for messages
-/// to use: `participant "Order service" as OrderService`.
+/// Declares a participant of `kind` named `name`, right before participant `before` in the order,
+/// else last. A name of several words is its label, with a one-word name for messages to use:
+/// `participant "Order service" as OrderService`.
+///
+/// The declaration goes where the text then first names it in that place: above the declaration
+/// of `before`, else under the last declaration (or above the body); the participants before it
+/// that only messages name are declared too. Between two members of a box it joins the box. Where
+/// an `order` sorts the participants, it takes the `order` of the one it goes before (last: of the
+/// last one), so that it shows there.
 pub fn add_participant(
     src: &str,
     kind: ParticipantKind,
     name: &str,
+    before: Option<&str>,
 ) -> Result<ParticipantEdit, EditError> {
     let ctx = read(src)?;
     let name = checked(name)?;
@@ -828,20 +836,34 @@ pub fn add_participant(
     if ctx.model.participant(&id).is_some() {
         return Err(taken(&id));
     }
-    let mut desired = ctx.order();
-    desired.push(id.clone());
-    let lines = HashMap::from([(id.clone(), declaration(kind, name, &id))]);
-    let edits = ctx.arrange(&desired, None, None, &lines)?;
-    // It is the last of those without an `order`: before the ones a positive `order` puts after.
     let all = &ctx.model.participants;
-    let at = all.iter().position(|p| p.order.unwrap_or(0) > 0);
+    // Its place in the order they show in; it takes the `order` of the one there, else the last.
+    let place = match before {
+        Some(x) => {
+            ctx.participant(x)?;
+            all.iter().position(|p| p.id == x).unwrap_or(all.len())
+        }
+        None => all.len(),
+    };
+    let peer = all.get(place).or(all.last());
+    let mut line = declaration(kind, name, &id);
+    if let Some(n) = peer.and_then(|p| p.order).filter(|&n| n != 0) {
+        line.push_str(&format!(" order {n}"));
+    }
+    let mut desired = ctx.order();
+    let named = before.and_then(|x| desired.iter().position(|d| d == x));
+    desired.insert(named.unwrap_or(desired.len()), id.clone());
+    let lines = HashMap::from([(id.clone(), line)]);
+    // Between two members of a box, it joins the box.
+    let edits = ctx.arrange(&desired, Some(&id), None, &lines)?;
     let mut expect: Vec<Listed> = all.iter().map(listed).collect();
-    expect.insert(
-        at.unwrap_or(all.len()),
-        (id.clone(), name.to_string(), kind),
-    );
-    holds(&ctx, &ctx.edited(&edits), &expect, &same, None)
-        .map_err(|_| EditError::new(format!("`{name}` cannot be a participant's name here")))?;
+    expect.insert(place, (id.clone(), name.to_string(), kind));
+    holds(&ctx, &ctx.edited(&edits), &expect, &same, None).map_err(|_| {
+        EditError::new(match before {
+            Some(x) => format!("`{name}` cannot go before `{x}` here: add it in the source"),
+            None => format!("`{name}` cannot be a participant's name here"),
+        })
+    })?;
     Ok(ParticipantEdit { edits, id })
 }
 
