@@ -49,13 +49,14 @@ export const CHANGE: Partial<Record<DiffStatus, { color: string; band: string; g
   removed: { color: 'danger-text', band: 'removed-band', glyph: '−' },
   changed: { color: 'warning-text', band: 'changed-band', glyph: '~' },
 };
-/** A change's glyph in a badge centred on (x, y). */
-export function changeBadge(t: Tokens, c: NonNullable<(typeof CHANGE)[DiffStatus]>, x: number, y: number) {
+/** A change's glyph in a badge `size` wide centred on (x, y). */
+export function changeBadge(t: Tokens, c: NonNullable<(typeof CHANGE)[DiffStatus]>, x: number, y: number, size = 18) {
+  const h = size / 2, font = Math.round(size * 0.72);
   return (
     <g className="change-badge" aria-hidden="true">
-      <rect x={x - 9} y={y - 9} width={18} height={18} rx={5} {...fill(t('bg-canvas'))} />
-      <rect x={x - 9} y={y - 9} width={18} height={18} rx={5} {...fill(t(c.band))} {...stroke(t(c.color), 0.6)} />
-      <text x={x} y={baseline(y, 13)} textAnchor="middle" {...sansFont(t)(13, 700)} fill={t(c.color)}>{c.glyph}</text>
+      <rect x={x - h} y={y - h} width={size} height={size} rx={size * 0.28} {...fill(t('bg-canvas'))} />
+      <rect x={x - h} y={y - h} width={size} height={size} rx={size * 0.28} {...fill(t(c.band))} {...stroke(t(c.color), 0.6)} />
+      <text x={x} y={baseline(y, font)} textAnchor="middle" {...sansFont(t)(font, 700)} fill={t(c.color)}>{c.glyph}</text>
     </g>
   );
 }

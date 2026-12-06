@@ -4,7 +4,8 @@
 import * as core from './core';
 import type { ChangeTarget } from './changes';
 import { changesOf as classChanges, classScene, mergeClass, type ClassMarks } from './classCompare';
-import type { ClassScene } from './exportImage';
+import { sceneView, type ClassScene } from './exportImage';
+import type { Rect } from './geometry';
 import type { Versions } from './host';
 import type { Version } from './library';
 import type { Diff, Model } from './model';
@@ -35,21 +36,25 @@ export interface Pair {
 /** The after side as drawn on the canvas of its diagram type. */
 export type Drawing =
   | { diagram: 'sequence'; layout: SeqLayout; marks: SeqMarks | null }
-  | { diagram: 'class'; scene: ClassScene; marks: ClassMarks | null };
+  | { diagram: 'class'; scene: ClassScene; marks: ClassMarks | null; view: Rect };
 
 export interface Comparison {
   /** Null for the first version, which has nothing before it. */
   diff: Diff | null;
   /** The after side, drawn plainly. */
   plain: Drawing;
-  /** Both sides in one, the changes marked; null when the canvas of the after side marks none. */
+  /** Both sides in one, the changes marked; null when nothing changed or the canvas of the after
+   *  side marks no change. Drawn in the same view as `plain`, so switching between them holds still. */
   marked: Drawing | null;
   /** The changes marked on `marked`, in the order they are drawn. */
   changes: ChangeTarget[];
 }
 
-const drawing = async (model: Model): Promise<Drawing> =>
-  model.diagram === 'sequence' ? { diagram: 'sequence', layout: layoutSequence(model), marks: null } : { diagram: 'class', scene: await classScene(model), marks: null };
+async function drawing(model: Model): Promise<Drawing> {
+  if (model.diagram === 'sequence') return { diagram: 'sequence', layout: layoutSequence(model), marks: null };
+  const scene = await classScene(model);
+  return { diagram: 'class', scene, marks: null, view: sceneView(scene) };
+}
 
 /** Memoises `make` by key; a failure is not kept, so the next call tries again. */
 function memo<T>(make: (key: string) => Promise<T>) {
@@ -83,13 +88,20 @@ export function comparer(versions: Versions, current: string) {
     const [bm, am] = [core.parse(before, kind), core.parse(after, kind)];
     if (diff.diagram === 'class' && bm.diagram === 'class' && am.diagram === 'class') {
       const { plain, marked, marks } = await mergeClass(bm, am, diff);
-      return { diff, plain: { diagram: 'class' as const, scene: plain, marks: null }, marked: { diagram: 'class' as const, scene: marked, marks }, changes: classChanges(marked, marks) };
+      const changes = classChanges(marked, marks);
+      // One view for both, around everything either draws.
+      const view = sceneView(marked, marks);
+      return {
+        diff, plain: { diagram: 'class' as const, scene: plain, marks: null, view },
+        marked: changes.length ? { diagram: 'class' as const, scene: marked, marks, view } : null, changes,
+      };
     }
     const plain = await drawing(am);
     if (diff.diagram !== 'sequence' || bm.diagram !== 'sequence' || am.diagram !== 'sequence') return { diff, plain, marked: null, changes: [] };
     const { model, marks } = mergeSequence(bm, am, diff);
     const layout = layoutSequence(model);
-    return { diff, plain, marked: { diagram: 'sequence' as const, layout, marks }, changes: changesOf(layout, marks) };
+    const changes = changesOf(layout, marks);
+    return { diff, plain, marked: changes.length ? { diagram: 'sequence' as const, layout, marks } : null, changes };
   });
   return {
     /** A stop's text. */
