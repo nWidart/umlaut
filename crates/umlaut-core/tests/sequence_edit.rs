@@ -90,19 +90,22 @@ fn changed(before: &str, after: &str) -> (Vec<String>, Vec<String>) {
 
 #[test]
 fn add_declares_under_the_last_declaration_with_its_indent() {
-    let add = add_participant(SHOP, ParticipantKind::Control, "Billing").unwrap();
+    let add = add_participant(SHOP, ParticipantKind::Control, "Billing", None).unwrap();
     assert_eq!(add.id, "Billing");
     let text = apply(SHOP, &add.edits);
+    // Last: after `Orders`, which its `order 5` shows last, by the same `order`.
     assert_eq!(
         changed(SHOP, &text),
-        (vec!["control Billing".to_string()], vec![])
+        (vec!["control Billing order 5".to_string()], vec![])
     );
-    assert!(text.contains("queue Events as \"Event bus\"\ncontrol Billing\n\nAlice -> Bob"));
-    assert_eq!(ids(&text), ["Alice", "Bob", "Events", "Billing", "Orders"]);
+    assert!(
+        text.contains("queue Events as \"Event bus\"\ncontrol Billing order 5\n\nAlice -> Bob")
+    );
+    assert_eq!(ids(&text), ["Alice", "Bob", "Events", "Orders", "Billing"]);
 
     // Under an indented declaration, with the same indent.
     let indented = "@startuml\n  actor Alice\n  Alice -> Alice\n@enduml\n";
-    let add = add_participant(indented, ParticipantKind::Queue, "Jobs").unwrap();
+    let add = add_participant(indented, ParticipantKind::Queue, "Jobs", None).unwrap();
     assert_eq!(
         apply(indented, &add.edits),
         "@startuml\n  actor Alice\n  queue Jobs\n  Alice -> Alice\n@enduml\n"
@@ -111,20 +114,21 @@ fn add_declares_under_the_last_declaration_with_its_indent() {
 
 #[test]
 fn add_gives_a_name_of_several_words_an_alias() {
-    let add = add_participant(SHOP, ParticipantKind::Participant, "Order service").unwrap();
+    let add = add_participant(SHOP, ParticipantKind::Participant, "Order service", None).unwrap();
     assert_eq!(add.id, "OrderService");
     let text = apply(SHOP, &add.edits);
-    assert!(text.contains("\nparticipant \"Order service\" as OrderService\n"));
+    assert!(text.contains("\nparticipant \"Order service\" as OrderService order 5\n"));
     assert!(participants(&text).contains(&"OrderService=Order service:participant".to_string()));
 
     // The alias is free: a second one of the same label gets a number.
-    let again = add_participant(&text, ParticipantKind::Participant, "Order service").unwrap();
+    let again =
+        add_participant(&text, ParticipantKind::Participant, "Order service", None).unwrap();
     assert_eq!(again.id, "OrderService2");
 }
 
 #[test]
 fn add_pins_the_participants_messages_name_so_the_new_one_is_last() {
-    let add = add_participant(IMPLICIT, ParticipantKind::Actor, "Eve").unwrap();
+    let add = add_participant(IMPLICIT, ParticipantKind::Actor, "Eve", None).unwrap();
     let text = apply(IMPLICIT, &add.edits);
     assert_eq!(
         text,
@@ -135,7 +139,7 @@ fn add_pins_the_participants_messages_name_so_the_new_one_is_last() {
 
     // Only those named under the declarations need a pin.
     let mixed = "@startuml\nparticipant Alice\nAlice -> Bob\n@enduml\n";
-    let add = add_participant(mixed, ParticipantKind::Actor, "Eve").unwrap();
+    let add = add_participant(mixed, ParticipantKind::Actor, "Eve", None).unwrap();
     assert_eq!(
         apply(mixed, &add.edits),
         "@startuml\nparticipant Alice\nparticipant Bob\nactor Eve\nAlice -> Bob\n@enduml\n"
@@ -143,18 +147,121 @@ fn add_pins_the_participants_messages_name_so_the_new_one_is_last() {
 }
 
 #[test]
+fn add_before_a_participant_declares_it_above_that_ones_declaration() {
+    let add = |src: &str, before: &str| {
+        let added = add_participant(src, ParticipantKind::Actor, "Eve", Some(before));
+        apply(src, &added.unwrap().edits)
+    };
+    // Above `queue Events`, out of the box before it; the comments and the rest stay.
+    let text = add(SHOP, "Events");
+    assert_eq!(
+        changed(SHOP, &text),
+        (vec!["actor Eve".to_string()], vec![])
+    );
+    assert!(text.contains("end box\nactor Eve\nqueue Events"));
+    assert_eq!(ids(&text), ["Alice", "Bob", "Eve", "Events", "Orders"]);
+    // Before the first one: first.
+    let text = add(SHOP, "Alice");
+    assert!(text.contains("title Shop\n\nactor Eve\nactor Alice\n"));
+    assert_eq!(ids(&text)[0], "Eve");
+
+    // Undeclared: those before it are declared too, so it shows there.
+    let text = add(IMPLICIT, "Carol");
+    assert_eq!(
+        text,
+        "@startuml\nparticipant Alice\nparticipant Bob\nactor Eve\n\n\
+         Alice -> Bob : hi\nBob -> Carol : hello\nCarol -> Dave : hey\n@enduml\n"
+    );
+    assert_eq!(ids(&text), ["Alice", "Bob", "Eve", "Carol", "Dave"]);
+    assert!(add(IMPLICIT, "Alice").starts_with("@startuml\nactor Eve\n\nAlice -> Bob"));
+    // A declared one before undeclared ones stays where it is.
+    let mixed = "@startuml\nparticipant Carol\nAlice -> Bob\nBob -> Carol\n@enduml\n";
+    let text = add(mixed, "Bob");
+    assert!(
+        text.starts_with(
+            "@startuml\nparticipant Carol\nparticipant Alice\nactor Eve\nAlice -> Bob"
+        )
+    );
+    assert_eq!(ids(&text), ["Carol", "Alice", "Eve", "Bob"]);
+
+    let gone = add_participant(SHOP, ParticipantKind::Actor, "Eve", Some("Zed"));
+    assert_eq!(refusal(gone), "the participant `Zed` is no longer there");
+}
+
+#[test]
+fn add_between_two_members_of_a_box_joins_it() {
+    let boxed = "\
+@startuml
+actor Alice
+box \"Back\"
+  participant Bob
+  ' the store
+  database Store
+end box
+Alice -> Bob
+@enduml
+";
+    let add = |before: &str| {
+        let added = add_participant(boxed, ParticipantKind::Queue, "Jobs", Some(before));
+        apply(boxed, &added.unwrap().edits)
+    };
+    let text = add("Store");
+    assert!(text.contains("  participant Bob\n  ' the store\n  queue Jobs\n  database Store\n"));
+    assert_eq!(ids(&text), ["Alice", "Bob", "Jobs", "Store"]);
+    let model = sequence::analyze(&text);
+    assert_eq!(model.participant("Jobs").unwrap().in_box, Some(0));
+    // Before the first member: out of the box.
+    let text = add("Bob");
+    assert!(text.contains("actor Alice\nqueue Jobs\nbox \"Back\""));
+    assert_eq!(
+        sequence::analyze(&text).participant("Jobs").unwrap().in_box,
+        None
+    );
+}
+
+#[test]
+fn add_takes_the_order_of_the_one_it_goes_before() {
+    let ordered = "\
+@startuml
+participant A order -1
+participant B
+participant C order 2
+A -> C
+@enduml
+";
+    let add = |before: Option<&str>| {
+        let added = add_participant(ordered, ParticipantKind::Participant, "N", before);
+        let text = apply(ordered, &added.unwrap().edits);
+        let (new, gone) = changed(ordered, &text);
+        assert!(gone.is_empty());
+        (new.concat(), ids(&text))
+    };
+    let cases = [
+        (Some("A"), "participant N order -1", ["N", "A", "B", "C"]),
+        (Some("B"), "participant N", ["A", "N", "B", "C"]),
+        (Some("C"), "participant N order 2", ["A", "B", "N", "C"]),
+        (None, "participant N order 2", ["A", "B", "C", "N"]),
+    ];
+    for (before, line, order) in cases {
+        let (written, ids) = add(before);
+        assert_eq!(
+            (written.as_str(), ids),
+            (line, order.map(String::from).to_vec())
+        );
+    }
+}
+
+#[test]
 fn add_refuses_a_taken_name_a_keyword_and_an_empty_name() {
-    let taken = add_participant(SHOP, ParticipantKind::Actor, "Bob").unwrap_err();
+    let taken = add_participant(SHOP, ParticipantKind::Actor, "Bob", None).unwrap_err();
     assert_eq!(taken.message, "a participant named `Bob` is already there");
     assert_eq!(taken.cause, Some(Cause::Taken { id: "Bob".into() }));
+    let refused =
+        |src: &str, name: &str| refusal(add_participant(src, ParticipantKind::Actor, name, None));
     // An alias counts: messages name `Orders`.
-    assert!(refusal(add_participant(SHOP, ParticipantKind::Actor, "Orders")).contains("Orders"));
-    assert_eq!(
-        refusal(add_participant(SHOP, ParticipantKind::Actor, "  ")),
-        "a participant needs a name"
-    );
-    let class = "@startuml\nclass A\n@enduml\n";
-    assert!(refusal(add_participant(class, ParticipantKind::Actor, "B")).contains("class diagram"));
+    assert!(refused(SHOP, "Orders").contains("Orders"));
+    assert_eq!(refused(SHOP, "  "), "a participant needs a name");
+    assert!(refused("@startuml\nclass A\n@enduml\n", "B").contains("class diagram"));
 }
 
 #[test]

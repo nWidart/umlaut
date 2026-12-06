@@ -390,14 +390,18 @@ fn participant_edit_json(
     Ok(id_edit_json(src, r.edits, &r.id))
 }
 
-/// Declares a participant of a sequence diagram, last in the order. Returns `{ edits, id }`,
-/// `id` the name messages use for it.
+/// Declares a participant of a sequence diagram right before participant `before` in the order,
+/// else last. Returns `{ edits, id }`, `id` the name messages use for it.
 #[wasm_bindgen]
-pub fn add_participant(src: &str, kind: &str, name: &str) -> Result<String, Refusal> {
-    participant_edit_json(
-        src,
-        umlaut_core::sequence::add_participant(src, participant_kind(kind)?, name),
-    )
+pub fn add_participant(
+    src: &str,
+    kind: &str,
+    name: &str,
+    before: Option<String>,
+) -> Result<String, Refusal> {
+    let kind = participant_kind(kind)?;
+    let added = umlaut_core::sequence::add_participant(src, kind, name, before.as_deref());
+    participant_edit_json(src, added)
 }
 
 /// Returns `{ edits, id }`: the id changes unless the participant has an alias.
