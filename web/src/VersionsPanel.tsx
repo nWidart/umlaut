@@ -106,7 +106,7 @@ export function VersionsPanel({ versions, release, onRestore, onDuplicate, onClo
           ))}
         </ul>
       )}
-      {toast && <div className="toast" role="status">{toast}</div>}
+      {toast && <div className="toast" role="status">{toast.message}</div>}
     </dialog>
   );
 }
