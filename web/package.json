@@ -15,6 +15,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@base-ui/react": "1.9.0",
     "@codemirror/commands": "6.11.2",
     "@codemirror/language": "6.13.1",
     "@codemirror/lint": "6.9.8",

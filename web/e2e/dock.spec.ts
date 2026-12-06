@@ -102,6 +102,7 @@ test('More types opens a menu of the other kinds; the pick joins the dock', asyn
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   await expect(moreMenu(page).getByRole('menuitem')).toHaveText([/Entity$/, /Annotation$/, /Record$/, /Exception$/]);
   await expect(moreMenu(page)).toContainText('for all actions');
+  await page.keyboard.press('ArrowDown');
   await expect(moreMenu(page).getByRole('menuitem', { name: 'Entity' })).toBeFocused();
 
   // Escape closes it and gives focus back; so does a click outside.
@@ -115,6 +116,7 @@ test('More types opens a menu of the other kinds; the pick joins the dock', asyn
 
   // From the keyboard: arrows move between the two columns, Enter picks.
   await trigger.click();
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowRight');
   await expect(moreMenu(page).getByRole('menuitem', { name: 'Annotation' })).toBeFocused();
   await page.keyboard.press('ArrowDown');

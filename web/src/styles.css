@@ -169,6 +169,8 @@
 }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
+/* Its own stacking context: popups portaled into #popups (ui/popups.ts) stack above all of it. */
+#root { isolation: isolate; }
 button { font: inherit; cursor: pointer; }
 
 .app { display: flex; flex-direction: column; height: 100%; }
@@ -443,18 +445,20 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .edge-tooltip .edge-sentence { width: max-content; max-width: 100%; min-width: 0; }
 .edge-toolbar-note { font-size: 11px; color: var(--text-secondary); padding: 3px 6px; }
 
-/* Context menu */
+/* Menus (ui/Menu.tsx): Base UI marks the state, [data-highlighted] for the item under the
+   pointer or keyboard, [data-popup-open] for a submenu's open trigger. */
+.ui-positioner { outline: none; }
 .ctx-menu {
-  position: fixed; z-index: 1000; min-width: 200px; max-height: 70vh; overflow: auto; padding: 4px; outline: none;
+  min-width: 200px; max-height: min(70vh, var(--available-height)); overflow: auto; padding: 4px; outline: none;
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop); font-size: 13px;
 }
 .ctx-title { font-size: 11px; font-weight: 600; color: var(--text-secondary); padding: 4px 8px 2px; }
-.ctx-item { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; background: none; padding: 5px 8px; border-radius: 5px; text-align: left; color: var(--text-primary); }
-.ctx-item.active:not(:disabled) { background: var(--accent-soft); }
-.ctx-item:disabled { color: var(--text-tertiary); cursor: default; }
-.ctx-item:disabled .kind-icon { opacity: 0.5; }
-.ctx-item.danger:not(:disabled) { color: var(--danger-text); }
-.ctx-item.danger.active:not(:disabled) { background: var(--danger-soft); }
+.ctx-item { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 8px; border-radius: 5px; color: var(--text-primary); cursor: default; outline: none; user-select: none; }
+.ctx-item:is([data-highlighted], [data-popup-open]):not([data-disabled]) { background: var(--accent-soft); }
+.ctx-item[data-disabled] { color: var(--text-tertiary); }
+.ctx-item[data-disabled] .kind-icon { opacity: 0.5; }
+.ctx-item.danger:not([data-disabled]) { color: var(--danger-text); }
+.ctx-item.danger[data-highlighted]:not([data-disabled]) { background: var(--danger-soft); }
 .ctx-check { width: 12px; flex: none; display: inline-flex; color: var(--accent); }
 .ctx-label { flex: 1; white-space: pre; }
 .ctx-hint { font-family: inherit; font-size: 11px; color: var(--text-secondary); }
@@ -983,15 +987,14 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 12px;
   box-shadow: var(--shadow-node-hover); font-size: 13px;
 }
-.dock-btn, .viewport-pill button, .dock-popover button {
+.dock-btn, .viewport-pill button {
   display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-primary);
   padding: 6px 8px; border-radius: 8px; white-space: nowrap;
 }
-.dock-btn:hover:not(:disabled), .viewport-pill button:hover:not(:disabled), .dock-popover button:hover:not(:disabled),
-.dock-popover button:focus-visible { background: var(--accent-soft); color: var(--accent); }
-.dock-btn:disabled, .viewport-pill button:disabled, .dock-popover button:disabled { opacity: 0.45; cursor: default; }
+.dock-btn:hover:not(:disabled), .viewport-pill button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
+.dock-btn:disabled, .viewport-pill button:disabled { opacity: 0.45; cursor: default; }
 .dock-btn.on, .viewport-pill button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
-.dock-btn[aria-expanded='true'] { background: var(--accent-soft); }
+.dock-btn[data-popup-open] { background: var(--accent-soft); }
 .dock-sep, .pill-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border-node); }
 /* The labelled dock is at most ~690px wide (a recent kind and "Wrap (n)" included): labels stay
    on the canvas beside a docked inspector in a 1600px window. */
@@ -1001,12 +1004,10 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 /* A count: how many elements "Wrap" takes (shown with or without the label), focus mode's steps. */
 .count-badge { min-width: 16px; padding: 0 4px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 
-.dock-more { position: relative; display: flex; }
-.dock-popover {
-  position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); padding: 6px; min-width: 280px;
-  background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 12px;
-  box-shadow: var(--shadow-pop);
-}
+.dock-popover.ctx-menu { padding: 6px; min-width: 280px; border-radius: 12px; }
+.dock-popover .ctx-item { padding: 6px 8px; border-radius: 8px; white-space: nowrap; }
+.dock-popover .ctx-item[data-highlighted]:not([data-disabled]) { color: var(--accent); }
+.dock-popover .ctx-item[data-disabled] { opacity: 0.45; color: var(--text-primary); }
 .dock-popover-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
 .dock-popover-foot {
   margin-top: 6px; padding: 6px 8px 2px; border-top: 1px solid var(--border-node);
