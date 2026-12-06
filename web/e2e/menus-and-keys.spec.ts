@@ -1,4 +1,4 @@
-import { dock, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, expectToolbarKeys, header, node, open, P, source, test, HARBOR } from './helpers';
+import { dock, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, expectToolbarKeys, header, node, open, P, source, test, HARBOR, toasts } from './helpers';
 
 test('class menu changes the kind through a submenu', async ({ page }) => {
   await open(page);
@@ -61,7 +61,7 @@ test('a refused move explains why', async ({ page }) => {
   const before = await source(page);
   // `repository` uses Vessel before `service` starts; PlantUML needs entities declared first.
   await moveViaMenu(page, `${P}.entity.Vessel`, `${P}.service`);
-  await expect(page.locator('.toast')).toContainText('declare it before its first use');
+  await expect(toasts(page)).toContainText('declare it before its first use');
   expect(await source(page)).toBe(before);
 });
 
@@ -150,7 +150,7 @@ test('⌘A selects every class, not the page; ⌘D and ⌘C ⌘V copy classes wi
   // ⌘C remembers Order; each ⌘V pastes another copy.
   await page.mouse.click(o.x, o.y);
   await page.keyboard.press('ControlOrMeta+c');
-  await expect(page.locator('.toast')).toContainText('Copied Order');
+  await expect(toasts(page)).toContainText('Copied Order');
   await page.keyboard.press('ControlOrMeta+v');
   await expectSource(page, 'class Order2 {\n');
   await page.keyboard.press('ControlOrMeta+v');

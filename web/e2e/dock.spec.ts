@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { center, dock, dockButton, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, inspector, nameField, nameNew, node, open, overlaps, P, relationKey, source, test } from './helpers';
+import { center, dock, dockButton, edgePoint, emptyCanvas, expect, expectNotInSource, expectSource, HARBOR, header, inspector, nameField, nameNew, node, open, overlaps, P, relationKey, source, test, toasts } from './helpers';
 
 const AB = '@startuml\nclass A\nclass B\nA --> B\n@enduml\n';
 
@@ -37,7 +37,7 @@ test('the dock’s kind buttons create each kind at once, named on the node; one
   await dockButton(page, 'Class').click();
   await nameField(page).fill('A');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.toast')).toContainText('`A` already exists');
+  await expect(toasts(page)).toContainText('`A` already exists');
   await expect(nameField(page)).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(nameField(page)).toHaveCount(0);
@@ -194,14 +194,18 @@ test('the dock’s Package creates an empty package, or wraps the selection', as
   await expect(inspector(page).getByRole('heading')).toHaveText('newpackage2');
 });
 
-test('Package and P explain why a selection with only-referenced classes is not wrapped', async ({ page }) => {
+test('Package and P explain why a selection with only-referenced classes is not wrapped, in a toast 8px above the hint pill, centred on the dock', async ({ page }) => {
   // B is only referenced, so it cannot move into a package.
   await open(page, '@startuml\nclass A\nA --> B\n@enduml\n');
   await select(page, 'A');
   await select(page, 'B', ['ControlOrMeta']);
-  const toast = page.locator('.toast');
+  const toast = toasts(page);
   await page.keyboard.press('p');
   await expect(toast).toHaveText('B is only referenced, not declared. Declare it to wrap it in a package, or clear the selection for an empty package.');
+  await expect.poll(async () => {
+    const [t, h, d] = await Promise.all([toast, hint(page), dock(page)].map((l) => l.boundingBox()));
+    return [Math.round(h!.y - t!.y - t!.height), Math.abs(t!.x + t!.width / 2 - d!.x - d!.width / 2) <= 1];
+  }).toEqual([8, true]);
 
   await expect(toast).toHaveCount(0, { timeout: 6000 });
   await dockButton(page, 'Package').click();

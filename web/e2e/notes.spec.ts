@@ -1,4 +1,4 @@
-import { center, drag, emptyCanvas, expect, expectNotInSource, expectSource, header, inspector, node, open, P, paletteOption, source, test } from './helpers';
+import { center, drag, emptyCanvas, expect, expectNotInSource, expectSource, header, inspector, node, open, P, paletteOption, source, test, toasts } from './helpers';
 import type { Page } from '@playwright/test';
 
 const N2 = `${P}.entity.n2`; // note "Marker Interface" as n2, linked to Shipment
@@ -49,7 +49,7 @@ test('a note attached to a class from its menu, without connection handles and r
   // Nothing links to it: a connection dropped on it says why, as a sentence.
   await node(page, 'B').hover();
   await drag(page, await center(node(page, 'B').locator('.react-flow__handle-bottom')), await center(noteNode));
-  await expect(page.locator('.toast')).toHaveText("Can't link to an attached note, which has no name: make it a floating note first");
+  await expect(toasts(page)).toHaveText("Can't link to an attached note, which has no name: make it a floating note first");
   await expectNotInSource(page, ' .. ');
   const note = (await noteNode.boundingBox())!;
   for (const id of ['A', 'B']) {

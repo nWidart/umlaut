@@ -10,6 +10,7 @@ import { carriesFiles } from './LibraryPage';
 import { loadFonts } from './geometry';
 import { createHost } from './host';
 import { initTheme } from './theme';
+import { ToastRegion } from './ui/Toast';
 import { TooltipProvider } from './ui/Tooltip';
 
 initTheme();
@@ -27,6 +28,7 @@ Promise.all([createHost(), loadFonts()]).then(([host]) => {
     <StrictMode>
       <TooltipProvider>
         <App host={host} />
+        <ToastRegion />
       </TooltipProvider>
     </StrictMode>,
   );

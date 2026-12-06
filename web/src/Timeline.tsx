@@ -5,7 +5,7 @@
 // what is compared and lists the changes. The document is never changed here, but by Restore,
 // which leaves compare mode. Previous and Next (or N and Shift+N) step through the changes marked;
 // holding Space peeks at the drawing without its marks.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { describe, GLYPH_CLASS, summarize, type ChangeLine, type ChangeTarget } from './changes';
 import { CURRENT, comparer, stopsOf, type Comparison, type Drawing, type Pair, type Stop } from './compare';
 import { Diagram } from './exportImage';
@@ -17,6 +17,7 @@ import { GROUP } from './seqLayout';
 import { cssTokens, type Tokens } from './svgPaint';
 import { errorMessage } from './textEdits';
 import { useTheme } from './theme';
+import { toastAnchor } from './toast';
 import { Radio, RadioGroup } from './ui/RadioGroup';
 import { Tip } from './ui/Tooltip';
 import { Changes } from './VersionsPanel';
@@ -30,8 +31,6 @@ interface Props {
   request: number;
   /** Whether the versions panel is open over it: the stops are read again when it closes. */
   panelOpen: boolean;
-  /** Shown above the timeline (the workspace's toast). */
-  toast: ReactNode;
   onRestore(version: Version, text: string): void;
   /** Opens the versions panel at its release form. */
   onRelease(): void;
@@ -76,7 +75,7 @@ function targetOf(diff: Comparison['diff'] | undefined, changes: ChangeTarget[],
   return changes.flatMap((c, i) => c.lines.filter(same(lines[k])).map(() => i))[nth] ?? -1;
 }
 
-export function Timeline({ versions, current, pin, request, panelOpen, toast, onRestore, onRelease, onClose }: Props) {
+export function Timeline({ versions, current, pin, request, panelOpen, onRestore, onRelease, onClose }: Props) {
   const [list, setList] = useState<Version[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stops = useMemo(() => stopsOf(list ?? []), [list]);
@@ -305,7 +304,7 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
       <div className="compare-top">{line}</div>
       <div className="canvas-chrome">
         <div className="canvas-center">
-          <div className="canvas-above">{toast}</div>
+          <div className="canvas-above" ref={toastAnchor} />
           <div className="timeline" ref={bar} data-canvas-control onPointerLeave={() => setPreview(null)}>
             <div className="timeline-track" role="toolbar" aria-label="Timeline" onKeyDown={onBarKey} onScroll={() => setPreview(null)}>
               {stops.map((s, k) => (

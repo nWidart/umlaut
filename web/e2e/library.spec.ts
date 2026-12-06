@@ -2,7 +2,7 @@
 // with a fresh browser, whose library holds only the example diagrams.
 import type { Page } from '@playwright/test';
 import { BLANK, TEMPLATES } from '../src/library';
-import { center, expect, expectTabKeptIn, openSample, source, starters, test } from './helpers';
+import { center, expect, expectTabKeptIn, openSample, source, starters, test, toasts } from './helpers';
 
 const cards = (page: Page) => page.locator('.card-name');
 const EXAMPLES = ['Vertical farm', 'Visitor pattern', 'State pattern', 'Decorator pattern'];
@@ -67,7 +67,7 @@ test('new diagrams open in the editor and save themselves', async ({ page }) => 
   await page.evaluate(() => window.__umlaut.setText('@startuml\nclass Order\nclass LineItem\nclass Invoice\n@enduml\n'));
   await page.locator('.cm-content').click();
   await page.keyboard.press('ControlOrMeta+s');
-  await expect(page.getByRole('status')).toHaveText('Saved.');
+  await expect(toasts(page)).toHaveText('Saved.');
   const stored = await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve) => { const r = indexedDB.open('umlaut-library'); r.onsuccess = () => resolve(r.result); });
     return new Promise<string>((resolve) => {
@@ -201,7 +201,7 @@ test('rename, move and delete', async ({ page }) => {
   await page.getByText('Move to…').click();
   await page.getByRole('combobox', { name: 'Folder' }).selectOption('archive');
   await page.getByRole('button', { name: 'Move', exact: true }).click();
-  await expect(page.getByRole('status')).toHaveText('Moved “Greenhouse” to “archive”.');
+  await expect(toasts(page)).toHaveText('Moved “Greenhouse” to “archive”.');
   await expect(page.locator('.card-folder').first()).toHaveText('archive');
 
   // Escape cancels a dialog and gives the focus back.
@@ -320,7 +320,7 @@ test('files dropped on the library import into the current folder; other drops d
   await expect(page.getByText('Drop to import into “menus”')).toBeVisible();
   await page.locator('.file-drop').dispatchEvent('drop', { dataTransfer: files });
   await expect(page.locator('.file-drop')).toHaveCount(0);
-  await expect(page.getByRole('status')).toHaveText('Imported 2 diagrams. Skipped 1 file that is not PlantUML.');
+  await expect(toasts(page)).toHaveText('Imported 2 diagrams. Skipped 1 file that is not PlantUML.');
   await page.getByRole('combobox').selectOption('name');
   await expect(cards(page)).toHaveText(['dishes', 'drinks']);
   await expect(page.locator('.card-badge')).toHaveText(['1 class', '2 classes']);

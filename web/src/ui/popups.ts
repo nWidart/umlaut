@@ -1,4 +1,4 @@
-// Every Base UI popup (menus, dialogs, popovers; tooltips and toasts later) portals into `#popups`, a
+// Every Base UI popup (menus, dialogs, popovers, tooltips, toasts) portals into `#popups`, a
 // sibling of the isolated app root (index.html), so popups stack above the app whatever its
 // z-indexes, and spreads KEEP_EVENTS on its outermost part.
 import { useEffect, useMemo, useState, type SyntheticEvent } from 'react';

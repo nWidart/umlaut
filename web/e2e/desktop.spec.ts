@@ -2,7 +2,7 @@
 // Tauri IPC: the Rust side's commands and the native dialogs are answered by the test. The Rust
 // side itself is tested in desktop/src-tauri.
 import type { Page } from '@playwright/test';
-import { expect, expectSource, source, test } from './helpers';
+import { expect, expectSource, source, test, toasts } from './helpers';
 
 const A = '@startuml\nclass Alpha\n@enduml\n';
 const B = '@startuml\nclass Beta\nclass Gamma\n@enduml\n';
@@ -205,7 +205,7 @@ test('exports go where the save dialog says, beside the diagram by default', asy
     await answer(page, file);
     await page.getByRole('button', { name: 'Export' }).click();
     await page.getByRole('menuitem', { name: item }).click();
-    await expect(page.getByRole('status')).toHaveText(`Exported “a.${file.split('.').pop()}”.`);
+    await expect(toasts(page)).toHaveText(`Exported “a.${file.split('.').pop()}”.`);
   }
   await answer(page, null); // cancelled: nothing written
   await page.getByRole('button', { name: 'Export' }).click();
