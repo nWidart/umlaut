@@ -241,3 +241,15 @@ export const messageUpdate = (ref: StatementRef, m: Message, change: Partial<Mes
 
 /** Deletes a message with the lines that depend on it (its notes, `activate`...). */
 export const deleteMessage = (text: string, message: StatementRef) => edits(wasm.delete_message(text, JSON.stringify(message)));
+
+export interface BlockMove {
+  edits: TextEdit[];
+  /** Where each moved statement (every item and note on a message, in text order) starts: in the
+   *  text, then in the edited text. */
+  moved: [number, number][];
+}
+
+/** Moves the blocks from `first` to `last` (side by side in one section; the same one for one
+ *  block) into gap `slot`, with the lines that depend on them, indented as the statements there. */
+export const moveBlocks = (text: string, first: StatementRef, last: StatementRef, slot: Slot): BlockMove =>
+  JSON.parse(wasm.move_blocks(text, JSON.stringify(first), JSON.stringify(last), JSON.stringify(slot)));

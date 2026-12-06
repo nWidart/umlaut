@@ -6,23 +6,31 @@
 // between two rows the pointer is at, and a drag (or two clicks) from it to a lifeline writes a
 // message there. The selected message has a bar of actions over it, a handle at each end to drag
 // to another lifeline, and its label is typed in a field over it.
-import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
+import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { isMac, type ActionContext } from './actions';
 import { DASH } from './edges';
+import { flatItems } from './anchors';
 import { FitIcon } from './icons';
-import { InlineName, NamingContext, useNaming } from './InlineName';
+import { InlineName, NamingContext, useNaming, type Naming } from './InlineName';
 import { MessageBar } from './MessageBar';
 import type { Range } from './model';
 import { SeqDrawing, arrowHead } from './SeqDrawing';
-import { SELF, answers, type MessageRow, type SeqColumn, type SeqLayout, type SeqSlot } from './seqLayout';
+import { DRAFT, GROUP, NEW_PARTICIPANT, SELF, answers, type GroupRow, type MessageRow, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
+import { TextInput } from './TextInput';
 import { cssTokens } from './svgPaint';
 import { ZoomPill } from './ViewportPill';
 
 /** What the canvas asks the app to do; points are in the viewport. */
 export interface SequenceHandlers {
   /** A click: the text of the item (then also its key) or the participant (then also its id)
-   *  under it; null on empty canvas. */
-  pick(range: Range | null, target?: { item: string } | { participant: string }): void;
+   *  under it; null on empty canvas. `extend`: a Shift-click, which selects the rows from the one
+   *  selected to the one clicked. */
+  pick(range: Range | null, target?: { item: string } | { participant: string }, extend?: boolean): void;
+  /** Rows `first` to `last` (side by side in one section, the same row for one) dragged into gap
+   *  `slot`. */
+  moveRows(first: string, last: string, slot: SlotAt): void;
+  /** The field of the message drafted with the keyboard (the layout's row `DRAFT`). */
+  draft: DraftHandlers;
   rename(participant: string): void;
   /** A participant dropped at place `to` of the order. */
   move(participant: string, to: number): void;
@@ -51,6 +59,19 @@ export interface SequenceHandlers {
   context(): ActionContext;
 }
 
+/** The keys of the field a message is drafted in. */
+export interface DraftHandlers {
+  /** Tab and Shift+Tab move its target one lifeline right or left; Alt+→ and Alt+← its source. */
+  step(end: 'from' | 'to', by: 1 | -1): void;
+  /** Enter writes it with `label`, then drafts the next call from its target (`next`), or with ⌘
+   *  the reply to it (`reply`). False when it is refused: the field keeps what is typed. */
+  commit(label: string, then: 'next' | 'reply'): boolean;
+  /** Escape. */
+  cancel(): void;
+  /** The name typed on the box of the participant drafted with it, past the last lifeline. */
+  naming: Naming;
+}
+
 interface Props {
   /** The view's commands, for the app's actions. */
   ref: Ref<{ fit(): void }>;
@@ -60,6 +81,14 @@ interface Props {
   pickedParticipant: string | null;
   /** The message (by key) whose label is typed in a field over it. */
   labeling: string | null;
+  /** The rows selected, side by side in one section, in text order: `pickedItem` alone or with
+   *  more; empty when no row is. */
+  range: string[];
+  /** A message drafted with the keyboard is drawn (the row `DRAFT`): its label is typed, or the
+   *  name of the participant drafted with it. */
+  drafting: 'typing' | 'naming' | null;
+  /** The message written last from a draft, which settles into its place. */
+  fresh: string | null;
   handlers: SequenceHandlers;
 }
 
@@ -98,7 +127,12 @@ interface Drag {
  *  the drawing; or an end of message `row` being dragged over lifeline `to` (by place). */
 type Gesture =
   | { kind: 'connect'; column: number; slot: number; x: number; y: number }
-  | { kind: 'retarget'; row: MessageRow; end: 'from' | 'to'; to: number };
+  | { kind: 'retarget'; row: MessageRow; end: 'from' | 'to'; to: number }
+  | Lift;
+
+/** Rows dragged up or down: their keys with all they hold, how far, and the gap (by index in the
+ *  layout's) they would go into. */
+interface Lift { kind: 'lift'; keys: ReadonlySet<string>; slot: number | null }
 
 /** Where a gesture would end: on a lifeline (by place in the order; the origin's own for a
  *  message to self), on a new participant past the last one, or nowhere. */
@@ -108,12 +142,29 @@ const itemAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVG
 /** Whether the event is on something laid over the drawing: a field, the bar. */
 const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar');
 
+/** Whether a point (in the drawing) is on what row `r` draws: a message's arrow and label, a note,
+ *  a frame's head line, a whole divider... A press there and a drag up or down moves the row. */
+function onDrawn(r: SeqRow, x: number, y: number): boolean {
+  if (y < r.y || y > r.y + r.height) return false;
+  const within = (a: number, b: number, by = 0) => x >= a - by && x <= b + by;
+  switch (r.type) {
+    case 'message': {
+      const right = Math.max(r.x1, r.x2) + (r.self ? SELF.width + 80 : 0);
+      return within(Math.min(r.x1, r.x2), right, 10) || r.notes.some((n) => within(n.rect.x, n.rect.x + n.rect.width));
+    }
+    case 'note': return within(r.box.rect.x, r.box.rect.x + r.box.rect.width);
+    case 'group': return y <= r.y + GROUP.head && within(r.frame.x, r.frame.x + r.frame.width);
+    case 'ref': return within(r.rect.x, r.rect.x + r.rect.width);
+    default: return true;
+  }
+}
+
 const participantAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-participant]')?.dataset.participant;
 const onKindIcon = (e: { target: EventTarget }) => (e.target as Element).closest('[data-kind-of]');
 
 // Memoised: the workspace renders on every cursor move and keystroke; the drawing changes with
 // the parsed text and the selection only.
-export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, labeling, handlers }: Props) {
+export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, labeling, range, drafting, fresh, handlers }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<SVGSVGElement>(null);
   const [{ zoom, pin }, setView] = useState<View>({ zoom: 1 });
@@ -124,6 +175,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   /** The lifeline (by place) and the gap whose dot shows under the pointer. */
   const [dot, setDot] = useState<{ column: number; slot: number } | null>(null);
   const [gesture, setGesture] = useState<Gesture | null>(null);
+  /** Whether the pointer is on what a row draws, which a drag up or down moves. */
+  const [grabbing, setGrabbing] = useState(false);
   /** Ends the gesture under way without writing anything. */
   const cancel = useRef<(() => void) | null>(null);
   // A gesture is about the drawing it started on: a change to the text ends it.
@@ -327,6 +380,45 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     });
   };
 
+  /** The row whose drawing is at a point of the window, which a drag up or down moves. */
+  const grabAt = (x: number, y: number) => {
+    const p = toDrawing(x, y);
+    // The innermost: a frame's row comes before those of what it holds.
+    return layout.rows.findLast((r) => r.key !== DRAFT && onDrawn(r, p.x, p.y)) ?? null;
+  };
+
+  // A row is dragged up or down into another gap: with the rows selected with it, all they hold
+  // lifted; a line shows the gap it would go into and a badge the frame that gap is in.
+  const lift = (start: { clientY: number }, row: SeqRow) => {
+    const rows = range.includes(row.key) ? range : [row.key];
+    const [first, last] = [rows[0], rows.at(-1)!];
+    const items = layout.rows.filter((r) => rows.includes(r.key));
+    const held = items.flatMap((r) => (r.type === 'group' ? flatItems(r.group.sections.flatMap((s) => s.items)) : []));
+    const keys = new Set([...rows, ...held.map((it) => it.key)]);
+    // Not into itself: no gap inside what moves (the one above it leaves it where it is).
+    const open = (s: SeqSlot) => ('before' in s.at ? s.at.before === first || !keys.has(s.at.before) : !('endOf' in s.at) || !keys.has(s.at.endOf));
+    let shown: Lift | null = null;
+    const stop = track({
+      move: (ev) => {
+        const y = toDrawing(ev.clientX, ev.clientY).y;
+        let slot: number | null = null;
+        layout.slots.forEach((s, i) => {
+          if (open(s) && (slot === null || Math.abs(s.y - y) < Math.abs(layout.slots[slot].y - y))) slot = i;
+        });
+        // How far the rows are lifted follows the pointer in CSS; drawn again only for another gap.
+        scroller.current?.style.setProperty('--lift-dy', `${(ev.clientY - start.clientY) / zoomNow.current}px`);
+        if (shown?.slot === slot) return;
+        shown = { kind: 'lift', keys, slot };
+        setGesture(shown);
+      },
+      up: () => {
+        const slot = shown?.slot;
+        stop();
+        if (slot !== null && slot !== undefined) handlers.moveRows(first, last, layout.slots[slot].at);
+      },
+    });
+  };
+
   /** The lifeline and the gap to show a dot at for the pointer at a point of the window: the
    *  lifeline it is on, the gap nearest to it there. */
   const dotAt = (x: number, y: number) => {
@@ -347,7 +439,12 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   // A press on a lifeline's dot draws a message, one on a handle of the selected message moves
   // that end. Any other drag pans, but one in a field, which selects its text. Touch scrolls by
   // itself.
-  const pan = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
+  // What a press does, first match: in a field or the bar, its own; on a participant's head, it
+  // drags the head along the strip; on a handle of the selected message, it drags that end; on a
+  // lifeline's dot, it draws a message. On what a row draws (an arrow, a note, a frame's head
+  // line...), a drag up or down moves the row. Any other drag pans, and so does a sideways one
+  // from a row. Touch scrolls by itself.
+  const pan = useRef<{ x: number; y: number; left: number; top: number; row: SeqRow | null } | null>(null);
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     dragged.current = false;
     if (onOverlay(e) || dragHead(e)) return;
@@ -360,19 +457,28 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       return;
     }
     const { scrollLeft, scrollTop } = e.currentTarget;
-    pan.current = { x: e.clientX, y: e.clientY, left: scrollLeft, top: scrollTop };
+    const row = e.button === 0 && !drafting && target.closest('.seq-body') ? grabAt(e.clientX, e.clientY) : null;
+    pan.current = { x: e.clientX, y: e.clientY, left: scrollLeft, top: scrollTop, row };
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = pan.current, el = e.currentTarget;
     if (!e.buttons && !gesture && e.pointerType !== 'touch') {
       const at = onOverlay(e) || (e.target as Element).closest('.seq-header') ? null : dotAt(e.clientX, e.clientY);
       if (at?.column !== dot?.column || at?.slot !== dot?.slot) setDot(at);
+      const grab = !at && !drafting && !!(e.target as Element).closest('.seq-body') && !!grabAt(e.clientX, e.clientY);
+      if (grab !== grabbing) setGrabbing(grab);
     }
     if (!d || e.pointerType === 'touch' || e.buttons !== 1) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y;
     if (!dragged.current) {
       if (Math.hypot(dx, dy) < DRAG_START) return;
       dragged.current = true;
+      if (d.row && Math.abs(dy) >= Math.abs(dx)) {
+        pan.current = null;
+        setDot(null);
+        lift({ clientY: d.y }, d.row);
+        return;
+      }
       el.setPointerCapture(e.pointerId);
       el.classList.add('panning');
     }
@@ -394,7 +500,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const data = itemAt(e);
     const row = layout.rows.find((r) => r.key === data?.seqItem);
     // A frame's head line or one of its `else` lines.
-    if (row) handlers.pick(row.type === 'group' ? row.group.sections[Number(data!.section ?? 0)].headRange : row.range, { item: row.key });
+    if (row) handlers.pick(row.type === 'group' ? row.group.sections[Number(data!.section ?? 0)].headRange : row.range, { item: row.key }, e.shiftKey);
     else if (!target.closest('.seq-add')) handlers.pick(null);
   };
 
@@ -414,8 +520,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     if (data?.type === 'message' && !onOverlay(e)) handlers.editLabel(data.seqItem!);
   };
 
-  /** The selected message, when it is one. */
-  const picked = layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === pickedItem);
+  /** The selected message, when it is one and alone. */
+  const picked = range.length > 1 ? undefined : layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === pickedItem);
   const labeled = layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === labeling);
 
   // The selection scrolls into view, below the participants' strip (the source cursor moves it).
@@ -423,14 +529,15 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   useEffect(() => {
     const el = scroller.current!;
     // An item's first band is its whole row.
-    const row = pickedItem && el.querySelector(`.seq-row[data-seq-item="${CSS.escape(pickedItem)}"]`)?.getBoundingClientRect();
+    const key = drafting ? DRAFT : pickedItem;
+    const row = key && el.querySelector(`.seq-row[data-seq-item="${CSS.escape(key)}"]`)?.getBoundingClientRect();
     if (!row) return;
     const strip = el.querySelector('.seq-header')!.getBoundingClientRect().bottom, bottom = el.getBoundingClientRect().bottom;
     // A message has its bar above it.
     const room = el.querySelector('.seq-bar') ? BAR_ROOM : 12;
     if (row.top < strip + room - 12) el.scrollTop += row.top - strip - room;
     else if (row.bottom > bottom) el.scrollTop += row.bottom - bottom + 12;
-  }, [pickedItem, layout]);
+  }, [pickedItem, layout, drafting]);
 
   // The field typed in, wherever its head or its message is, comes into view.
   useEffect(() => {
@@ -475,6 +582,22 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const over = (x: number, y: number) => ({ left: (x - x0 + PAD) * zoom, top: (y - headerHeight) * zoom });
   const accent = cssTokens('accent');
 
+  /** Where the line across a gap goes: inside the frame the gap is in. */
+  const across = (slot: SeqSlot) => {
+    const f = layout.rows.find((r): r is GroupRow => r.type === 'group' && r.key === slot.frame);
+    return f ? [f.frame.x + 8, f.frame.x + f.frame.width - 8] : [x0 + 8, x0 + layout.width - 8];
+  };
+  /** The line across the gap rows would be dropped into. */
+  const insertLine = (slot: SeqSlot) => {
+    const [a, b] = across(slot);
+    return (
+      <g className="seq-insert">
+        <rect x={a} y={slot.y - 1} width={b - a} height={2} rx={1} />
+        <circle cx={a} cy={slot.y} r={3} />
+      </g>
+    );
+  };
+
   /** The message a gesture would write, drawn ahead of it. */
   const preview = (g: Gesture) => {
     const line = { fill: 'none', stroke: accent, strokeWidth: 1.5, strokeLinecap: 'round' } as const;
@@ -492,6 +615,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
         </g>
       );
     }
+    if (g.kind === 'lift') return g.slot === null ? null : insertLine(layout.slots[g.slot]);
     const from = columns[g.column], slot = layout.slots[g.slot];
     const { y } = slot;
     const aim = aimAt(g.x, g.column);
@@ -548,11 +672,17 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     </circle>
   ));
 
+  /** Where a field over the label of message `r` goes: centred over its arrow, or beside a
+   *  message to itself from `selfX`. */
+  const fieldAt = (r: MessageRow, selfX: number) => {
+    const width = r.self ? 180 : Math.max(160, Math.min(360, (Math.abs(r.x2 - r.x1) - 16) * zoom));
+    const at = r.self ? over(selfX, r.lineY + SELF.height / 2) : over((r.x1 + r.x2) / 2, r.lineY - 4);
+    return r.self ? { left: at.left, top: at.top - 12, width } : { left: at.left - width / 2, top: at.top - 24, width };
+  };
+
   /** The field over the label of the message it is typed for. */
   const labelField = (r: MessageRow) => {
-    const width = r.self ? 180 : Math.max(160, Math.min(360, (Math.abs(r.x2 - r.x1) - 16) * zoom));
-    const at = r.self ? over(r.label.x - 4, r.lineY + SELF.height / 2) : over((r.x1 + r.x2) / 2, r.lineY - 4);
-    const style = r.self ? { left: at.left, top: at.top - 12, width } : { left: at.left - width / 2, top: at.top - 24, width };
+    const style = fieldAt(r, r.label.x - 4);
     return (
       <div className="seq-field" style={style}>
         <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
@@ -560,6 +690,12 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
         </NamingContext>
       </div>
     );
+  };
+
+  /** The field over the message drafted with the keyboard, for its label. */
+  const draftField = (r: MessageRow) => {
+    const style = fieldAt(r, r.x1 + SELF.width + 8);
+    return <div className="seq-field seq-draft" style={style}><DraftField handlers={handlers.draft} naming={drafting === 'naming'} /></div>;
   };
 
   /** The bar over the selected message, or under it where the strip leaves no room above. */
@@ -572,14 +708,25 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       </div>
     );
   };
-  const drawn = gesture?.kind === 'connect' ? { x: columns[gesture.column].x, slot: layout.slots[gesture.slot] } : null;
+  /** Where the badge naming the frame of a gap goes: under the dot a message is drawn from, or
+   *  under the start of the line rows would be dropped on. */
+  const scoped = (() => {
+    if (gesture?.kind === 'connect') return { x: columns[gesture.column].x, slot: layout.slots[gesture.slot] };
+    if (gesture?.kind !== 'lift' || gesture.slot === null) return null;
+    const slot = layout.slots[gesture.slot], [a, b] = across(slot);
+    return { x: (a + b) / 2, slot };
+  })();
+  const drafted = layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === DRAFT);
+  const newColumn = drafting === 'naming' ? columns.find((c) => c.p.id === NEW_PARTICIPANT) : undefined;
 
   // SeqDrawing is memoised: not drawn again on a zoom, which only resizes it.
-  const drawing = { layout, t: cssTokens, pickedItem, pickedParticipant };
+  const drawing = { layout, t: cssTokens, pickedItem: drafted ? DRAFT : pickedItem, pickedParticipant };
+  const lifted = gesture?.kind === 'lift' ? gesture.keys : null;
+  const rangeSet = useMemo(() => new Set(range), [range]);
   return (
     <>
     <div
-      className={`seq-canvas${drag ? ' dragging' : ''}${gesture ? ' connecting' : ''}`}
+      className={`seq-canvas${drag ? ' dragging' : ''}${gesture && !lifted ? ' connecting' : ''}${lifted ? ' lifting' : grabbing ? ' can-grab' : ''}`}
       ref={scroller}
       onClick={onClick}
       onContextMenu={onContextMenu}
@@ -602,10 +749,11 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
             </g>
           </svg>
           {nameField(named && !named.created ? named : undefined, 0)}
+          {newColumn && <NamingContext value={handlers.draft.naming}>{nameField(newColumn, 0)}</NamingContext>}
         </div>
         <div className="seq-main">
           <svg className="seq-body" ref={body} width={width * zoom} height={(height - headerHeight + PAD) * zoom} viewBox={`${x0 - PAD} ${headerHeight} ${width} ${height - headerHeight + PAD}`} aria-label="Sequence diagram">
-            <SeqDrawing {...drawing} part="body" labeling={labeling} />
+            <SeqDrawing {...drawing} part="body" labeling={labeling} range={rangeSet} lifted={lifted} fresh={fresh} />
             {gesture && preview(gesture)}
             {dot && !gesture && (
               <g className="seq-dot" transform={`translate(${columns[dot.column].x},${layout.slots[dot.slot].y})`}>
@@ -618,8 +766,9 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           </svg>
           {nameField(named?.created ? named : undefined, headerHeight)}
           {labeled && labelField(labeled)}
-          {picked && !gesture && !labeled && bar(picked)}
-          {drawn && <div className="seq-scope" style={over(drawn.x, drawn.slot.y)}>{drawn.slot.scope ? `Inside ${drawn.slot.scope}` : 'Top level'}</div>}
+          {drafted && draftField(drafted)}
+          {picked && !gesture && !labeled && !drafted && bar(picked)}
+          {scoped && <div className="seq-scope" style={over(scoped.x, scoped.slot.y)}>{scoped.slot.scope ? `Inside ${scoped.slot.scope}` : 'Top level'}</div>}
         </div>
       </div>
     </div>
@@ -633,3 +782,38 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   );
 });
 
+
+/** The label field of a message drafted with the keyboard. Its keys draft it (see DraftHandlers);
+ *  Shift+Enter writes a line break as `\n`. It takes the keyboard back once the participant drafted
+ *  with it is named. */
+function DraftField({ handlers, naming }: { handlers: DraftHandlers; naming: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (!naming) input.current?.focus(); }, [naming]);
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Keys belong to the field: no shortcuts.
+    e.stopPropagation();
+    if (e.nativeEvent.isComposing) return;
+    const el = e.currentTarget, mod = e.metaKey || e.ctrlKey;
+    const step = (end: 'from' | 'to', by: 1 | -1) => {
+      e.preventDefault();
+      handlers.step(end, by);
+    };
+    if (e.key === 'Enter' && e.shiftKey && !mod) {
+      e.preventDefault();
+      el.setRangeText('\\n', el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end');
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (handlers.commit(el.value, mod ? 'reply' : 'next')) el.value = '';
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      handlers.cancel();
+    } else if (e.key === 'Tab') step('to', e.shiftKey ? -1 : 1);
+    else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) step('from', e.key === 'ArrowLeft' ? -1 : 1);
+  };
+  return (
+    <TextInput
+      ref={input} className="uml-name-input" aria-label="New message label" placeholder="Label" spellCheck={false}
+      onKeyDown={onKeyDown} onDoubleClick={(e) => e.stopPropagation()}
+    />
+  );
+}

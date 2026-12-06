@@ -13,8 +13,11 @@ so comments, formatting and ordering survive.
   stereotype or an `order`, deleted with what only they take part in. Messages are drawn there
   too: drag from the dot on a lifeline to another lifeline (to its own for a message to self, past
   the last one for a new participant), type the label over the arrow, and change the arrow, its
-  ends and its label from the bar over the selected message, its handles or the inspector. Notes,
-  groups and activations are edited in the source pane for now.
+  ends and its label from the bar over the selected message, its handles or the inspector. Any
+  row (a message with its notes, a group, a note...) moves to another gap, in or out of groups, by
+  a drag up or down or with `Alt+↑/↓`; `M` drafts a message below the selection, aimed with
+  `Tab` and `Alt+←/→` and written by `Enter`, which drafts the next one. Notes, groups and
+  activations are otherwise edited in the source pane for now.
 - **Library**: saved diagrams with folders, search, stars and live previews.
 - **Desktop app** (Tauri) that edits `.puml` files on disk, or the same app in a browser.
 - **Java import**: `umlaut import` generates a class diagram from source code.

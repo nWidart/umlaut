@@ -26,6 +26,13 @@ interface Props {
   drag?: { id: string; dx: number } | null;
   /** The message whose label is typed in a field over it: the label is not drawn. */
   labeling?: string | null;
+  /** More rows selected with the picked item: a range of rows side by side. */
+  range?: ReadonlySet<string>;
+  /** Rows being dragged up or down, with all they hold: drawn lifted, moved down by the CSS
+   *  variable `--lift-dy` (negative: up). */
+  lifted?: ReadonlySet<string> | null;
+  /** A message just written from the keyboard: it settles into its place. */
+  fresh?: string | null;
 }
 
 /** A colour as PlantUML writes it (`#red`, `#FF8800`), for SVG; null when it is not a plain one. */
@@ -53,7 +60,8 @@ export function arrowHead(kind: SeqHead, x: number, y: number, dir: number, colo
 }
 
 // Memoised: a dragged head redraws the strip on every move, not the body under it.
-export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, drag = null, labeling = null }: Props) {
+export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, drag = null, labeling = null, range, lifted = null, fresh = null }: Props) {
+  const picked = (key: string) => key === pickedItem || !!range?.has(key);
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
   const sans = sansFont(t);
@@ -199,7 +207,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
       );
     }
     return (
-      <g key={r.key} data-message={r.key}>
+      <g key={r.key} data-message={r.key} className={r.key === fresh ? 'seq-fresh' : undefined}>
         {shapes}
         {r.label.lines.length > 0 && r.key !== labeling && (
           <text textAnchor={r.label.anchor} {...sans(12)} fill={t('text-primary')} {...rim} style={{ whiteSpace: 'pre' }}>
@@ -223,7 +231,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
       <g key={r.key} data-group={r.key}>
         <rect
           x={f.x + 0.5} y={f.y + 0.5} width={f.width - 1} height={f.height - 1} rx={8}
-          {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(r.key === pickedItem ? 'accent' : 'package-border'))}
+          {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(picked(r.key) ? 'accent' : 'package-border'))}
         />
         {r.sections.map((s, i) => (
           <line key={i} x1={f.x + 1} x2={f.x + f.width - 1} y1={s.y + 0.5} y2={s.y + 0.5} {...stroke(t('package-border'))} strokeDasharray={DASH} />
@@ -304,13 +312,14 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     const one = (y: number, h: number, section?: number) => (
       <rect
         key={`${r.key}:${section ?? 0}`} className="seq-row" data-seq-item={r.key} data-type={r.type} data-section={section}
-        aria-selected={r.key === pickedItem} x={x0} y={y} width={width} height={h}
+        aria-selected={picked(r.key)} x={x0} y={y} width={width} height={h}
       />
     );
     return r.type === 'group' ? [one(r.y, r.height), ...r.sections.map((s, i) => one(s.y, GROUP.section, i + 1))] : one(r.y, r.height);
   };
 
   const frames = layout.rows.filter((r): r is GroupRow => r.type === 'group');
+  const isLifted = (r: SeqRow) => !!lifted?.has(r.key);
   const heads = layout.columns.filter((c) => part === 'all' || c.created === (part === 'body'));
   return (
     <g>
@@ -319,12 +328,18 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
         <>
           {interactive && layout.rows.map(hit)}
           <g className="seq-shapes">
-            {frames.map(frame)}
+            {frames.filter((r) => !isLifted(r)).map(frame)}
             {layout.columns.map(lifeline)}
             {layout.bars.map((b, i) => (
               <rect key={i} data-bar x={b.x + 0.5} y={b.y1} width={BAR - 1} height={b.y2 - b.y1} rx={2} {...fill(cssColor(b.color) ?? t('surface-node'))} {...stroke(t('border-strong'))} />
             ))}
-            {layout.rows.map(row)}
+            {layout.rows.filter((r) => !isLifted(r)).map(row)}
+            {lifted && (
+              <g className="seq-lifted">
+                {frames.filter(isLifted).map(frame)}
+                {layout.rows.filter(isLifted).map(row)}
+              </g>
+            )}
           </g>
         </>
       )}

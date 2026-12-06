@@ -104,6 +104,12 @@ export interface AppCommands extends Interaction {
   updateMessage(key: string, change: Partial<core.MessageSpec>): void;
   /** Deletes a message with the lines that depend on it (one undo step). */
   deleteMessage(key: string): void;
+  /** Selects the row above (-1) or below (1) the selected rows of the sequence canvas. */
+  stepRow(by: 1 | -1): void;
+  /** Moves the selected rows one gap up (-1) or down (1), into and out of frames (one undo step). */
+  moveRowsBy(by: 1 | -1): void;
+  /** Drafts a message below the selected row, typed and aimed with the keyboard. */
+  draftMessage(): void;
 }
 
 export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
@@ -160,6 +166,8 @@ export interface ActionContext {
   collateral: core.Collateral | null;
   /** The message selected on the sequence canvas (or right-clicked). */
   message: Message | null;
+  /** The rows selected on the sequence canvas (by key), side by side, in text order. */
+  rows: string[];
   /** Selected elements (one for actions that need a single target). */
   elements: Element[];
   relation: Relation | null;
@@ -451,6 +459,26 @@ const messageActions: Action[] = [
   },
 ];
 
+// ---- Sequence diagrams: rows.
+
+const rowActions: Action[] = [
+  ...([['previous', 'above', -1, 'ArrowUp'], ['next', 'below', 1, 'ArrowDown']] as const).map(([id, where, by, key]): Action => ({
+    id: `row.${id}`, group: 'Selection', label: `Select the row ${where}`, keys: [key],
+    enabled: (c) => c.rows.length > 0,
+    run: (c) => c.app.stepRow(by),
+  })),
+  ...([['up', -1, 'ArrowUp'], ['down', 1, 'ArrowDown']] as const).map(([dir, by, key]): Action => ({
+    id: `row.move.${dir}`, group: 'Row', label: (c) => `Move ${c.rows.length > 1 ? 'rows' : 'row'} ${dir}`, keys: [`Alt+${key}`],
+    enabled: (c) => c.rows.length > 0,
+    run: (c) => c.app.moveRowsBy(by),
+  })),
+  {
+    id: 'sequence.draftMessage', group: 'Diagram', label: 'New message', keys: ['M'],
+    enabled: (c) => !!c.sequence?.participants.length,
+    run: (c) => c.app.draftMessage(),
+  },
+];
+
 const isEmptyPackage = (c: ActionContext, pkg: Package) => !c.model?.elements.some((e) => e.package && within(e.package, pkg.id));
 
 const packageMoveActions = (c: ActionContext): Action[] => {
@@ -527,6 +555,7 @@ export const ACTIONS: ActionSource[] = [
   },
   ...participantKindActions,
   ...messageActions,
+  ...rowActions,
 
   // Note actions come before class ones: with a note selected, its Enter / ⌫ win.
   {
