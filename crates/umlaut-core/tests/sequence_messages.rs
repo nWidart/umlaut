@@ -1,9 +1,10 @@
-//! Canvas edits of a sequence diagram's messages (`sequence/messages.rs`): each is a minimal text
-//! edit that keeps comments, formatting and what the statements around the message say.
+//! Canvas edits of a sequence diagram's messages (`sequence/messages.rs`, written and deleted as
+//! any statement by `sequence/items.rs`): each is a minimal text edit that keeps comments,
+//! formatting and what the statements around the message say.
 
 use umlaut_core::sequence::{
-    self, End, Item, MessageSpec, SeqHead, Slot, StatementRef, add_message, delete_message,
-    update_message,
+    self, End, Item, ItemEdit, ItemSpec, MessageSpec, SeqHead, Slot, StatementRef, add_item,
+    delete_item, update_message,
 };
 use umlaut_core::{Cause, EditError, apply};
 
@@ -93,6 +94,10 @@ fn said(src: &str, label: &str) -> MessageSpec {
         dashed: m.dashed,
         label: m.label.clone(),
     }
+}
+
+fn add_message(src: &str, slot: &Slot, spec: &MessageSpec) -> Result<ItemEdit, EditError> {
+    add_item(src, slot, &ItemSpec::Message(spec.clone()))
 }
 
 fn refusal<T: std::fmt::Debug>(result: Result<T, EditError>) -> String {
@@ -238,7 +243,7 @@ fn an_edit_that_would_move_a_participant_declares_it_where_it_is() {
             src,
             &update_message(src, &find(src, "one"), &two).unwrap().edits,
         ),
-        apply(src, &delete_message(src, &find(src, "two")).unwrap()),
+        apply(src, &delete_item(src, &find(src, "two")).unwrap()),
     ];
     for text in &texts {
         assert_eq!(ids(text), ["Alice", "Bob", "Carol"], "{text}");
@@ -420,7 +425,7 @@ fn a_return_only_takes_a_label() {
 
 #[test]
 fn delete_takes_the_lines_that_depend_on_the_message_and_nothing_else() {
-    let text = apply(SHOP, &delete_message(SHOP, &find(SHOP, "order")).unwrap());
+    let text = apply(SHOP, &delete_item(SHOP, &find(SHOP, "order")).unwrap());
     assert_eq!(
         changed(SHOP, &text),
         (
@@ -431,7 +436,7 @@ fn delete_takes_the_lines_that_depend_on_the_message_and_nothing_else() {
             ]
         )
     );
-    let text = apply(SHOP, &delete_message(SHOP, &find(SHOP, "Paid")).unwrap());
+    let text = apply(SHOP, &delete_item(SHOP, &find(SHOP, "Paid")).unwrap());
     // Carol, whom only that message named, stays: declared after the others.
     assert_eq!(
         changed(SHOP, &text),
@@ -443,21 +448,19 @@ fn delete_takes_the_lines_that_depend_on_the_message_and_nothing_else() {
     assert!(text.contains("alt paid\nelse declined\n  ' nothing yet\nend\n"));
 
     let src = "@startuml\nA -> B : call\nactivate B\nnote left: one\nnote right\n  two\nend note\nB --> A : reply\ndeactivate B\n@enduml\n";
-    let text = apply(src, &delete_message(src, &find(src, "call")).unwrap());
+    let text = apply(src, &delete_item(src, &find(src, "call")).unwrap());
     // A, whom the next message would name after B, is declared first.
     assert_eq!(
         text,
         "@startuml\nparticipant A\n\nB --> A : reply\ndeactivate B\n@enduml\n"
     );
 
-    let group = delete_message(SHOP, &find(SHOP, "alt"));
-    assert_eq!(refusal(group), "a group is not a message");
     let gone = StatementRef {
         at: 3,
         kind: "message".into(),
     };
     assert_eq!(
-        refusal(delete_message(SHOP, &gone)),
+        refusal(delete_item(SHOP, &gone)),
         "the message is no longer there"
     );
 }
@@ -485,10 +488,10 @@ A -> D : make
     let nth = |n: usize| at(&items(src)[n]);
 
     // The `return` answers the message above it.
-    assert_eq!(refusal(delete_message(src, &find(src, "call"))), returns);
+    assert_eq!(refusal(delete_item(src, &find(src, "call"))), returns);
     let at_return = src.find("return").unwrap() as u32;
     assert_eq!(
-        cause(delete_message(src, &find(src, "call"))),
+        cause(delete_item(src, &find(src, "call"))),
         Some(Cause::Return { at: at_return })
     );
     let mut other = said(src, "call");

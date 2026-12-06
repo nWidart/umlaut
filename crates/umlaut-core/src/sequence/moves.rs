@@ -8,10 +8,13 @@
 //! changes by nature: a `return` it would make answer another message is written as the arrow it
 //! was, and an activation it leaves open or closes twice is only a warning.
 
+use std::ops::Range as Span;
+
 use serde::Serialize;
 
 use super::edit::{end, err, keeps, listed, message_entry, read, same, shape, start, written};
-use super::messages::{Slot, entry_at, head_text, message, place};
+use super::items::{Slot, aligned, block_end, entries, holder, index, place};
+use super::messages::{head_text, message};
 use super::model::{End, Item, Message, Participant, SeqHead, StatementRef};
 use crate::edit::{Cause, EditError, TextEdit};
 use crate::model::Range;
@@ -38,29 +41,6 @@ fn starts(items: &[Item]) -> Vec<u32> {
         }
     }
     out
-}
-
-/// The place of the statement `r` in `items`.
-fn index(items: &[Item], r: &StatementRef) -> Option<usize> {
-    items
-        .iter()
-        .position(|it| it.range().start == r.at && it.kind() == r.kind)
-}
-
-/// The list of statements (the body, or a section of a group) that holds the statement `r`, and
-/// its place in it.
-fn holder<'m>(items: &'m [Item], r: &StatementRef) -> Option<(&'m [Item], usize)> {
-    if let Some(i) = index(items, r) {
-        return Some((items, i));
-    }
-    items.iter().find_map(|it| match it {
-        Item::Group(g) => g.sections.iter().find_map(|s| holder(&s.items, r)),
-        _ => None,
-    })
-}
-
-fn aligned(item: Option<&Item>) -> bool {
-    matches!(item, Some(Item::Note(n)) if n.aligned)
 }
 
 /// Each line of `text` that starts with the blanks `from` starts with `to` instead.
@@ -179,18 +159,11 @@ pub fn move_blocks(
             "the rows to move are in different groups: select rows of one section, or the group around them",
         );
     };
-    let (i, mut j) = (i.min(j), i.max(j));
+    let (i, j) = (i.min(j), i.max(j));
     if aligned(list.get(i)) {
         return err("a `/ note` stays beside the note above it: move that note");
     }
-    while aligned(list.get(j + 1)) {
-        j += 1;
-    }
-    if let Slot::Before { before } = slot
-        && aligned(Some(super::edit::statement(&ctx.model, before)?))
-    {
-        return err("nothing goes between a note and the `/ note` beside it");
-    }
+    let j = block_end(list, j);
     let (head, tail) = (&list[i], &list[j]);
     let lines = Range {
         start: head.range().start,
@@ -202,11 +175,7 @@ pub fn move_blocks(
     }
 
     let outline = shape(&ctx.model, &same, None);
-    let e0 = entry_at(&outline, head.range().start);
-    let tail_end = tail.range().end;
-    let e1 = (e0 + 1..outline.len())
-        .find(|&k| outline[k].at > tail_end)
-        .unwrap_or(outline.len());
+    let Span { start: e0, end: e1 } = entries(&outline, head, tail);
     let to = place(&ctx, &outline, slot)?;
     let before = starts(&list[i..=j]);
     if to.entry == e0 || to.entry == e1 {

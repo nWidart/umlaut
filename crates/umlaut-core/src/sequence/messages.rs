@@ -1,39 +1,22 @@
-//! Canvas commands on a sequence diagram's messages, as minimal text edits.
+//! Canvas commands on a sequence diagram's messages, as minimal text edits: what a new one says
+//! (`items.rs` writes it into a slot and deletes it, as any statement), and changes to one.
 //!
-//! A message is a block: its line with the lines that depend on it (a bare `note left`, an
-//! `activate` of its receiver). A new one goes into a slot, a gap between two blocks, never
-//! inside one. What the statements around a message say depends on it (a `return` answers the
-//! message above it, a bare note attaches to it), so every command reads the edited text again
-//! and refuses an edit that would change a statement it does not mean to change.
+//! What the statements around a message say depends on it (a `return` answers the message above
+//! it, a bare note attaches to it), so every command reads the edited text again and refuses an
+//! edit that would change a statement it does not mean to change.
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::edit::{
-    Broken, Ctx, Entry, end, err, joined, listed, message_entry, read, replace, same, shape, start,
-    statement, verdict, written,
+    Ctx, end, err, joined, message_entry, node_of, read, replace, same, shape, start, statement,
+    written,
 };
-use super::model::{End, Item, Message, Participant, SeqHead, StatementRef, split_arrow};
+use super::items::{ItemEdit, checked, entry_at};
+use super::model::{End, Item, Message, SeqHead, StatementRef, split_arrow};
 use super::parser::RIGHT_HEADS;
-use crate::edit::{Cause, EditError, TextEdit, line_start, next_line};
+use crate::edit::{Cause, EditError, TextEdit};
 use crate::model::{Range, child, tokens};
-use crate::refactor::{removal_edits, whole_lines};
 use crate::syntax::{SyntaxKind::*, SyntaxNode};
-
-/// Where a new statement goes: a gap between two blocks of the body.
-#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(untagged)]
-pub enum Slot {
-    /// Above a statement, in the group section (or the body) that holds it.
-    Before { before: StatementRef },
-    /// Last in a section of a group: 0 is the one under its head line, then one per `else`.
-    EndOf {
-        #[serde(rename = "endOf")]
-        end_of: StatementRef,
-        section: usize,
-    },
-    /// Last in the body.
-    End { end: bool },
-}
 
 /// What a message says: its ends, its arrow's head and line, its label.
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -45,13 +28,6 @@ pub struct MessageSpec {
     pub dashed: bool,
     /// As written: `\n` breaks its lines. None or blank for no label.
     pub label: Option<String>,
-}
-
-/// An edit of a message, and where the message starts in the edited text.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
-pub struct MessageEdit {
-    pub edits: Vec<TextEdit>,
-    pub at: u32,
 }
 
 const NOT_AN_EDGE: &str = "a message from or to the diagram's edge is written in the source";
@@ -151,126 +127,11 @@ pub(super) fn message<'c>(
     let Item::Message(m) = statement(&ctx.model, r)? else {
         return err(format!("a {} is not a message", r.kind));
     };
-    let at = m.range.start as usize;
-    let mut nodes = ctx.root.descendants();
-    let node = nodes.find(|n| matches!(n.kind(), MESSAGE | RETURN) && start(n) == at);
-    node.map(|n| (m, n))
-        .ok_or_else(|| EditError::new("the message is no longer there"))
+    Ok((m, node_of(ctx, r, m.range.start, &[MESSAGE, RETURN])?))
 }
 
-/// The blanks one level of nesting adds: what the first statement in a group has more than the
-/// group.
-fn unit(ctx: &Ctx, items: &[Item]) -> Option<String> {
-    items.iter().find_map(|item| {
-        let Item::Group(g) = item else { return None };
-        let outer = ctx.indent(g.range.start as usize);
-        let first = g.sections.iter().find_map(|s| s.items.first());
-        let inner = first.map(|i| ctx.indent(i.range().start as usize));
-        let more = inner.and_then(|i| i.strip_prefix(outer));
-        more.filter(|u| !u.is_empty())
-            .map(str::to_string)
-            .or_else(|| g.sections.iter().find_map(|s| unit(ctx, &s.items)))
-    })
-}
-
-/// A slot in the text: where its line starts, the blanks a statement there starts with, and its
-/// place in the outline (see `shape`).
-pub(super) struct Place {
-    pub at: usize,
-    pub indent: String,
-    pub entry: usize,
-    /// A blank line sets the body's first statement apart from the declarations.
-    apart: bool,
-}
-
-pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, EditError> {
-    let src = ctx.src;
-    // After the statement `last` of a list, with its blanks.
-    let after = |last: &Item| {
-        let at = next_line(src, last.range().end as usize);
-        (at, ctx.indent(last.range().start as usize).to_string())
-    };
-    let entry = |at: u32, texts: &[&str]| {
-        let found = |e: &Entry| e.at == at && (texts.is_empty() || texts.contains(&&*e.text));
-        outline
-            .iter()
-            .position(found)
-            .ok_or_else(|| EditError::new("the place for the message is no longer there"))
-    };
-    let mut apart = false;
-    let (at, indent, entry) = match slot {
-        Slot::Before { before } => {
-            let from = statement(&ctx.model, before)?.range().start;
-            let line = line_start(src, from as usize);
-            (line, ctx.indent(line).to_string(), entry(from, &[])?)
-        }
-        Slot::EndOf { end_of, section } => {
-            let Item::Group(g) = statement(&ctx.model, end_of)? else {
-                return err(format!("a {} holds no statements", end_of.kind));
-            };
-            let Some(s) = g.sections.get(*section) else {
-                return err("the group has no such part");
-            };
-            let (at, indent) = s.items.last().map_or_else(
-                || {
-                    let outer = ctx.indent(g.range.start as usize);
-                    let unit = unit(ctx, &ctx.model.items).unwrap_or_else(|| "    ".into());
-                    let under = next_line(src, s.head_range.end as usize);
-                    (under, format!("{outer}{unit}"))
-                },
-                after,
-            );
-            // What closes the section: the next `else`, or the group's `end`.
-            let closer = g.sections.get(section + 1);
-            let closer = closer.map_or(g.range.end, |next| next.head_range.start);
-            (at, indent, entry(closer, &["else", "end"])?)
-        }
-        Slot::End { .. } => {
-            let (at, indent) = ctx.model.items.last().map_or_else(
-                || {
-                    let top = ctx.top();
-                    apart = ctx.model.participants.iter().any(|p| p.declared)
-                        && !src[..top].ends_with("\n\n");
-                    (top, ctx.indent(top).to_string())
-                },
-                after,
-            );
-            (at, indent, outline.len())
-        }
-    };
-    Ok(Place {
-        at,
-        indent,
-        entry,
-        apart,
-    })
-}
-
-/// The place in `outline` of the statement that starts at `at`.
-pub(super) fn entry_at(outline: &[Entry], at: u32) -> usize {
-    let found = outline.iter().position(|e| e.at == at);
-    found.expect("the outline has every statement")
-}
-
-/// `edits` with the declarations that keep every participant in its place, once the diagram they
-/// leave is read again: it has the same participants and its outline is `expect`. Returns that
-/// outline too, with where each statement is now.
-fn checked(
-    ctx: &Ctx,
-    edits: Vec<TextEdit>,
-    expect: &[Entry],
-) -> Result<(Vec<TextEdit>, Vec<Entry>), EditError> {
-    let keep: Vec<&Participant> = ctx.model.participants.iter().collect();
-    let (edits, after) = ctx.pinned(edits, &keep)?;
-    let participants: Vec<_> = keep.into_iter().map(listed).collect();
-    let outline = verdict(ctx, &after, &participants, expect).map_err(Broken::alone)?;
-    Ok((edits, outline))
-}
-
-/// Writes a message into `slot`, with the blanks of the statement beside it (in a group that
-/// holds nothing yet: one level more than the group).
-pub fn add_message(src: &str, slot: &Slot, spec: &MessageSpec) -> Result<MessageEdit, EditError> {
-    let ctx = read(src)?;
+/// The line of a new message saying `spec` (no blanks before it) and its line in the outline.
+pub(super) fn message_line(ctx: &Ctx, spec: &MessageSpec) -> Result<(String, String), EditError> {
     let (End::Participant { id: from }, End::Participant { id: to }) = (&spec.from, &spec.to)
     else {
         return err(NOT_AN_EDGE);
@@ -280,24 +141,10 @@ pub fn add_message(src: &str, slot: &Slot, spec: &MessageSpec) -> Result<Message
     let label = label_of(spec)?;
     let line = if spec.dashed { "--" } else { "-" };
     let arrow = format!("{line}{}", head_text(spec.head, false)?);
-    let outline = shape(&ctx.model, &same, None);
-    let place = place(&ctx, &outline, slot)?;
-
-    let mut text = String::new();
-    if place.apart || (place.at > 0 && !src[..place.at].ends_with('\n')) {
-        text.push('\n');
-    }
-    text.push_str(&format!(
-        "{}{} {arrow} {}",
-        place.indent,
-        written(from),
-        written(to)
-    ));
+    let mut text = format!("{} {arrow} {}", written(from), written(to));
     if let Some(label) = label {
         text.push_str(&format!(" : {label}"));
     }
-    text.push('\n');
-
     let new = Message {
         key: String::new(),
         range: Range { start: 0, end: 0 },
@@ -320,20 +167,7 @@ pub fn add_message(src: &str, slot: &Slot, spec: &MessageSpec) -> Result<Message
         destroy: false,
         notes: Vec::new(),
     };
-    let mut expect = outline;
-    let entry = message_entry(&new, &same);
-    expect.insert(
-        place.entry,
-        Entry {
-            at: u32::MAX,
-            text: entry,
-        },
-    );
-    let (edits, outline) = checked(&ctx, vec![TextEdit::insert(place.at, text)], &expect)?;
-    Ok(MessageEdit {
-        edits,
-        at: outline[place.entry].at,
-    })
+    Ok((text, message_entry(&new, &same)))
 }
 
 /// Makes the message say `spec`, rewriting only what differs: an end's name, the arrow's head or
@@ -343,7 +177,7 @@ pub fn update_message(
     src: &str,
     r: &StatementRef,
     spec: &MessageSpec,
-) -> Result<MessageEdit, EditError> {
+) -> Result<ItemEdit, EditError> {
     let ctx = read(src)?;
     let (m, node) = message(&ctx, r)?;
     let label = label_of(spec)?;
@@ -405,20 +239,8 @@ pub fn update_message(
     let mut expect = outline;
     expect[entry].text = message_entry(&want, &same);
     let (edits, outline) = checked(&ctx, edits, &expect)?;
-    Ok(MessageEdit {
+    Ok(ItemEdit {
         edits,
         at: outline[entry].at,
     })
-}
-
-/// Deletes a message with the lines that depend on it: its bare notes, the `activate`,
-/// `deactivate` and `destroy` lines right after it. A participant only it named is declared.
-pub fn delete_message(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditError> {
-    let ctx = read(src)?;
-    let (m, _) = message(&ctx, r)?;
-    let outline = shape(&ctx.model, &same, None);
-    let mut expect = outline;
-    expect.remove(entry_at(&expect, m.range.start));
-    let edits = removal_edits(vec![whole_lines(src, m.range)]);
-    Ok(checked(&ctx, edits, &expect)?.0)
 }

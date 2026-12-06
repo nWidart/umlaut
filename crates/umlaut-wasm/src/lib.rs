@@ -510,11 +510,11 @@ fn statement_ref(src: &str, r: &str) -> Result<umlaut_core::StatementRef, Refusa
     Ok(r)
 }
 
-/// `{ edits, at }`: an edit of a message with the UTF-16 offset where the message starts in the
-/// edited text.
-fn message_edit_json(
+/// `{ edits, at }`: an edit of a statement with the UTF-16 offset where the statement starts in
+/// the edited text.
+fn item_edit_json(
     src: &str,
-    result: Result<umlaut_core::sequence::MessageEdit, umlaut_core::EditError>,
+    result: Result<umlaut_core::sequence::ItemEdit, umlaut_core::EditError>,
 ) -> Result<String, Refusal> {
     let r = done(src, result)?;
     let at = Utf16Map::new(&umlaut_core::apply(src, &r.edits)).offset(r.at);
@@ -522,10 +522,6 @@ fn message_edit_json(
         r#"{{"edits":{},"at":{at}}}"#,
         edits_json(src, r.edits)
     ))
-}
-
-fn message_spec(spec: &str) -> Result<umlaut_core::sequence::MessageSpec, Refusal> {
-    Ok(serde_json::from_str(spec)?)
 }
 
 /// `slot`: JSON `{ before: ref }`, `{ endOf: ref, section }` or `{ end: true }`, `ref` as in
@@ -539,32 +535,36 @@ fn slot_arg(src: &str, slot: &str) -> Result<umlaut_core::sequence::Slot, Refusa
     Ok(slot)
 }
 
-/// Writes a message into a gap `slot` (as in `slot_arg`) of a sequence diagram's body. `spec`:
-/// JSON `{ from, to, head, dashed, label }`. Returns `{ edits, at }`.
+/// Writes a statement into a gap `slot` (as in `slot_arg`) of a sequence diagram's body. `spec`:
+/// JSON `{ type: 'message', from, to, head, dashed, label }`, `{ type: 'divider', label }` or
+/// `{ type: 'delay', label }`. Returns `{ edits, at }`.
 #[wasm_bindgen]
-pub fn add_message(src: &str, slot: &str, spec: &str) -> Result<String, Refusal> {
+pub fn add_item(src: &str, slot: &str, spec: &str) -> Result<String, Refusal> {
     let slot = slot_arg(src, slot)?;
-    message_edit_json(
-        src,
-        umlaut_core::sequence::add_message(src, &slot, &message_spec(spec)?),
-    )
+    let spec: umlaut_core::sequence::ItemSpec = serde_json::from_str(spec)?;
+    item_edit_json(src, umlaut_core::sequence::add_item(src, &slot, &spec))
 }
 
 /// Makes message `message` say `spec`, rewriting only what differs. Returns `{ edits, at }`.
 #[wasm_bindgen]
 pub fn update_message(src: &str, message: &str, spec: &str) -> Result<String, Refusal> {
     let r = statement_ref(src, message)?;
-    message_edit_json(
-        src,
-        umlaut_core::sequence::update_message(src, &r, &message_spec(spec)?),
-    )
+    let spec: umlaut_core::sequence::MessageSpec = serde_json::from_str(spec)?;
+    item_edit_json(src, umlaut_core::sequence::update_message(src, &r, &spec))
 }
 
-/// Deletes message `message` with the lines that depend on it.
+/// Deletes statement `item` with the lines that depend on it.
 #[wasm_bindgen]
-pub fn delete_message(src: &str, message: &str) -> Result<String, Refusal> {
-    let r = statement_ref(src, message)?;
-    edits(src, umlaut_core::sequence::delete_message(src, &r))
+pub fn delete_item(src: &str, item: &str) -> Result<String, Refusal> {
+    let r = statement_ref(src, item)?;
+    edits(src, umlaut_core::sequence::delete_item(src, &r))
+}
+
+/// Gives message, divider or delay `item` the label `label` (blank: none). Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn set_item_label(src: &str, item: &str, label: &str) -> Result<String, Refusal> {
+    let r = statement_ref(src, item)?;
+    item_edit_json(src, umlaut_core::sequence::set_item_label(src, &r, label))
 }
 
 /// Moves the blocks from `first` to `last` (side by side in one section; the same for one block)
