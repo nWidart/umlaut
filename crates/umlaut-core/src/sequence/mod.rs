@@ -4,6 +4,7 @@
 pub mod edit;
 pub mod messages;
 pub mod model;
+pub mod moves;
 pub mod parser;
 
 pub use edit::{
@@ -18,6 +19,7 @@ pub use model::{
     ParticipantBox, ParticipantKind, Placement, Section, SeqHead, SequenceModel, Side,
     StatementRef,
 };
+pub use moves::{BlockMove, move_blocks};
 
 /// The model of `src` read as a sequence diagram, whatever its type (see `crate::read`).
 pub fn analyze(src: &str) -> SequenceModel {

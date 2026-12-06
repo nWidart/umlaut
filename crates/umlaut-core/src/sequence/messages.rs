@@ -65,7 +65,7 @@ fn label_of(spec: &MessageSpec) -> Result<Option<&str>, EditError> {
 }
 
 /// A head as written on the `left` or the right of an arrow's line.
-fn head_text(head: SeqHead, left: bool) -> Result<&'static str, EditError> {
+pub(super) fn head_text(head: SeqHead, left: bool) -> Result<&'static str, EditError> {
     Ok(match (head, left) {
         (SeqHead::Filled, false) => ">",
         (SeqHead::Filled, true) => "<",
@@ -144,7 +144,10 @@ fn relabel(node: &SyntaxNode, m: &Message, label: Option<&str>) -> Option<TextEd
 }
 
 /// The message `r` refers to and its node: a `MESSAGE` or a `RETURN`.
-fn message<'c>(ctx: &'c Ctx, r: &StatementRef) -> Result<(&'c Message, SyntaxNode), EditError> {
+pub(super) fn message<'c>(
+    ctx: &'c Ctx,
+    r: &StatementRef,
+) -> Result<(&'c Message, SyntaxNode), EditError> {
     let Item::Message(m) = statement(&ctx.model, r)? else {
         return err(format!("a {} is not a message", r.kind));
     };
@@ -172,15 +175,15 @@ fn unit(ctx: &Ctx, items: &[Item]) -> Option<String> {
 
 /// A slot in the text: where its line starts, the blanks a statement there starts with, and its
 /// place in the outline (see `shape`).
-struct Place {
-    at: usize,
-    indent: String,
-    entry: usize,
+pub(super) struct Place {
+    pub at: usize,
+    pub indent: String,
+    pub entry: usize,
     /// A blank line sets the body's first statement apart from the declarations.
     apart: bool,
 }
 
-fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, EditError> {
+pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, EditError> {
     let src = ctx.src;
     // After the statement `last` of a list, with its blanks.
     let after = |last: &Item| {
@@ -244,7 +247,7 @@ fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, EditError> 
 }
 
 /// The place in `outline` of the statement that starts at `at`.
-fn entry_at(outline: &[Entry], at: u32) -> usize {
+pub(super) fn entry_at(outline: &[Entry], at: u32) -> usize {
     let found = outline.iter().position(|e| e.at == at);
     found.expect("the outline has every statement")
 }
