@@ -65,7 +65,7 @@ function bounds(scene: Scene): Rect {
 /** A main label's pill: 7px padding and a 1px border on each side, as .uml-edge-label.main. */
 const labelWidth = (text: string) => textWidth(text, FONTS.label) + 16;
 
-function Diagram({ scene, background, t }: { scene: Scene; background: Background; t: Tokens }) {
+export function Diagram({ scene, background, t }: { scene: Scene; background: Background; t: Tokens }) {
   const view = bounds(scene);
   const canvas = background !== 'transparent' && <rect x={view.x} y={view.y} width={view.width} height={view.height} {...fill(t('bg-canvas'))} />;
   const svg = { xmlns: 'http://www.w3.org/2000/svg', width: view.width, height: view.height, viewBox: `${view.x} ${view.y} ${view.width} ${view.height}` };

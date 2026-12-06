@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
-import { ChangeSet, type ChangeDesc } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorState, type ChangeDesc } from '@codemirror/state';
 import { isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import type { Diagnostic, Range, TextEdit } from './model';
@@ -37,7 +37,11 @@ interface Props {
   onCursor?(offset: number): void;
   /** Whether undo / redo are possible, after every change. */
   onHistory?(canUndo: boolean, canRedo: boolean): void;
+  /** Typing, undo and redo do nothing; the text can still be read, selected and copied. */
+  readOnly?: boolean;
 }
+
+const readOnlyState = new Compartment();
 
 // Colours from the theme tokens in styles.css, so the editor follows light and dark.
 const tokens = EditorView.theme({
@@ -73,7 +77,7 @@ const CANVAS_SELECT = 'select.canvas';
  *  presses on the same boxes is one undo step. */
 const NUDGE = 'input.type.nudge';
 
-export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory }: Props) {
+export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory, readOnly = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   /** Set while `undoLast` probes the history: those changes are not reported, the last one kept. */
@@ -99,6 +103,7 @@ export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory
         tokens,
         plantumlSupport,
         lintGutter(),
+        readOnlyState.of([]),
         EditorView.updateListener.of((u) => {
           if (quiet.current) {
             if (u.docChanged) probed.current = u.changes;
@@ -125,6 +130,10 @@ export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory
     // The editor owns the document after mount; `initial` is only the seed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    view.current!.dispatch({ effects: readOnlyState.reconfigure(readOnly ? EditorState.readOnly.of(true) : []) });
+  }, [readOnly]);
 
   useImperativeHandle(ref, () => ({
     getText: () => view.current!.state.doc.toString(),

@@ -5,7 +5,8 @@ import { memo, type ReactNode } from 'react';
 import { DASH } from './edges';
 import { stereoText, textWidth } from './geometry';
 import { PARTICIPANT_COLORS, PARTICIPANT_GLYPHS, PARTICIPANT_LABELS } from './icons';
-import type { SeqHead } from './model';
+import type { DiffStatus, SeqHead } from './model';
+import type { SeqMarks } from './seqCompare';
 import {
   BAR, GROUP, HEAD, LINE, NOTE_LINE, NOTE_PAD, SELF, SEQ_FONTS,
   type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow,
@@ -36,7 +37,19 @@ interface Props {
   lifted?: ReadonlySet<string> | null;
   /** A message just written from the keyboard: it settles into its place. */
   fresh?: string | null;
+  /** What changed, on a comparison's drawing (seqCompare.ts): changed rows and participants are
+   *  coloured and get a glyph in the left gutter, unchanged rows are dimmed. */
+  marks?: SeqMarks | null;
 }
+
+/** A change's colour token, and the glyph that says it without colour. */
+const CHANGE: Partial<Record<DiffStatus, { color: string; soft: string; glyph: string }>> = {
+  added: { color: 'added-text', soft: 'added-soft', glyph: '+' },
+  removed: { color: 'danger-text', soft: 'danger-soft', glyph: '−' },
+  changed: { color: 'warning-text', soft: 'warning-soft', glyph: '~' },
+};
+/** How far left of the drawing the glyphs of changed rows are. */
+export const GUTTER = 16;
 
 /** A colour as PlantUML writes it (`#red`, `#FF8800`), for SVG; null when it is not a plain one. */
 function cssColor(c: string | null): string | null {
@@ -63,11 +76,20 @@ export function arrowHead(kind: SeqHead, x: number, y: number, dir: number, colo
 }
 
 // Memoised: a dragged head redraws the strip on every move, not the body under it.
-export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, tabStop = null, drag = null, labeling = null, range, lifted = null, fresh = null }: Props) {
+export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, tabStop = null, drag = null, labeling = null, range, lifted = null, fresh = null, marks = null }: Props) {
   const picked = (key: string) => key === pickedItem || !!range?.has(key);
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
   const sans = sansFont(t);
+  const changeOf = (status: DiffStatus | undefined) => (status ? CHANGE[status] : undefined);
+  const participantStatus = (id: string) => marks?.participants.get(id)?.status;
+  /** A glyph in a soft badge, centred on (x, y). */
+  const glyph = (c: NonNullable<ReturnType<typeof changeOf>>, x: number, y: number) => (
+    <g className="seq-glyph">
+      <rect x={x - 7.5} y={y - 7.5} width={15} height={15} rx={4} {...fill(t(c.soft))} {...stroke(t(c.color), 0.5)} />
+      <text x={x} y={baseline(y, 12)} textAnchor="middle" {...sans(12, 700)} fill={t(c.color)}>{c.glyph}</text>
+    </g>
+  );
   /** Text drawn over lifelines keeps a rim in the canvas colour, so the lines do not cross it. */
   const rim = { stroke: t('bg-canvas'), strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
 
@@ -87,6 +109,9 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     const own = cssColor(p.color);
     const color = own ?? t(`kind-${PARTICIPANT_COLORS[p.kind]}-fg`);
     const selected = pickedParticipant === p.id;
+    const status = participantStatus(p.id);
+    const change = changeOf(status);
+    const removed = status === 'removed';
     const stereo = stereoText(p);
     const mid = r.y + r.height / 2 + 1.5 + (stereo ? HEAD.stereo / 2 : 0);
     const text = Math.max(...c.lines.map((l) => textWidth(l, SEQ_FONTS.name)));
@@ -98,12 +123,14 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
           role: 'option', 'aria-selected': selected, tabIndex: p.id === tabStop ? 0 : -1,
           'aria-label': `${p.label}, ${PARTICIPANT_LABELS[p.kind].toLowerCase()}${p.declared ? '' : ', not declared'}`,
         })}
+        data-change={status} opacity={removed ? 0.7 : undefined}
       >
         <title>{`${PARTICIPANT_LABELS[p.kind]} ${p.id}${p.declared ? '' : ' (not declared)'}`}</title>
         {interactive && <rect className="seq-focus" x={r.x - 3} y={r.y - 3} width={r.width + 6} height={r.height + 6} rx={11} />}
         <rect
           x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('surface-node'))}
-          {...stroke(t(selected ? 'accent' : 'border-node'))} strokeWidth={selected ? 1.5 : 1} strokeDasharray={p.declared ? undefined : '4 3'}
+          {...stroke(t(change ? change.color : selected ? 'accent' : 'border-node'))} strokeWidth={selected || change ? 1.5 : 1}
+          strokeDasharray={p.declared && !removed ? undefined : '4 3'}
         />
         {/* Its own colour tints the box, as PlantUML fills it. */}
         {own && <rect data-tint x={r.x + 1} y={r.y + 1} width={r.width - 2} height={r.height - 2} rx={7.5} {...fill(own, 0.2)} />}
@@ -122,6 +149,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
             <tspan key={i} x={left + HEAD.icon + HEAD.gap} y={baseline(mid + (i - (c.lines.length - 1) / 2) * LINE, 13)}>{l}</tspan>
           ))}
         </text>
+        {change && glyph(change, r.x + 1, r.y + 1)}
       </g>
     );
   };
@@ -140,8 +168,10 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   const lifeline = (c: SeqColumn) => {
     const parts: ReactNode[] = [];
     let y = c.head.y + c.head.height;
+    // A removed participant's column is a ghost: its lifeline in the colour of what was removed.
+    const color = t(participantStatus(c.p.id) === 'removed' ? 'danger-text' : 'border-strong');
     const segment = (to: number, dotted: boolean) => {
-      if (to > y) parts.push(<line key={y} x1={c.x} x2={c.x} y1={y} y2={to} {...stroke(t('border-strong'))} strokeDasharray={dotted ? '1 5' : DASH} strokeLinecap={dotted ? 'round' : undefined} strokeWidth={dotted ? 1.5 : 1} />);
+      if (to > y) parts.push(<line key={y} x1={c.x} x2={c.x} y1={y} y2={to} {...stroke(color)} strokeDasharray={dotted ? '1 5' : DASH} strokeLinecap={dotted ? 'round' : undefined} strokeWidth={dotted ? 1.5 : 1} />);
       y = Math.max(y, to);
     };
     for (const [a, b] of layout.delays) {
@@ -181,8 +211,14 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
 
   const message = (r: MessageRow) => {
     const { m, x1, x2, lineY: y } = r;
-    const color = cssColor(m.color) ?? t('edge');
-    const line = { fill: 'none', stroke: color, strokeWidth: 1.25, strokeDasharray: m.dashed ? DASH : undefined, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+    const mark = marks?.rows.get(r.key);
+    const change = changeOf(mark?.status);
+    const removed = mark?.status === 'removed';
+    const color = change ? t(change.color) : cssColor(m.color) ?? t('edge');
+    const line = { fill: 'none', stroke: color, strokeWidth: change ? 1.5 : 1.25, strokeDasharray: m.dashed || removed ? DASH : undefined, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+    /** A changed label's old lines come first: muted and struck through, as a removed label. */
+    const old = mark?.oldLines ?? 0;
+    const struck = (i: number) => removed || i < old;
     const circle = (x: number, cy: number) => <circle cx={x} cy={cy} r={3.5} {...fill(t('bg-canvas'))} stroke={color} strokeWidth={1.25} />;
     // A circle sits at the lifeline; the head then points at the circle.
     const inset = (on: boolean) => (on ? 7.5 : 0);
@@ -219,8 +255,11 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
         {r.label.lines.length > 0 && r.key !== labeling && (
           <text textAnchor={r.label.anchor} {...sans(12)} fill={t('text-primary')} {...rim} style={{ whiteSpace: 'pre' }}>
             {r.label.lines.map((l, i) => (
-              <tspan key={i} x={r.label.x} y={baseline(r.label.y + i * LINE, 12)}>
-                {i === 0 && r.label.number && <tspan fontWeight={600} fill={t('text-secondary')}>{r.label.number}{l ? ' ' : ''}</tspan>}
+              <tspan
+                key={i} x={r.label.x} y={baseline(r.label.y + i * LINE, 12)} data-old={i < old || undefined}
+                fill={i < old ? t('text-tertiary') : undefined} textDecoration={struck(i) ? 'line-through' : undefined}
+              >
+                {i === old && r.label.number && <tspan fontWeight={600} fill={t('text-secondary')}>{r.label.number}{l ? ' ' : ''}</tspan>}
                 {l}
               </tspan>
             ))}
@@ -234,11 +273,14 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   /** A frame's box and the lines between its sections: under the lifelines. */
   const frame = (r: GroupRow) => {
     const f = r.frame;
+    const status = marks?.rows.get(r.key)?.status;
+    const change = changeOf(status);
     return (
       <g key={r.key} data-group={r.key}>
         <rect
           x={f.x + 0.5} y={f.y + 0.5} width={f.width - 1} height={f.height - 1} rx={8}
-          {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(picked(r.key) ? 'accent' : 'package-border'))}
+          {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(change ? change.color : picked(r.key) ? 'accent' : 'package-border'))}
+          strokeDasharray={status === 'removed' ? DASH : undefined}
         />
         {r.sections.map((s, i) => (
           <line key={i} x1={f.x + 1} x2={f.x + f.width - 1} y1={s.y + 0.5} y2={s.y + 0.5} {...stroke(t('package-border'))} strokeDasharray={DASH} />
@@ -325,6 +367,24 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     return r.type === 'group' ? [one(r.y, r.height), ...r.sections.map((s, i) => one(s.y, GROUP.section, i + 1))] : one(r.y, r.height);
   };
 
+  /** A row on a comparison's drawing: an unchanged one dimmed, a changed one on a band of its
+   *  colour with its glyph in the gutter. */
+  const marked = (r: SeqRow) => {
+    const mark = marks?.rows.get(r.key);
+    if (!mark) return row(r);
+    const change = changeOf(mark.status);
+    return (
+      <g key={r.key} data-change={mark.status} opacity={change ? undefined : 0.5}>
+        {row(r)}
+        {change && glyph(change, x0 - GUTTER, r.type === 'message' ? r.lineY : r.y + r.height / 2)}
+      </g>
+    );
+  };
+  const changeBand = (r: SeqRow) => {
+    const change = changeOf(marks?.rows.get(r.key)?.status);
+    return change && <rect key={r.key} x={x0} y={r.y} width={width} height={r.height} rx={4} {...fill(t(change.soft))} />;
+  };
+
   const frames = layout.rows.filter((r): r is GroupRow => r.type === 'group');
   const isLifted = (r: SeqRow) => !!lifted?.has(r.key);
   const heads = layout.columns.filter((c) => part === 'all' || c.created === (part === 'body'));
@@ -335,12 +395,13 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
         <>
           {interactive && layout.rows.map(hit)}
           <g className="seq-shapes">
+            {marks && layout.rows.map(changeBand)}
             {frames.filter((r) => !isLifted(r)).map(frame)}
             {layout.columns.map(lifeline)}
             {layout.bars.map((b, i) => (
               <rect key={i} data-bar x={b.x + 0.5} y={b.y1} width={BAR - 1} height={b.y2 - b.y1} rx={2} {...fill(cssColor(b.color) ?? t('surface-node'))} {...stroke(t('border-strong'))} />
             ))}
-            {layout.rows.filter((r) => !isLifted(r)).map(row)}
+            {layout.rows.filter((r) => !isLifted(r)).map(marked)}
             {lifted && (
               <g className="seq-lifted">
                 {frames.filter(isLifted).map(frame)}

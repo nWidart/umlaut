@@ -1,8 +1,11 @@
 // The words for a diff (core.ts `diff`): a short summary, and one line per change. Every place that
 // shows what changed between two versions says it with these.
-import type { Diff, DiffEntry, DiffSummary, ElementKind, FieldChange, RowDiff, SeqItem } from './model';
+import type { Diff, DiffEntry, DiffSummary, ElementKind, FieldChange, ParticipantDiff, RowDiff, SeqItem } from './model';
 
 export type Glyph = '+' | '−' | '~';
+
+/** The class that colours a change by its glyph: `change-added`… */
+export const GLYPH_CLASS: Record<Glyph, string> = { '+': 'added', '−': 'removed', '~': 'changed' };
 
 export interface ChangeLine {
   glyph: Glyph;
@@ -43,35 +46,40 @@ export function describe(diff: Diff): ChangeLine[] {
       return out;
     }
     case 'sequence': {
-      const out: ChangeLine[] = [];
-      for (const p of diff.participants) {
-        const what = `${p.kind} ${p.name}`;
-        if (p.status !== 'changed') {
-          if (p.status !== 'unchanged') out.push(line(p, what));
-          continue;
-        }
-        for (const c of p.changes) {
-          const text = c.field === 'label' ? `Renamed ${c.before} to ${c.after}`
-            : c.field === 'id' ? `${p.name}: changed alias ${c.before} to ${c.after}`
-            : c.field === 'order' ? `Moved ${what} in the order`
-            : `${p.name}: ${fieldChange(c)}`;
-          out.push({ glyph: '~', text });
-        }
-      }
+      const out = diff.participants.flatMap(participantLines);
       rowLines(diff.rows, out);
       return out;
     }
   }
 }
 
+/** What changed about one participant of a sequence diagram: nothing for an unchanged one. */
+export function participantLines(p: ParticipantDiff): ChangeLine[] {
+  const what = `${p.kind} ${p.name}`;
+  if (p.status !== 'changed') return p.status === 'unchanged' ? [] : [line(p, what)];
+  return p.changes.map((c) => ({
+    glyph: '~',
+    text: c.field === 'label' ? `Renamed ${c.before} to ${c.after}`
+      : c.field === 'id' ? `${p.name}: changed alias ${c.before} to ${c.after}`
+      : c.field === 'order' ? `Moved ${what} in the order`
+      : `${p.name}: ${fieldChange(c)}`,
+  }));
+}
+
+/** What changed about one row of a sequence diagram's body (not the rows inside it); null when
+ *  it is unchanged. */
+export function rowLine(r: RowDiff): ChangeLine | null {
+  if (r.status === 'unchanged') return null;
+  const statement = r.changes.find((c) => c.field === 'statement');
+  return statement
+    ? { glyph: '~', text: `Changed ${ROW_NAME[r.type]}${statement.before} to ${statement.after}` }
+    : line(r, `${ROW_NAME[r.type]}${r.text}`, r.changes);
+}
+
 function rowLines(rows: RowDiff[], out: ChangeLine[]) {
   for (const r of rows) {
-    if (r.status !== 'unchanged') {
-      const statement = r.changes.find((c) => c.field === 'statement');
-      out.push(statement
-        ? { glyph: '~', text: `Changed ${ROW_NAME[r.type]}${statement.before} to ${statement.after}` }
-        : line(r, `${ROW_NAME[r.type]}${r.text}`, r.changes));
-    }
+    const own = rowLine(r);
+    if (own) out.push(own);
     r.sections?.forEach((s, k) => {
       if (k > 0 && s.status !== 'unchanged' && s.status !== r.status) {
         out.push(line(s, `branch ${s.text}`, s.changes));

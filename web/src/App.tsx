@@ -41,6 +41,7 @@ import { SequenceCanvas, type DraftHandlers, type SeqTarget, type SequenceHandle
 import { DRAFT, NEW_PARTICIPANT, answers, findItem, holderOf, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, rowsBetween, sameSlot, type SeqSlot, type SlotAt } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast, type ToastAction } from './toast';
+import { Timeline } from './Timeline';
 import { VersionsPanel } from './VersionsPanel';
 import { useRoutes } from './useRoutes';
 import { RelationIds, SequenceIds, flatItems, type RelationRef } from './anchors';
@@ -288,6 +289,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const [palette, setPalette] = useState<{ connectFrom?: string; opening: number } | null>(null);
   /** The versions panel, opened at its release form or at its list. */
   const [versionsShown, setVersionsShown] = useState<{ release: boolean } | null>(null);
+  /** Compare mode (Timeline.tsx): the text as it was when it started, which nothing changes until
+   *  it ends; the version pinned first. The canvas and the source are read only meanwhile. */
+  const [comparing, setComparing] = useState<{ text: string; pin?: string } | null>(null);
   const openings = useRef(0);
   /** Where a dragged class or package tab would move: the package frame under it, or (`out`) the
    *  parent package or diagram root (null) a class is dragged out to; `refused` says why the move
@@ -1513,6 +1517,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
 
   const restoreVersion = (v: Version, text: string) => {
     setVersionsShown(null);
+    setComparing(null);
     if (text === getText()) return showToast(`The diagram is already as in ${v.tag}.`);
     replaceText(text);
     showToast(`Restored ${v.tag}. Undo brings back the text from before.`);
@@ -1949,6 +1954,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from, opening: ++openings.current }); },
     exportDiagram: (format, scope) => void exportDiagram(format, scope),
     showVersions: (release) => { setMenu(null); setVersionsShown({ release }); },
+    compareVersions: (pin) => { setMenu(null); setVersionsShown(null); setComparing({ text: getText(), pin }); },
     setExportOptions: (change) => setExportOptions((o) => ({ ...o, ...change })),
     saveNow: host.saveNow && (async () => {
       try {
@@ -1989,8 +1995,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const onKey = useRef<(e: KeyboardEvent) => boolean>(() => false);
   onKey.current = (e) => {
     // The palette keeps its keys to itself. Its state is no guard: it clears on the close event, a
-    // task after Escape, so a key pressed right after would be dropped.
-    if (menu || quick) return false;
+    // task after Escape, so a key pressed right after would be dropped. Compare mode edits nothing.
+    if (menu || quick || comparing) return false;
     // In the inspector and the class bar, plain keys belong to their controls (Enter on a button,
     // letters in a select, ⌫ in a field); only ⌘ / Ctrl shortcuts reach the canvas. The event's
     // path, not its target: a control may remove itself on the key (Escape closing a select).
@@ -2082,6 +2088,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           : null;
   const context = contextFor.current();
   const focusAction = actionById('view.focus');
+  const toastPill = toast && (
+    <div className="toast" role="status" data-canvas-control>
+      {toast.message}
+      {toast.action && <button type="button" onClick={toast.action.run}>{toast.action.label}</button>}
+    </div>
+  );
 
   return (
     <div className={narrow ? 'app narrow' : 'app'}>
@@ -2103,10 +2115,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           <span className="label">Inspector</span>
         </button>
         <span className="toolbar-sep" />
-        <button className="icon" onClick={commands.undo} disabled={!history.undo} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
-        <button className="icon" onClick={commands.redo} disabled={!history.redo} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
+        <button className="icon" onClick={commands.undo} disabled={!history.undo || !!comparing} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
+        <button className="icon" onClick={commands.redo} disabled={!history.redo || !!comparing} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
         <span className="toolbar-sep" />
-        <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
+        <button className="search-btn" onClick={commands.openPalette} disabled={!!comparing} title="All actions"><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
         <button
           className={versionsShown ? 'on' : ''}
@@ -2115,6 +2127,14 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           onClick={() => commands.showVersions(true)}
         >
           Versions
+        </button>
+        <button
+          className={comparing ? 'on' : ''}
+          aria-pressed={!!comparing}
+          title="Compare versions on the canvas, from a timeline"
+          onClick={() => (comparing ? setComparing(null) : commands.compareVersions())}
+        >
+          Compare
         </button>
         <button
           className="export-btn"
@@ -2150,7 +2170,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           inert={!sourceShown}
           {...(narrow && { role: 'tabpanel', 'aria-labelledby': 'source-tab' })}
         >
-          <Editor ref={editor} initial={initial} onChange={onTextChange} onUndoLast={mapPositions} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
+          <Editor ref={editor} initial={initial} readOnly={!!comparing} onChange={onTextChange} onUndoLast={mapPositions} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
           {(parseError || diagnostics.length > 0) && (
             <details className="diagnostics" open>
               <summary>
@@ -2184,6 +2204,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           onFocus={onCanvasFocus}
         >
           <MarkerDefs />
+          {/* While comparing, the canvas under the comparison takes no input, and keeps its state. */}
+          <div className="contents" inert={!!comparing}>
           {seqLayout ? (
             <NamingContext value={seqNaming}>
               <SequenceCanvas
@@ -2291,24 +2313,33 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           </NamingContext></InteractionContext>
           )}
           {blank && <EmptyCanvas context={context} />}
+          </div>
+          {comparing ? (
+            <Timeline
+              versions={host.versions}
+              current={comparing.text}
+              pin={comparing.pin}
+              toast={toastPill}
+              onRestore={restoreVersion}
+              onShowVersions={commands.showVersions}
+              onClose={() => setComparing(null)}
+            />
+          ) : (
           <div className="canvas-chrome">
             {!seq && <ViewportPill context={context} />}
             <div className="canvas-center">
               <div className="canvas-above">
-                {toast && (
-                  <div className="toast" role="status" data-canvas-control>
-                    {toast.message}
-                    {toast.action && <button type="button" onClick={toast.action.run}>{toast.action.label}</button>}
-                  </div>
-                )}
+                {toastPill}
                 {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
               </div>
               {seq ? <SequenceDock context={context} /> : <CanvasDock context={context} />}
             </div>
           </div>
+          )}
         </main>
         {inspector.mode !== 'docked' && <InspectorRail onOpen={inspector.show} selected={selectionKey(context) !== 'diagram'} />}
         {inspector.mode !== 'rail' && model && (
+          <div className="contents" inert={!!comparing}>
           <ErrorBoundary key={selectionKey(context)} onError={(e) => showToast(`The inspector failed: ${e.message}. Your diagram is unchanged.`)}>
             <Inspector
               context={{ ...context, model }}
@@ -2324,6 +2355,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
               onClose={inspector.hide}
             />
           </ErrorBoundary>
+          </div>
         )}
       </div>
       {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
@@ -2345,6 +2377,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           release={versionsShown.release}
           onRestore={restoreVersion}
           onDuplicate={duplicateVersion}
+          onCompare={(v) => commands.compareVersions(v.id)}
           onClose={() => setVersionsShown(null)}
         />
       )}
