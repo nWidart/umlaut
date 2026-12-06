@@ -123,7 +123,7 @@ function drawn(path: string, text: string | null): { text: string; p: Preview | 
 }
 
 /** Whether `ref`'s element has come near the viewport (once true, stays true). */
-function useSeen(ref: RefObject<Element | null>): boolean {
+export function useSeen(ref: RefObject<Element | null>): boolean {
   const [seen, setSeen] = useState(false);
   useEffect(() => {
     const el = ref.current;

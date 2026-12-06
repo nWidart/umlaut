@@ -55,6 +55,13 @@ pub fn detect(src: &str) -> String {
     to_json(&umlaut_core::detect(src))
 }
 
+/// What changed from the diagram `before` describes to the one `after` describes (`Diff` in
+/// web/src/model.ts). It holds no offsets: it addresses things by the models' ids and indexes.
+#[wasm_bindgen]
+pub fn diff(before: &str, after: &str) -> String {
+    to_json(&umlaut_core::diff(before, after))
+}
+
 /// `positions`: JSON object `{ "<element id>": [x, y] }`.
 #[wasm_bindgen]
 pub fn set_positions(src: &str, positions: &str) -> Result<String, JsError> {

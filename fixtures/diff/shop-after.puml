@@ -1,0 +1,47 @@
+@startuml
+' A shop, after. Compared with shop-before.puml:
+' Cart is renamed Basket, Invoice moves into shop, Ledger goes, PaymentService comes,
+' Order and Line change, and so do three relations. Customer only moves.
+
+class Customer <<actor>>
+note bottom of Customer : Signs in first
+
+package shop {
+    interface Payment
+    class CardPayment
+    Payment <|.. CardPayment
+
+    class Order<T> {
+        +id: Long
+        +total(currency: Currency): Money
+        +refund(): Receipt
+    }
+    class Basket {
+        +items: List<Line>
+        +add(line: Line)
+        +clear()
+    }
+    entity Line <<value>>
+    enum Status {
+        PAID
+        OPEN
+    }
+    class Invoice {
+        +number: String
+    }
+    class PaymentService
+    note "Prices exclude tax" as N1
+
+    Line --o Order : holds
+    Basket --> Order : checks out
+    PaymentService ..> Payment
+}
+package billing {
+}
+
+Order "*" <-- "0..1" Customer : places
+
+' @pos shop.Order 100 100
+' @pos shop.Basket 300 100
+' @pos Customer 140 320
+@enduml

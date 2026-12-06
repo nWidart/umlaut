@@ -1,0 +1,124 @@
+// The words for a diff (core.ts `diff`): a short summary, and one line per change. Every place that
+// shows what changed between two versions says it with these.
+import type { Diff, DiffEntry, DiffSummary, ElementKind, FieldChange, RowDiff, SeqItem } from './model';
+
+export type Glyph = '+' | '−' | '~';
+
+export interface ChangeLine {
+  glyph: Glyph;
+  text: string;
+}
+
+/** `2 added, 1 changed, 1 removed`; `Layout only` when only saved positions moved. */
+export function summarize({ added, changed, removed, moved }: DiffSummary): string {
+  const parts = [[added, 'added'], [changed, 'changed'], [removed, 'removed'], [moved, 'moved']] as const;
+  const said = parts.filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`);
+  if (!said.length) return 'No changes';
+  if (said.length === 1 && moved) return 'Layout only';
+  return said.join(', ');
+}
+
+/** One line per change, in the order the diagram reads. */
+export function describe(diff: Diff): ChangeLine[] {
+  switch (diff.diagram) {
+    case 'kind_changed':
+      return [{ glyph: '~', text: `Changed the diagram from a ${diff.before} diagram to a ${diff.after} diagram` }];
+    case 'class': {
+      const out: ChangeLine[] = [];
+      for (const e of diff.elements) {
+        const what = `${kindName(e.kind)} ${e.name}`;
+        if (e.status !== 'changed') out.push(line(e, what));
+        for (const c of e.changes) out.push({ glyph: '~', text: elementChange(e.name, e.kind, c) });
+        for (const m of e.members) {
+          if (m.status === 'unchanged') continue;
+          const moved = m.changes.some((c) => c.field === 'order');
+          const text = m.status === 'changed' && !moved ? `changed member ${m.changes[0].before} to ${m.text}` : `${verb(m.status)} member ${m.text}`;
+          out.push({ glyph: glyph(m.status), text: `${e.name}: ${text}${moved ? ' in the order' : ''}` });
+        }
+      }
+      for (const r of diff.relations) {
+        out.push(line(r, `relation ${r.text}`, r.changes));
+      }
+      for (const p of diff.packages) out.push(line(p, `package ${(p.after ?? p.before)!}`));
+      return out;
+    }
+    case 'sequence': {
+      const out: ChangeLine[] = [];
+      for (const p of diff.participants) {
+        const what = `${p.kind} ${p.name}`;
+        if (p.status !== 'changed') {
+          if (p.status !== 'unchanged') out.push(line(p, what));
+          continue;
+        }
+        for (const c of p.changes) {
+          const text = c.field === 'label' ? `Renamed ${c.before} to ${c.after}`
+            : c.field === 'id' ? `${p.name}: changed alias ${c.before} to ${c.after}`
+            : c.field === 'order' ? `Moved ${what} in the order`
+            : `${p.name}: ${fieldChange(c)}`;
+          out.push({ glyph: '~', text });
+        }
+      }
+      rowLines(diff.rows, out);
+      return out;
+    }
+  }
+}
+
+function rowLines(rows: RowDiff[], out: ChangeLine[]) {
+  for (const r of rows) {
+    if (r.status !== 'unchanged') {
+      const statement = r.changes.find((c) => c.field === 'statement');
+      out.push(statement
+        ? { glyph: '~', text: `Changed ${ROW_NAME[r.type]}${statement.before} to ${statement.after}` }
+        : line(r, `${ROW_NAME[r.type]}${r.text}`, r.changes));
+    }
+    r.sections?.forEach((s, k) => {
+      if (k > 0 && s.status !== 'unchanged' && s.status !== r.status) {
+        out.push(line(s, `branch ${s.text}`, s.changes));
+      }
+      rowLines(s.rows, out);
+    });
+  }
+}
+
+/** What a row's text starts with: a group's, a note's and a ref's already say what they are. */
+const ROW_NAME: Record<SeqItem['type'], string> = {
+  message: 'message ', note: '', group: '', divider: 'divider ', delay: 'delay ', space: 'space ', ref: '', lifecycle: '', raw: 'statement ',
+};
+
+/** `Added class Order`; a changed thing with its changes in brackets; `Moved … on the canvas`. */
+function line(e: DiffEntry<unknown>, what: string, changes: FieldChange[] = []): ChangeLine {
+  const detail = changes.length ? ` (${changes.map(fieldChange).join('; ')})` : '';
+  const tail = e.status === 'moved' ? ' on the canvas' : detail;
+  return { glyph: glyph(e.status), text: `${capital(verb(e.status))} ${what}${tail}` };
+}
+
+function elementChange(name: string, kind: ElementKind, c: FieldChange): string {
+  switch (c.field) {
+    case 'name': return `Renamed ${c.before} to ${c.after}`;
+    case 'package': return `Moved ${kindName(kind)} ${name} from ${place(c.before)} to ${place(c.after)}`;
+    case 'text': return `Changed ${kindName(kind)} text from “${c.before}” to “${c.after}”`;
+    default: return `${name}: ${fieldChange(c)}`;
+  }
+}
+
+const place = (pkg: string | null) => (pkg ? `package ${pkg}` : 'the top level');
+
+const FIELD_NAMES: Record<string, string> = {
+  generics: 'type parameters', fromCard: 'cardinality at the start', toCard: 'cardinality at the end', box: 'box', color: 'colour',
+};
+
+/** `kind class → entity`, `label none → reads`. */
+function fieldChange({ field, before, after }: FieldChange): string {
+  const value = (v: string | null) => (v === null ? 'none' : v.replaceAll('_', ' '));
+  return `${FIELD_NAMES[field] ?? field} ${value(before)} → ${value(after)}`;
+}
+
+const kindName = (kind: ElementKind) => kind.replace('_', ' ');
+
+const verb = (status: DiffEntry<unknown>['status']) =>
+  ({ added: 'added', removed: 'removed', changed: 'changed', moved: 'moved', unchanged: 'kept' })[status];
+
+const glyph = (status: DiffEntry<unknown>['status']): Glyph => (status === 'added' ? '+' : status === 'removed' ? '−' : '~');
+
+const capital = (s: string) => s[0].toUpperCase() + s.slice(1);

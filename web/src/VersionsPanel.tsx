@@ -1,18 +1,23 @@
 // The open diagram's versions: release one (a snapshot of the text, with a tag and optional label
-// and notes), and list them newest first, each with what can be done with it. The host keeps them
-// (host.ts); the workspace restores and duplicates (App.tsx).
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+// and notes), and list them newest first, each with what it changed and what can be done with it.
+// The host keeps them (host.ts); the workspace restores and duplicates (App.tsx).
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+import { describe, summarize, type Glyph } from './changes';
+import { diff } from './core';
 import type { Versions } from './host';
-import { CloseIcon } from './icons';
+import { Chevron, CloseIcon } from './icons';
 import { checkDetails, nextTag, type Version, type VersionDetails } from './library';
 import { exactly, when } from './LibraryPage';
 import { errorMessage as message } from './textEdits';
 import { TextArea, TextInput } from './TextInput';
-import { Thumbnail, usePreview } from './Thumbnail';
+import type { Diff } from './model';
+import { Thumbnail, usePreview, useSeen } from './Thumbnail';
 import { useToast } from './toast';
 
 interface Props {
   versions: Versions;
+  /** The text as it is when the panel opens, compared with the newest version. */
+  text: string;
   /** Moves the keyboard to the release form (else to the list). */
   release: boolean;
   /** Replaces the text with a version's; the panel closes first. */
@@ -22,7 +27,7 @@ interface Props {
   onClose(): void;
 }
 
-export function VersionsPanel({ versions, release, onRestore, onDuplicate, onClose }: Props) {
+export function VersionsPanel({ versions, text, release, onRestore, onDuplicate, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const tagInput = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -40,6 +45,8 @@ export function VersionsPanel({ versions, release, onRestore, onDuplicate, onClo
     }
   }, [versions]);
   useEffect(() => { void reload(); }, [reload]);
+  const snapshots = useSnapshots(versions);
+  const [current] = useState(text);
 
   useLayoutEffect(() => ref.current?.showModal(), []);
   // Once loaded, the keyboard goes to the tag (Enter releases), or to the newest version.
@@ -59,6 +66,8 @@ export function VersionsPanel({ versions, release, onRestore, onDuplicate, onClo
   };
 
   const newest = [...(list ?? [])].reverse();
+  const latest = newest[0];
+  const currentChanges = useChanges(latest && (() => snapshots.read(latest.id).then((t) => diff(t, current))), `${latest?.id}`);
   return (
     <dialog
       ref={ref}
@@ -86,14 +95,25 @@ export function VersionsPanel({ versions, release, onRestore, onDuplicate, onClo
       {list && !list.length && !loadError && (
         <p className="versions-empty">A version is a snapshot of this diagram that you release to come back to: restore it or copy it as a new diagram later.</p>
       )}
+      {latest && (
+        <section className="versions-current" aria-label="Current text">
+          <div className="version-title">
+            <span className="versions-current-name">Current text</span>
+            <span className="version-date">compared with {latest.tag}</span>
+          </div>
+          <Changes diff={currentChanges} />
+        </section>
+      )}
       {newest.length > 0 && (
         <ul className="versions-list" ref={listRef} aria-label="Released versions">
-          {newest.map((v) => (
+          {newest.map((v, k) => (
             <VersionItem
               key={v.id}
               version={v}
+              previous={newest[k + 1]}
               all={list!}
               versions={versions}
+              snapshots={snapshots}
               onRestore={(text) => onRestore(v, text)}
               onDuplicate={(text) => onDuplicate(v, text)}
               onChanged={reload}
@@ -172,10 +192,86 @@ function ReleaseForm({ suggested, versions, tagRef, onRelease }: {
   );
 }
 
-function VersionItem({ version: v, all, versions, onRestore, onDuplicate, onChanged, onDeleted }: {
+/** Snapshot texts, each read once while the panel is open, and the diff between two of them. */
+function useSnapshots(versions: Versions) {
+  return useMemo(() => {
+    const texts = new Map<string, Promise<string>>();
+    const diffs = new Map<string, Promise<Diff>>();
+    const read = (id: string) => {
+      let text = texts.get(id);
+      if (!text) {
+        text = versions.read(id);
+        texts.set(id, text);
+        text.catch(() => texts.delete(id)); // read again next time
+      }
+      return text;
+    };
+    const between = (before: string, after: string) => {
+      const key = `${before}>${after}`;
+      let d = diffs.get(key);
+      if (!d) {
+        d = Promise.all([read(before), read(after)]).then(([b, a]) => diff(b, a));
+        diffs.set(key, d);
+        d.catch(() => diffs.delete(key));
+      }
+      return d;
+    };
+    return { read, between };
+  }, [versions]);
+}
+
+/** What `load` resolves to (null: nothing to compare with), loaded again when `key` changes;
+ *  undefined without `load`, while loading, or when it failed. */
+function useChanges(load: (() => Promise<Diff | null>) | undefined, key: string): Diff | null | undefined {
+  const [state, setState] = useState<{ key: string; diff: Diff | null } | null>(null);
+  const run = useRef(load);
+  run.current = load;
+  useEffect(() => {
+    const go = run.current;
+    if (!go) return;
+    let live = true;
+    go().then((d) => { if (live) setState({ key, diff: d }); }, () => {});
+    return () => { live = false; };
+  }, [key]);
+  return state?.key === key ? state.diff : undefined;
+}
+
+const GLYPH_CLASS: Record<Glyph, string> = { '+': 'added', '−': 'removed', '~': 'changed' };
+
+/** A diff's summary; a button that shows its list of changes when there are any. */
+function Changes({ diff: d }: { diff: Diff | null | undefined }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  if (d === undefined) return <p className="changes-summary" aria-hidden="true">&nbsp;</p>;
+  const summary = d ? summarize(d.summary) : 'First version';
+  if (!d || summary === 'No changes') return <p className="changes-summary">{summary}</p>;
+  return (
+    <div className="changes">
+      <button type="button" className="changes-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <Chevron open={open} />
+        {summary}
+      </button>
+      {open && (
+        <ul className="changes-list" id={id} aria-label="Changes">
+          {describe(d).map((l, k) => (
+            <li key={k} className={`change change-${GLYPH_CLASS[l.glyph]}`}>
+              <span className="change-glyph" aria-hidden="true">{l.glyph}</span>
+              <span>{l.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function VersionItem({ version: v, previous, all, versions, snapshots, onRestore, onDuplicate, onChanged, onDeleted }: {
   version: Version;
+  /** The version released before it; none for the first. */
+  previous: Version | undefined;
   all: Version[];
   versions: Versions;
+  snapshots: ReturnType<typeof useSnapshots>;
   onRestore(text: string): void;
   onDuplicate(text: string): Promise<void>;
   onChanged(): Promise<void>;
@@ -189,16 +285,20 @@ function VersionItem({ version: v, all, versions, onRestore, onDuplicate, onChan
   // Version ids are digits: they cannot clash with library paths or templates in the cache.
   const preview = usePreview(`version:${v.id}`, text ?? null, ref);
 
+  // Nothing is read before the item scrolls near the view.
+  const seen = useSeen(ref);
   useEffect(() => {
+    if (!seen) return;
     let live = true;
-    versions.read(v.id).then((t) => { if (live) setText(t); }, (e) => { if (live) setError(message(e)); });
+    snapshots.read(v.id).then((t) => { if (live) setText(t); }, (e) => { if (live) setError(message(e)); });
     return () => { live = false; };
-  }, [versions, v.id]);
+  }, [snapshots, v.id, seen]);
+  const changes = useChanges(seen ? () => (previous ? snapshots.between(previous.id, v.id) : Promise.resolve(null)) : undefined, `${seen}:${previous?.id}`);
 
   /** Runs `task` with the snapshot's text, showing a failure on the item. */
   const withText = async (task: (t: string) => unknown) => {
     try {
-      await task(text ?? (await versions.read(v.id)));
+      await task(text ?? (await snapshots.read(v.id)));
     } catch (e) {
       setError(message(e));
     }
@@ -220,6 +320,7 @@ function VersionItem({ version: v, all, versions, onRestore, onDuplicate, onChan
               <span className="version-date" title={exactly(v.createdAt)}>{when(v.createdAt)}</span>
             </div>
             {v.notes && <p className="version-notes">{v.notes}</p>}
+            <Changes diff={changes} />
             {mode === 'delete' ? (
               <div className="version-confirm" role="group" aria-label={`Delete ${v.tag}?`}>
                 <span>Delete {v.tag}? Its snapshot cannot be brought back.</span>
