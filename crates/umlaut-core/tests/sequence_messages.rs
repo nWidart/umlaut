@@ -81,14 +81,18 @@ fn find(src: &str, label: &str) -> StatementRef {
     at(items(src).iter().find(|i| named(i)).expect(label))
 }
 
-/// The message labelled `label` as a spec, to change one thing of.
-fn said(src: &str, label: &str) -> MessageSpec {
-    let all = items(src);
-    let found = all.iter().find_map(|i| match i {
+/// The message labelled `label` in `src`.
+fn message(src: &str, label: &str) -> sequence::Message {
+    let found = items(src).into_iter().find_map(|i| match i {
         Item::Message(m) if m.label.as_deref() == Some(label) => Some(m),
         _ => None,
     });
-    let m = found.expect(label);
+    found.expect(label)
+}
+
+/// The message labelled `label` as a spec, to change one thing of.
+fn said(src: &str, label: &str) -> MessageSpec {
+    let m = message(src, label);
     MessageSpec {
         from: m.from.clone(),
         to: m.to.clone(),
@@ -606,15 +610,6 @@ fn toggled(src: &str, label: &str, activate: Option<bool>, deactivate: Option<bo
     )
 }
 
-/// The message labelled `label` in `src`.
-fn message(src: &str, label: &str) -> sequence::Message {
-    let found = items(src).into_iter().find_map(|i| match i {
-        Item::Message(m) if m.label.as_deref() == Some(label) => Some(m),
-        _ => None,
-    });
-    found.expect(label)
-}
-
 #[test]
 fn activation_toggles_write_the_suffix_in_front_of_the_colour_and_the_label() {
     let on = |src: &str, label: &str| updated(src, label, |s| s.activate = Some(true));
@@ -694,16 +689,17 @@ autoactivate off
 A -> C : after
 @enduml
 ";
+    let at = src.find("autoactivate on").unwrap() as u32;
     let call = message(src, "call");
-    assert!(call.activate && call.autoactivated);
-    assert!(!message(src, "before").autoactivated && !message(src, "after").autoactivated);
+    assert!(call.activate && call.autoactivated == Some(at));
+    assert!(message(src, "before").autoactivated.is_none());
+    assert!(message(src, "after").autoactivated.is_none());
     let r = find(src, "call");
     let off = MessageSpec {
         activate: Some(false),
         ..said(src, "call")
     };
     let refused = update_message(src, &r, &off);
-    let at = src.find("autoactivate on").unwrap() as u32;
     assert_eq!(cause(refused.clone()), Some(Cause::Source { at }));
     assert_eq!(
         refusal(refused),

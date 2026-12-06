@@ -20,7 +20,7 @@ use crate::edit::{Cause, EditError, TextEdit, apply, line_start, next_line};
 use crate::model::{Range, Severity, child, tokens};
 use crate::parser::{line_end, skip_ws};
 use crate::refactor::{diff, removal_edits, stereotype_names, whole_lines};
-use crate::syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
+use crate::syntax::{SyntaxElement, SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 pub(super) fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
     Err(EditError::new(msg))
@@ -169,6 +169,21 @@ pub(super) fn read(src: &str) -> Result<Ctx<'_>, EditError> {
     })
 }
 
+/// A line break to write before text inserted at `at`, unless a line starts there.
+pub(super) fn lead(src: &str, at: usize) -> &'static str {
+    if at == 0 || src[..at].ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    }
+}
+
+/// The ends of message `node` as written, left then right: names or the diagram's edge.
+pub(super) fn written_ends(node: &SyntaxNode) -> impl Iterator<Item = SyntaxElement> {
+    let end = |e: &SyntaxElement| matches!(e.kind(), NAME_REF | GATE);
+    node.children_with_tokens().filter(end)
+}
+
 pub(super) fn start(node: &SyntaxNode) -> usize {
     node.text_range().start().into()
 }
@@ -268,12 +283,13 @@ pub(super) struct Entry {
     pub text: String,
 }
 
-/// A message's line in the outline: its ends, its label and how it is drawn, but not what the
-/// statements around it decide (its number, the bar it starts).
+/// A message's line in the outline: its ends, its label, how it is drawn and the bars it starts
+/// and ends, but not what the statements around it decide (its number, an `autoactivate`).
 pub(super) fn message_entry(m: &Message, rename: &dyn Fn(&str) -> String) -> String {
     let end = |e: &End| e.id().map_or_else(|| format!("{e:?}"), rename);
     let drawn = (m.head, m.tail, m.dashed, &m.color, m.reversed);
-    let does = (m.deactivate, m.create, m.destroy);
+    let activates = m.activate && m.autoactivated.is_none();
+    let does = (activates, m.deactivate, m.create, m.destroy);
     let (from, to, notes) = (end(&m.from), end(&m.to), m.notes.len());
     let kind = if m.is_return { "return" } else { "message" };
     format!(

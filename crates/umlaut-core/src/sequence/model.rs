@@ -159,8 +159,9 @@ pub struct Message {
     pub deactivate: bool,
     pub create: bool,
     pub destroy: bool,
-    /// `autoactivate on` is in effect: the message activates its receiver whatever it says.
-    pub autoactivated: bool,
+    /// Where the `autoactivate on` in effect starts: the message activates its receiver
+    /// whatever it says.
+    pub autoactivated: Option<u32>,
     /// Bare `note left` / `note right` lines right after it.
     pub notes: Vec<Note>,
 }
@@ -328,6 +329,14 @@ impl Item {
         match self {
             Item::Message(m) => {
                 conv(&mut m.range);
+                if let Some(at) = &mut m.autoactivated {
+                    let mut r = Range {
+                        start: *at,
+                        end: *at,
+                    };
+                    conv(&mut r);
+                    *at = r.start;
+                }
                 m.notes.iter_mut().for_each(|n| conv(&mut n.range));
             }
             Item::Note(n) => conv(&mut n.range),
@@ -434,7 +443,7 @@ pub fn build(src: &str, parse: &SeqParse) -> SequenceModel {
         current_box: None,
         counter: None,
         paused: None,
-        autoactivate: false,
+        autoactivate: None,
         open: HashMap::new(),
         activating: Vec::new(),
         last_message: None,
@@ -539,7 +548,8 @@ struct Builder {
     counter: Option<Counter>,
     /// The counter `autonumber stop` set aside for `autonumber resume`.
     paused: Option<Counter>,
-    autoactivate: bool,
+    /// Where the `autoactivate on` in effect starts.
+    autoactivate: Option<u32>,
     /// Each participant's open bars, as indexes into `model.activations`.
     open: HashMap<String, Vec<usize>>,
     /// PlantUML's activation stack: the messages that activated something and were not
@@ -765,8 +775,8 @@ impl Builder {
                     ) {
                         (AUTONUMBER, _) => self.autonumber(&text(&n), range),
                         (OTHER, Some("autoactivate")) => {
-                            self.autoactivate =
-                                words.next().is_some_and(|w| w.eq_ignore_ascii_case("on"));
+                            let on = words.next().is_some_and(|w| w.eq_ignore_ascii_case("on"));
+                            self.autoactivate = on.then_some(range.start);
                         }
                         _ => {}
                     }
@@ -979,7 +989,7 @@ impl Builder {
                 let p = &mut self.model.participants[self.index[id]];
                 p.created.get_or_insert_with(|| m.key.clone());
             }
-            m.activate |= self.autoactivate;
+            m.activate |= self.autoactivate.is_some();
             if m.activate {
                 self.activate(id, &m.key, life_color);
                 self.activating.push(sent.clone());
@@ -1025,7 +1035,7 @@ impl Builder {
             deactivate: active.is_some(),
             create: false,
             destroy: false,
-            autoactivated: false,
+            autoactivated: None,
             notes: Vec::new(),
         };
         if active.is_some() {

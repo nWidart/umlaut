@@ -9,11 +9,13 @@
 use serde::Deserialize;
 
 use super::edit::{
-    Ctx, Entry, end, err, joined, message_entry, node_of, read, replace, same, shape, start,
-    statement, written,
+    Ctx, end, err, joined, lead, message_entry, node_of, read, replace, same, shape, start,
+    statement, written, written_ends,
 };
-use super::items::{ItemEdit, ItemSpec, add_item, checked, entry_at, slot_below};
-use super::model::{End, Item, Message, SeqHead, StatementRef, split_arrow};
+use super::items::{
+    ItemEdit, ItemSpec, Slot, checked, entry_at, reference, slot_below, write_item, write_lines,
+};
+use super::model::{Activation, End, Item, Message, SeqHead, StatementRef, split_arrow};
 use super::parser::RIGHT_HEADS;
 use crate::edit::{Cause, EditError, TextEdit, next_line};
 use crate::model::{Range, child, tokens};
@@ -177,7 +179,7 @@ pub(super) fn message_line(ctx: &Ctx, spec: &MessageSpec) -> Result<(String, Str
         deactivate,
         create: false,
         destroy: false,
-        autoactivated: false,
+        autoactivated: None,
         notes: Vec::new(),
     };
     Ok((text, message_entry(&new, &same)))
@@ -191,29 +193,6 @@ fn suffix(activate: bool, deactivate: bool) -> Option<&'static str> {
         (false, true) => Some("++"),
         (false, false) => None,
     }
-}
-
-/// The `autoactivate` statement above `before` that is in effect there: the last one.
-fn autoactivation(items: &[Item], before: u32) -> Option<u32> {
-    let mut last = None;
-    for item in items {
-        if item.range().start >= before {
-            break;
-        }
-        match item {
-            Item::Raw { text, range, .. }
-                if text.to_ascii_lowercase().starts_with("autoactivate") =>
-            {
-                last = Some(range.start);
-            }
-            Item::Group(g) => {
-                let inner = g.sections.iter().map(|s| autoactivation(&s.items, before));
-                last = inner.flatten().last().or(last);
-            }
-            _ => {}
-        }
-    }
-    last
 }
 
 /// The edits that make message `m` (its node `node`) activate its receiver and deactivate its
@@ -242,8 +221,7 @@ fn activation(
     let (Some(from), Some(to)) = (m.from.id(), m.to.id()) else {
         return err("a message from or to the diagram's edge starts and ends no bar here");
     };
-    if activate != m.activate && m.autoactivated {
-        let at = autoactivation(&ctx.model.items, m.range.start).unwrap_or(m.range.start);
+    if let Some(at) = m.autoactivated.filter(|_| activate != m.activate) {
         return source(
             "`autoactivate on` activates the receiver of every message: change it in the source",
             at,
@@ -274,37 +252,30 @@ fn activation(
     // Right below the message, and below its lines.
     let below = next_line(src, end(node));
     let below_lines = lines.last().map_or(below, |l| next_line(src, end(l)));
-    let mut flags = (has("++"), has("--"));
+    // The bars the suffix starts and ends: (receiver's, sender's).
+    let now = (has("++"), has("--"));
+    let mut flags = now;
     // The sender's bar first: its line goes right below the message, above an `activate`.
     let changes = [
-        (deactivate, m.deactivate, "deactivate", from, &mut flags.1),
-        (activate, m.activate, "activate", to, &mut flags.0),
+        (deactivate, m.deactivate, "deactivate", from, below),
+        (activate, m.activate, "activate", to, below_lines),
     ];
-    for (want, now, word, id, in_suffix) in changes {
-        if want == now {
+    for (want, was, word, id, at) in changes {
+        if want == was {
             continue;
         }
         if let Some(written) = line(word).filter(|_| !want) {
             let range = Range::from(written.text_range());
             edits.extend(removal_edits(vec![whole_lines(src, range)]));
         } else if want && by_line {
-            let after = if word == "activate" {
-                below_lines
-            } else {
-                below
-            };
-            let lead = if src[..after].ends_with('\n') {
-                ""
-            } else {
-                "\n"
-            };
-            let text = format!("{lead}{indent}{word} {}\n", written(id));
-            edits.push(TextEdit::insert(after, text));
+            let text = format!("{}{indent}{word} {}\n", lead(src, at), written(id));
+            edits.push(TextEdit::insert(at, text));
+        } else if word == "activate" {
+            flags.0 = want;
         } else {
-            *in_suffix = want;
+            flags.1 = want;
         }
     }
-    let now = (has("++"), has("--"));
     if flags != now {
         let text = suffix(flags.0, flags.1);
         edits.push(match (&written_suffix, text) {
@@ -320,10 +291,7 @@ fn activation(
             }
             (None, text) => {
                 // After the receiver, as written: the last end.
-                let ends = node
-                    .children_with_tokens()
-                    .filter(|e| matches!(e.kind(), NAME_REF | GATE));
-                let last = ends.last().expect("a message has two ends");
+                let last = written_ends(node).last().expect("a message has two ends");
                 let at: usize = last.text_range().end().into();
                 TextEdit::insert(at, format!(" {}", text.expect("the suffix changes")))
             }
@@ -359,9 +327,7 @@ pub fn update_message(
         }
     } else {
         // The ends as written, left then right.
-        let ends = node
-            .children_with_tokens()
-            .filter(|e| matches!(e.kind(), NAME_REF | GATE));
+        let ends = written_ends(&node);
         let sides = if m.reversed {
             [(&m.to, &spec.to), (&m.from, &spec.from)]
         } else {
@@ -398,6 +364,7 @@ pub fn update_message(
         head: spec.head,
         dashed: spec.dashed,
         label: label.map(str::to_string),
+        activate: spec.activate.unwrap_or(m.activate),
         deactivate: spec.deactivate.unwrap_or(m.deactivate),
         ..m.clone()
     };
@@ -425,13 +392,8 @@ pub fn add_reply(src: &str, r: &StatementRef, label: Option<&str>) -> Result<Ite
             Cause::Source { at: m.range.start },
         ));
     };
-    let open = |a: &&super::model::Activation| a.from == m.key && a.participant == to;
-    let ends_bar = !m.autoactivated
-        && ctx
-            .model
-            .activations
-            .iter()
-            .any(|a| open(&a) && a.to.is_none());
+    let open = |a: &Activation| a.from == m.key && a.participant == to && a.to.is_none();
+    let ends_bar = m.autoactivated.is_none() && ctx.model.activations.iter().any(open);
     let spec = MessageSpec {
         from: End::Participant { id: to.to_string() },
         to: End::Participant {
@@ -444,7 +406,7 @@ pub fn add_reply(src: &str, r: &StatementRef, label: Option<&str>) -> Result<Ite
         deactivate: Some(ends_bar),
     };
     let slot = slot_below(&ctx.model.items, r).expect("the message is in the body");
-    add_item(src, &slot, &ItemSpec::Message(spec))
+    write_item(&ctx, &slot, &ItemSpec::Message(spec))
 }
 
 /// Numbers the messages with a plain `autonumber` at the top of the body (`on`), or removes every
@@ -462,31 +424,23 @@ pub fn set_autonumber(src: &str, on: bool) -> Result<Vec<TextEdit>, EditError> {
     if on == ctx.model.autonumber {
         return Ok(Vec::new());
     }
+    if on {
+        // At the top of the body: above its first statement after the declarations.
+        let top = ctx.top() as u32;
+        let first = ctx.model.items.iter().find(|i| i.range().start >= top);
+        let slot = first.map_or(Slot::End { end: true }, |i| Slot::Before {
+            before: reference(i),
+        });
+        return Ok(write_lines(&ctx, &slot, "autonumber", vec!["raw".into()])?.edits);
+    }
+    let lines: Vec<Range> = ctx
+        .root
+        .descendants()
+        .filter(|n| n.kind() == AUTONUMBER)
+        .map(|n| Range::from(n.text_range()))
+        .collect();
     let mut expect = shape(&ctx.model, &same, None);
-    let edits = if on {
-        let at = ctx.top();
-        let lead = if at == 0 || src[..at].ends_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        let text = format!("{lead}{}autonumber\n", ctx.indent(at));
-        let entry = expect.iter().position(|e| e.at as usize >= at);
-        let raw = Entry {
-            at: u32::MAX,
-            text: "raw".into(),
-        };
-        expect.insert(entry.unwrap_or(expect.len()), raw);
-        vec![TextEdit::insert(at, text)]
-    } else {
-        let lines: Vec<Range> = ctx
-            .root
-            .descendants()
-            .filter(|n| n.kind() == AUTONUMBER)
-            .map(|n| Range::from(n.text_range()))
-            .collect();
-        expect.retain(|e| !lines.iter().any(|r| r.start == e.at));
-        removal_edits(lines.into_iter().map(|r| whole_lines(src, r)).collect())
-    };
+    expect.retain(|e| !lines.iter().any(|r| r.start == e.at));
+    let edits = removal_edits(lines.into_iter().map(|r| whole_lines(src, r)).collect());
     Ok(checked(&ctx, edits, &expect)?.0)
 }
