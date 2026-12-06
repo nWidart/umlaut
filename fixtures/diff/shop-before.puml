@@ -1,0 +1,41 @@
+@startuml
+' A shop, before: every kind of class change is made to it in shop-after.puml.
+package shop {
+  class Order {
+    +id: Long
+    +total(): Money
+    +cancel()
+  }
+  class Cart {
+    +items: List<Line>
+    +add(line: Line)
+    +clear()
+  }
+  class Line
+  interface Payment
+  class CardPayment implements Payment
+  enum Status {
+    OPEN
+    PAID
+  }
+  note "Prices include tax" as N1
+
+  Order *-- Line : holds
+  Cart --> Order : checks out
+  Order --> Status
+  Order -[hidden]- Payment
+}
+package billing {
+  class Invoice {
+    +number: String
+  }
+  class Ledger
+}
+class Customer <<actor>>
+note right of Customer : Signs in first
+Customer "1" --> "*" Order : places
+
+' @pos shop.Order 100 100
+' @pos shop.Cart 300 100
+' @pos Customer 100 300
+@enduml

@@ -2,6 +2,7 @@
 //! edits of both as text edits.
 
 pub mod diagram;
+pub mod diff;
 pub mod duplicate;
 pub mod edit;
 pub mod model;
@@ -14,6 +15,7 @@ pub mod syntax;
 pub mod types;
 
 pub use diagram::{Diagram, DiagramKind, detect, read, read_as};
+pub use diff::{Diff, diff};
 pub use duplicate::{Duplicate, duplicate_elements};
 pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
 pub use model::{ElementKind, Lookup, Model, RelationKind, RelationRef, analyze};

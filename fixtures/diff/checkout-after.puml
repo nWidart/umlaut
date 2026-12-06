@@ -1,0 +1,51 @@
+@startuml
+' fixtures/sequence/checkout.puml after a round of edits: Shop's alias is now Web, the courier
+' is an actor, a fraud check and a retry branch are added, the loop and a note are gone.
+title Checkout
+autonumber
+
+actor Customer
+boundary "Web shop" as Web
+box "Order service" #LightBlue
+  control Checkout
+  entity Order
+  database Orders as "Order store"
+end box
+queue Events
+collections Workers
+actor Courier order 10
+
+Customer -> Web ++ : Place order
+Web -> Checkout ++ : submit(cart)
+
+Checkout -> Checkout : check fraud
+Checkout -> Order ** : new
+Checkout -> Orders ++ : save(order)
+return saved
+
+alt payment accepted
+  Checkout ->> Events : OrderPlaced
+  Events -> Workers : pack all
+else payment declined
+  Checkout -> Order !! : discard
+  Checkout --> Web : declined
+else payment timed out
+  Checkout --> Web : retry
+end
+
+Checkout --> Web -- : confirmation
+Web --> Customer -- : Thanks
+
+== Delivery ==
+
+ref over Workers, Courier : Hand over parcels
+...two days later...
+Courier ->] : deliver
+[<- Courier : signature
+note over Customer, Web
+  The customer can track
+  the parcel in the shop.
+end note
+|||
+Customer <- Web : Delivered
+@enduml
