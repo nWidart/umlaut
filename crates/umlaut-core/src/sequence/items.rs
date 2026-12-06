@@ -18,6 +18,7 @@ use super::edit::{
 };
 use super::messages::{self, MessageSpec};
 use super::model::{Item, Participant, StatementRef, band_label};
+use super::notes::{self, NoteSpec};
 use crate::edit::{EditError, TextEdit, line_start, next_line};
 use crate::model::{Range, tokens};
 use crate::refactor::{removal_edits, whole_lines};
@@ -52,6 +53,8 @@ pub enum ItemSpec {
     Delay {
         label: Option<String>,
     },
+    /// A note beside or over participants, or across them all.
+    Note(NoteSpec),
 }
 
 /// An edit of a statement, and where the statement starts in the edited text.
@@ -316,6 +319,10 @@ pub(super) fn write_item(ctx: &Ctx, slot: &Slot, spec: &ItemSpec) -> Result<Item
         }
         ItemSpec::Divider { label } => Band::Divider.written(label.as_deref())?,
         ItemSpec::Delay { label } => Band::Delay.written(label.as_deref())?,
+        ItemSpec::Note(spec) => {
+            let (lines, entry) = notes::note_lines(ctx, spec)?;
+            (lines, vec![entry])
+        }
     };
     write_lines(ctx, slot, &lines, new)
 }
@@ -354,6 +361,10 @@ pub(super) fn write_lines(
 pub fn delete_item(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditError> {
     let ctx = read(src)?;
     let Some((list, i)) = holder(&ctx.model.items, r) else {
+        // A note on a message is no statement of its own.
+        if let Some((note, Some(m))) = ctx.model.note_at(r.at).filter(|_| r.kind == "note") {
+            return notes::delete_message_note(&ctx, m, note);
+        }
         return err(format!("the {} is no longer there", r.kind));
     };
     let j = block_end(list, i);
@@ -368,9 +379,17 @@ pub fn delete_item(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditErr
 }
 
 /// Gives the message, the divider or the delay `r` the label `label` (blank: none), rewriting
-/// only the label when it has one before and after.
+/// only the label when it has one before and after; gives note `r` the text `label`.
 pub fn set_item_label(src: &str, r: &StatementRef, label: &str) -> Result<ItemEdit, EditError> {
     let ctx = read(src)?;
+    // A note's label is its text (a note on a message is no statement of its own).
+    if let Some((note, _)) = ctx.model.note_at(r.at).filter(|_| r.kind == "note") {
+        let spec = NoteSpec {
+            text: label.to_string(),
+            ..note.into()
+        };
+        return notes::update_note(src, r, &spec);
+    }
     let item = statement(&ctx.model, r)?;
     if let Item::Message(m) = item {
         let spec = MessageSpec {

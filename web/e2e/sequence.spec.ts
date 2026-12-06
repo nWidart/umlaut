@@ -648,7 +648,7 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   const before = await source(page);
   await selectedRows(page).click({ button: 'right' });
   await expect(menu(page).locator('.ctx-item')).toHaveText([
-    'Edit label↵', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Activate targetX', /^Deactivate source(⇧X|Shift\+X)$/, 'Add replyR',
+    'Edit label↵', 'Add noteN', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Activate targetX', /^Deactivate source(⇧X|Shift\+X)$/, 'Add replyR',
     'Swap endsS', 'Insert below', 'Show in source', 'Delete⌫',
   ]);
   await menu(page).locator('.ctx-item', { hasText: 'Delete' }).click();
@@ -885,7 +885,7 @@ test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert bel
     await page.mouse.move(body.x + 12, row.y + row.height + 2);
     await expect(page.locator('.seq-scope')).toHaveText('Inside alt [ok]');
     await plus.click();
-    await expect(menu(page).locator('.ctx-item')).toHaveText(['MessageM', 'DividerD', 'Delay.']);
+    await expect(menu(page).locator('.ctx-item')).toHaveText(['MessageM', 'NoteN', 'DividerD', 'Delay.']);
   };
 
   // From the gutter, last in the frame's first section: a divider with its label, then a delay
@@ -1044,4 +1044,100 @@ test('X and Shift+X, the bar, the menu and the inspector start a bar on a messag
   await expect(numbering).toBeDisabled();
   await fields.getByRole('button', { name: 'Show in source' }).click();
   await expect(activeLine(page)).toHaveText('autonumber 10');
+});
+
+test('N writes a note right of the selected message or over the selected participant, the gutter\'s + one over the message above the gap, its text typed over it (Shift+Enter breaks the line, up to `end note`) and edited in place; the inspector and the menu change its place and shape, Backspace and the menu delete it; each is one undo step', async ({ page }) => {
+  await openSequence(page, MOVES);
+  const field = page.getByRole('textbox', { name: 'Note text' });
+  /** The band that takes the clicks of the note that says `text`: its own on a message, its row else. */
+  const noteOf = async (text: string) => {
+    const key = await page.locator('[data-note]', { hasText: text }).getAttribute('data-note');
+    return page.locator(`[data-seq-item="${key}"]`);
+  };
+  const box = (text: string) => page.locator('[data-note]', { hasText: text }).locator('rect, path').first();
+
+  // N on a message: a note right of it, after the note it has; Shift+Enter writes lines up to
+  // `end note`. The note is selected, apart from its message.
+  await (await rowOf(page, 'hello')).click();
+  await page.keyboard.press('n');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Note');
+  await page.keyboard.type('checks');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('stock');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Alice -> Bob : hello\nnote right: first\nnote right\nchecks\nstock\nend note\nalt ok\n');
+  await expect(box('stock')).toHaveAttribute('stroke-width', '1.5');
+  await expect(box('first')).toHaveAttribute('stroke-width', '1');
+  await expect(selectedRows(page)).toHaveCount(0);
+  await expect(inspector(page).getByRole('textbox', { name: 'Text' })).toHaveValue('checks\nstock');
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // N on a participant: a note over it, last; Escape keeps the text it was written with.
+  await head(page, 'Carol').click();
+  await page.keyboard.press('n');
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'Carol --> Alice : done\nnote over Carol: Note\n@enduml');
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // The gutter's +, with no participant selected: over the ends of the message above the gap,
+  // inside the frame.
+  await page.keyboard.press('Escape');
+  const row = (await (await rowOf(page, 'forward')).boundingBox())!;
+  const body = (await page.locator('.seq-body').boundingBox())!;
+  await page.mouse.move(body.x + 12, row.y + row.height + 2);
+  await page.locator('.seq-gutter').click();
+  await menu(page).getByText('Note', { exact: true }).click();
+  await page.keyboard.type('both');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '  Bob -> Carol : forward\n  note over Bob, Carol: both\nelse no\n');
+
+  // Edited in place: a line more goes up to `end note`, one line goes back after a colon.
+  await (await noteOf('first')).dblclick();
+  await expect(field).toHaveValue('first');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('second');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Alice -> Bob : hello\nnote right\nfirst\nsecond\nend note\nalt ok\n');
+  await page.keyboard.press('Enter');
+  await expect(field).toHaveValue('first\nsecond');
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('only');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Alice -> Bob : hello\nnote right: only\nalt ok\n');
+
+  // A note on a message is left or right of it: the inspector offers those two.
+  const placement = inspector(page).getByRole('radiogroup', { name: 'Side of the message' });
+  await expect(placement.getByRole('radio')).toHaveCount(2);
+  await placement.getByText('Left').click();
+  await expectSource(page, 'Alice -> Bob : hello\nnote left: only\nalt ok\n');
+
+  // A note of its own: beside one participant, over several, across, as a hexagon.
+  await (await noteOf('both')).click();
+  await inspector(page).getByRole('radiogroup', { name: 'Placement' }).getByText('Left').click();
+  await expectSource(page, '  note left of Bob: both\n');
+  await inspector(page).getByLabel('Beside').selectOption('Carol');
+  await expectSource(page, '  note left of Carol: both\n');
+  await (await noteOf('both')).click({ button: 'right' });
+  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit text↵', 'Placement', 'Shape', 'Insert below', 'Show in source', 'Delete⌫']);
+  await menu(page).getByText('Placement').click();
+  await page.locator('.ctx-menu .ctx-item', { hasText: 'Across' }).click();
+  await expectSource(page, '  note across: both\n');
+  await inspector(page).getByRole('radiogroup', { name: 'Shape' }).getByText('Hexagon').click();
+  await expectSource(page, '  hnote across: both\n');
+
+  // Backspace deletes the note on a message, which selects that message; the menu the other.
+  await (await noteOf('only')).click();
+  await page.keyboard.press('Backspace');
+  await expectSource(page, 'Alice -> Bob : hello\nalt ok\n');
+  await expect(await rowOf(page, 'hello')).toHaveAttribute('aria-selected', 'true');
+  await (await noteOf('both')).click({ button: 'right' });
+  await menu(page).getByText('Delete').click();
+  await expectNotInSource(page, 'both');
+  // Each was one step.
+  for (let i = 0; i < 10; i++) await undo(page);
+  expect(await source(page)).toBe(MOVES);
 });

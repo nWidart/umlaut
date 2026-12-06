@@ -1190,6 +1190,20 @@ path.seq-new { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-line
 .seq-handle:hover { fill: var(--accent); }
 .seq-field { position: absolute; z-index: 2; display: flex; height: 24px; cursor: text; }
 .seq-field .uml-name-input { width: 100%; height: 100%; font-size: 12px; font-weight: 400; text-align: center; border-radius: 6px; }
+/* A note on a message takes its own clicks, over the message's band; its selection is the note's
+   own border (SeqDrawing). */
+.seq-note-hit { fill: transparent; cursor: pointer; }
+/* The participants a note goes over, in the inspector: one checkbox each. */
+fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.note-over label.check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-primary); cursor: pointer; }
+.note-over input:disabled { cursor: default; }
+/* A note's text field covers the note, a card of its colours that grows with the lines typed. */
+.seq-note-field { height: auto; }
+.seq-note-field .uml-name-input {
+  flex: 1; box-sizing: border-box; min-height: 100%; field-sizing: content; resize: none; overflow: hidden; padding: 5px 9px 5px 12px;
+  font: 400 12px/1.5 var(--sans); text-align: left; color: var(--text-primary); background: var(--note-bg);
+  border: 1px solid var(--accent); border-left: 3px solid var(--note-accent); border-radius: 4px; box-shadow: 0 0 0 3px var(--accent-ring);
+}
 /* A divider's label field is the pill its label is drawn in; a delay's, its italics. */
 .seq-band.divider .uml-name-input { border-radius: 999px; font-size: 11.5px; font-weight: 600; }
 .seq-band.delay .uml-name-input { font-style: italic; color: var(--text-secondary); }

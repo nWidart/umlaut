@@ -2,7 +2,7 @@
 import init, * as wasm from './wasm/umlaut_wasm.js';
 import type { RelationRef } from './anchors';
 import { errorMessage, withAt, type Step } from './textEdits';
-import type { Cause, DiagramKind, Diff, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, Slot, StatementRef, TextEdit } from './model';
+import type { Cause, DiagramKind, Diff, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, SeqNote, Slot, StatementRef, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -223,8 +223,21 @@ export interface MessageSpec {
 /** What `m` says now: the spec that changes nothing. */
 export const messageSpec = (m: Message): MessageSpec => ({ from: m.from, to: m.to, head: m.head, dashed: m.dashed, label: m.label });
 
+/** What a note of a sequence diagram says. On a message it is left or right of it (`over`
+ *  empty); else beside one participant, over one or more, or across them all. A line break in
+ *  `text` writes it on lines of its own up to `end note`. */
+export interface SeqNoteSpec {
+  placement: SeqNote['placement'];
+  over: string[];
+  shape: SeqNote['shape'];
+  text: string;
+  /** `LightBlue`, `#99FF99`; null for none. */
+  color: string | null;
+}
+
+
 /** What a new statement of a sequence diagram's body says. */
-export type ItemSpec = ({ type: 'message' } & MessageSpec) | { type: 'divider' | 'delay'; label: string | null };
+export type ItemSpec = ({ type: 'message' } & MessageSpec) | { type: 'divider' | 'delay'; label: string | null } | ({ type: 'note' } & SeqNoteSpec);
 
 export interface ItemEdit {
   edits: TextEdit[];
@@ -256,12 +269,28 @@ export const addReply = (text: string, message: StatementRef, label: string | nu
  *  other `autonumber` (a start, a format, `stop`...) is refused: the source's to change. */
 export const setAutonumber = (text: string, on: boolean) => edits(wasm.set_autonumber(text, on));
 
-/** Gives a message, a divider or a delay a label (blank: none), rewriting only the label where it can. */
+/** Gives a message, a divider or a delay a label (blank: none), rewriting only the label where it
+ *  can, or a note its text. */
 export const setItemLabel = (text: string, item: StatementRef, label: string): ItemEdit =>
   JSON.parse(wasm.set_item_label(text, JSON.stringify(item), label));
 
+/** Writes a note on message `message`, left or right of it, after the lines of its block. */
+export const addMessageNote = (text: string, message: StatementRef, spec: SeqNoteSpec): ItemEdit =>
+  JSON.parse(wasm.add_message_note(text, JSON.stringify(message), JSON.stringify(spec)));
+
+/** Rewrites what differs from `spec` in note `note`: its head (shape, place, colour) and its
+ *  text, onto lines of its own and back as it gains or loses line breaks. A note on a message
+ *  stays on it. */
+export const updateSeqNote = (text: string, note: StatementRef, spec: SeqNoteSpec): ItemEdit =>
+  JSON.parse(wasm.update_sequence_note(text, JSON.stringify(note), JSON.stringify(spec)));
+
+/** The step that changes what note `n`, at `ref`, says by `change`; `got` hears where it starts in
+ *  the edited text. */
+export const noteUpdate = (ref: StatementRef, n: SeqNote, change: Partial<SeqNoteSpec>, got: (at: number) => void): Step =>
+  withAt((t) => updateSeqNote(t, ref, { placement: n.placement, over: n.over, shape: n.shape, text: n.text, color: n.color, ...change }), got);
+
 /** Deletes a statement with the lines that depend on it (a message's notes and `activate`
- *  lines, all a group holds, the `/ note` beside a note). */
+ *  lines, all a group holds, the `/ note` beside a note), or a note on a message. */
 export const deleteItem = (text: string, item: StatementRef) => edits(wasm.delete_item(text, JSON.stringify(item)));
 
 export interface BlockMove {

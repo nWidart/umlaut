@@ -121,10 +121,10 @@ export function CommitInput({ value, steps, select, onEnter, onKeyDown, ...rest 
   );
 }
 
-const FIELD_SIZING = CSS.supports('field-sizing', 'content');
+export const FIELD_SIZING = CSS.supports('field-sizing', 'content');
 
 /** Fits a textarea's height to its text, in browsers without `field-sizing: content`. */
-function fitHeight(el: HTMLTextAreaElement) {
+export function fitHeight(el: HTMLTextAreaElement) {
   el.style.height = 'auto';
   el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
 }

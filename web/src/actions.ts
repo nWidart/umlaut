@@ -15,7 +15,7 @@ import type { Interaction } from './interaction';
 import {
   EDITABLE_KINDS,
   type ClassModel, type DiagramKind, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
-  type SeqItem, type SequenceModel,
+  type SeqItem, type SeqNote, type SequenceModel,
 } from './model';
 import { isBand, type BandType, type SlotAt } from './seqLayout';
 import type { Step } from './textEdits';
@@ -127,6 +127,14 @@ export interface AppCommands extends Interaction {
   /** Writes a divider or a delay into gap `slot` (null: below the selected rows), selects it and
    *  opens its label field. */
   insertRow(type: BandType, slot: SlotAt | null): void;
+  /** Writes a note right of message `key`, selects it and opens its text field. */
+  noteOnMessage(key: string): void;
+  /** Writes a note over participants `over` (null: the ends of the message above the gap, else
+   *  the first participant) into gap `slot` (null: below the selected rows), selects it and opens
+   *  its text field. */
+  insertNote(slot: SlotAt | null, over: string[] | null): void;
+  /** Changes what a note of a sequence diagram says (one undo step) and keeps it selected. */
+  updateNote(key: string, change: Partial<core.SeqNoteSpec>): void;
 }
 
 export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
@@ -186,6 +194,9 @@ export interface ActionContext {
   collateral: core.Collateral | null;
   /** The message selected on the sequence canvas (or right-clicked). */
   message: Message | null;
+  /** The note selected on the sequence canvas (or right-clicked), alone: a row of its own, or one
+   *  on a message (`on`). */
+  seqNote: { note: SeqNote; on: Message | null } | null;
   /** The row selected on the sequence canvas (or right-clicked), whatever its type. */
   item: SeqItem | null;
   /** The gap of the sequence canvas a new row goes into: the one the gutter's `+` picked, or the
@@ -561,7 +572,7 @@ const messageActions: Action[] = [
 const ROW_INSERTS = [['divider', 'Divider', 'D'], ['delay', 'Delay', '.']] as const;
 
 /** What the gutter's `+` and a row's "Insert below" offer. */
-const INSERT_MENU = ['sequence.draftMessage', ...ROW_INSERTS.map(([type]) => `sequence.insert.${type}`)];
+const INSERT_MENU = ['sequence.draftMessage', 'sequence.insert.note', ...ROW_INSERTS.map(([type]) => `sequence.insert.${type}`)];
 const insertBelow = { label: 'Insert below', items: INSERT_MENU };
 
 /** The selected row, when it is a divider or a delay: a band across the diagram, with its label. */
@@ -608,8 +619,75 @@ const rowActions: Action[] = [
   },
   {
     id: 'row.delete', group: 'Row', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
-    enabled: (c) => !!c.item && !c.message,
+    enabled: (c) => !!c.item && !c.message && !c.seqNote,
     run: (c) => c.app.deleteRow(c.item!.key),
+  },
+];
+
+// ---- Sequence diagrams: notes.
+
+/** Where a note goes, as its inspector and menu offer it. */
+export const NOTE_PLACEMENTS = [['left', 'Left'], ['right', 'Right'], ['over', 'Over'], ['across', 'Across']] as const;
+/** A note's shapes: PlantUML's `note`, `hnote` and `rnote`. */
+export const NOTE_SHAPES = [['note', 'Note'], ['hnote', 'Hexagon'], ['rnote', 'Box']] as const;
+
+/** The participants a note placed `placement` is beside or over, from those it names now: one
+ *  beside, all it names (or the first participant) over, none across or on a message. */
+export function noteTargets(c: ActionContext, placement: SeqNote['placement']): string[] {
+  const { note, on } = c.seqNote!;
+  if (on || placement === 'across') return [];
+  const now = note.over.length ? note.over : [c.sequence!.participants[0].id];
+  return placement === 'over' ? now : now.slice(0, 1);
+}
+
+/** Why note placement `placement` is not offered for the selected note. */
+export const fixedPlacement = (c: ActionContext, placement: SeqNote['placement']) =>
+  c.seqNote?.on && (placement === 'over' || placement === 'across') ? 'A note on a message is left or right of it' : null;
+
+const noteActions: Action[] = [
+  {
+    id: 'sequence.insert.note', group: 'Diagram', label: 'New note', menuLabel: 'Note', keys: ['N'],
+    enabled: (c) => !!c.sequence?.participants.length,
+    // On the message selected, over the participant selected, else in the gap.
+    run: (c) => (c.slot === null && c.message ? c.app.noteOnMessage(c.message.key) : c.app.insertNote(c.slot, c.participant ? [c.participant.id] : null)),
+  },
+  {
+    id: 'message.note', group: 'Message', label: 'Add note', hint: 'N',
+    enabled: (c) => !!c.message,
+    run: (c) => c.app.noteOnMessage(c.message!.key),
+  },
+  {
+    id: 'participant.note', group: 'Participant', label: 'Add note over it', hint: 'N',
+    enabled: (c) => !!c.participant,
+    run: (c) => c.app.insertNote(null, [c.participant!.id]),
+  },
+  {
+    id: 'seqNote.edit', group: 'Note', label: 'Edit text', keys: ['Enter', 'F2'],
+    enabled: (c) => !!c.seqNote,
+    run: (c) => c.app.editLabel(c.seqNote!.note.key),
+  },
+  ...NOTE_PLACEMENTS.map(([placement, label]): Action => ({
+    id: `seqNote.place.${placement}`, group: 'Note', label: `Place ${label.toLowerCase()}`, menuLabel: label,
+    checked: (c) => c.seqNote?.note.placement === placement,
+    enabled: (c) => !!c.seqNote && c.seqNote.note.placement !== placement && !fixedPlacement(c, placement),
+    blocked: (c) => fixedPlacement(c, placement),
+    run: (c) => c.app.updateNote(c.seqNote!.note.key, { placement, over: noteTargets(c, placement) }),
+  })),
+  ...NOTE_SHAPES.map(([shape, label]): Action => ({
+    id: `seqNote.shape.${shape}`, group: 'Note', label: `Shape: ${label.toLowerCase()}`, menuLabel: label,
+    checked: (c) => c.seqNote?.note.shape === shape,
+    enabled: (c) => !!c.seqNote && c.seqNote.note.shape !== shape,
+    run: (c) => c.app.updateNote(c.seqNote!.note.key, { shape }),
+  })),
+  {
+    id: 'seqNote.showInSource', group: 'Note', label: 'Show in source',
+    enabled: (c) => !!c.seqNote,
+    run: (c) => c.app.showInSource(c.seqNote!.note.range),
+  },
+  {
+    id: 'seqNote.delete', group: 'Note', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
+    enabled: (c) => !!c.seqNote,
+    run: (c) => c.app.deleteRow(c.seqNote!.note.key),
   },
 ];
 
@@ -691,6 +769,7 @@ export const ACTIONS: ActionSource[] = [
   },
   ...participantKindActions,
   ...messageActions,
+  ...noteActions,
   ...rowActions,
 
   // Note actions come before class ones: with a note selected, its Enter / ⌫ win.
@@ -1013,6 +1092,7 @@ export const MENUS = {
     '-',
     'participant.insert.before',
     'participant.insert.after',
+    'participant.note',
     '-',
     'participant.showInSource',
     '-',
@@ -1020,9 +1100,17 @@ export const MENUS = {
   ],
   /** A message of a sequence diagram. */
   message: [
-    'message.editLabel', '-', ...MESSAGE_STYLES.map((s) => `message.style.${s.id}`), 'message.dashed', '-',
+    'message.editLabel', 'message.note', '-', ...MESSAGE_STYLES.map((s) => `message.style.${s.id}`), 'message.dashed', '-',
     ...MESSAGE_BARS.map((b) => `message.${b.id}`), 'message.reply', '-',
     'message.swap', insertBelow, 'message.showInSource', '-', 'message.delete',
+  ],
+  /** A note of a sequence diagram: on a message, nothing goes below it (its message's block). */
+  seqNote: [
+    'seqNote.edit', '-',
+    { label: 'Placement', items: NOTE_PLACEMENTS.map(([p]) => `seqNote.place.${p}`) },
+    { label: 'Shape', items: NOTE_SHAPES.map(([shape]) => `seqNote.shape.${shape}`) },
+    { label: 'Insert below', items: (c) => (c.seqNote?.on ? [] : INSERT_MENU) },
+    'seqNote.showInSource', '-', 'seqNote.delete',
   ],
   /** A divider or a delay. */
   band: ['row.editLabel', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],

@@ -104,7 +104,7 @@ const PASSIVE_KEYWORDS: &[&str] = &[
 const BLOCK_KEYWORDS: &[&str] = &["title", "header", "footer", "legend"];
 
 /// A note and its shapes: a hexagon, a rectangle.
-const NOTE_KEYWORDS: &[&str] = &["note", "hnote", "rnote"];
+pub(super) const NOTE_KEYWORDS: &[&str] = &["note", "hnote", "rnote"];
 
 /// What ends a nested list of statements; the line itself is left for the caller.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -141,7 +141,7 @@ fn keyword_of(line: &str) -> Option<String> {
 }
 
 /// Whether the line is `end <word>` or `end<word>` for one of the `words`.
-fn is_end_of(line: &str, words: &[&str]) -> bool {
+pub(super) fn is_end_of(line: &str, words: &[&str]) -> bool {
     let line = line.trim().to_ascii_lowercase();
     line.strip_prefix("end")
         .is_some_and(|rest| words.contains(&rest.trim_start()))

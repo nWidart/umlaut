@@ -147,8 +147,8 @@ export class SequenceIds extends Anchors {
     }
   }
 
-  /** How the core addresses `item` in the current text. */
-  ref(item: SeqItem): StatementRef {
-    return { at: this.at(item.key) ?? item.range.start, kind: item.type };
+  /** How the core addresses `item` (or a note on a message) in the current text. */
+  ref(item: SeqItem | SeqNote): StatementRef {
+    return { at: this.at(item.key) ?? item.range.start, kind: 'type' in item ? item.type : 'note' };
   }
 }

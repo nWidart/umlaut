@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useRef } from 'react';
-import { TextInput } from './TextInput';
+import { createContext, useContext, useEffect, useRef, type FocusEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { FIELD_SIZING, fitHeight } from './fields';
+import { TextArea, TextInput } from './TextInput';
 
 /** The element being named on the canvas, right after it was created. */
 export interface Naming {
@@ -18,31 +19,39 @@ export const NamingContext = createContext<Naming>({ id: null, commit: () => tru
 export const useNaming = () => useContext(NamingContext);
 
 /** Name field drawn in place of a new node's name: Enter renames, Escape keeps the name. It names
- *  other text too (`label`, a message's): with `breaks`, Shift+Enter writes a line break as `\n`. */
-export function InlineName({ name, label = 'Name', placeholder, breaks = false }: { name: string; label?: string; placeholder?: string; breaks?: boolean }) {
+ *  other text too (`label`, a message's): with `breaks`, Shift+Enter writes a line break as `\n`;
+ *  with `lines` (a note's text) it is a field of several lines, growing with them, where
+ *  Shift+Enter breaks the line. */
+export function InlineName({ name, label = 'Name', placeholder, breaks = false, lines = false }: { name: string; label?: string; placeholder?: string; breaks?: boolean; lines?: boolean }) {
   const { commit, cancel, next } = useNaming();
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   /** Set once Enter or Escape closed the field, so the blur that follows does not commit again. */
   const done = useRef(false);
+  const fit = () => { if (lines && !FIELD_SIZING && input.current) fitHeight(input.current); };
 
   useEffect(() => {
+    fit();
     input.current?.focus();
     input.current?.select();
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const Field = lines ? TextArea : TextInput;
   return (
-    <TextInput
+    <Field
       ref={input}
       className="uml-name-input nodrag nopan"
       aria-label={label}
       placeholder={placeholder}
       defaultValue={name}
       spellCheck={false}
-      onKeyDown={(e) => {
+      rows={lines ? 1 : undefined}
+      onInput={fit}
+      onKeyDown={(e: KeyboardEvent<HTMLInputElement & HTMLTextAreaElement>) => {
         // Keys belong to the field: no shortcuts, no moving the node with the arrows.
         e.stopPropagation();
         const el = e.currentTarget;
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          if (lines && e.shiftKey) return; // the textarea's own line break
           e.preventDefault();
           if (breaks && e.shiftKey) el.setRangeText('\\n', el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end');
           else done.current = commit(el.value, false);
@@ -55,8 +64,8 @@ export function InlineName({ name, label = 'Name', placeholder, breaks = false }
           done.current = next(el.value);
         }
       }}
-      onBlur={(e) => { if (!done.current) commit(e.currentTarget.value, true); }}
-      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={(e: FocusEvent<HTMLInputElement & HTMLTextAreaElement>) => { if (!done.current) commit(e.currentTarget.value, true); }}
+      onDoubleClick={(e: MouseEvent) => e.stopPropagation()}
     />
   );
 }

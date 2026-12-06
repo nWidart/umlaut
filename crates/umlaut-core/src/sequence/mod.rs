@@ -6,6 +6,7 @@ pub mod items;
 pub mod messages;
 pub mod model;
 pub mod moves;
+pub mod notes;
 pub mod parser;
 
 pub use edit::{
@@ -22,6 +23,7 @@ pub use model::{
     StatementRef,
 };
 pub use moves::{BlockMove, move_blocks};
+pub use notes::{NoteSpec, add_message_note, update_note};
 
 /// The model of `src` read as a sequence diagram, whatever its type (see `crate::read`).
 pub fn analyze(src: &str) -> SequenceModel {
