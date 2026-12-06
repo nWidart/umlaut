@@ -2,6 +2,7 @@
 // changed between them and the drawing that shows it. Texts, parses, diffs and drawings are each
 // made once per stop or pair, so stepping along the timeline draws at once.
 import * as core from './core';
+import type { ChangeTarget } from './changes';
 import type { ClassScene } from './exportImage';
 import { elementSize, packageFrames, tabRect, type Rect } from './geometry';
 import type { Versions } from './host';
@@ -9,7 +10,7 @@ import { elkLayout } from './layout';
 import type { Version } from './library';
 import type { ClassModel, Diff, Model } from './model';
 import { computeRoutes } from './routing';
-import { mergeSequence, type SeqMarks } from './seqCompare';
+import { changesOf, mergeSequence, type SeqMarks } from './seqCompare';
 import { layoutSequence, type SeqLayout } from './seqLayout';
 
 /** A point of the timeline: a version, or the current text (`version` null). */
@@ -45,6 +46,8 @@ export interface Comparison {
   plain: Drawing;
   /** Both sides in one, the changes marked; null when the canvas of the after side marks none. */
   marked: Drawing | null;
+  /** The changes marked on `marked`, in the order they are drawn. */
+  changes: ChangeTarget[];
 }
 
 /** A class diagram's boxes, frames and relations, at their saved places (laid out where none). */
@@ -97,16 +100,17 @@ export function comparer(versions: Versions, current: string) {
     const [b, a] = k.split('>');
     await core.loadCore();
     const after = await text(a);
-    if (!b) return { diff: null, plain: await drawing(core.parse(after)), marked: null };
+    if (!b) return { diff: null, plain: await drawing(core.parse(after)), marked: null, changes: [] };
     const before = await text(b);
     const diff = core.diff(before, after);
     // A text that decides no type (an empty one) is read as the other side's, as the diff reads it.
     const kind = diff.diagram === 'kind_changed' ? undefined : diff.diagram;
     const [bm, am] = [core.parse(before, kind), core.parse(after, kind)];
     const plain = await drawing(am);
-    if (diff.diagram !== 'sequence' || bm.diagram !== 'sequence' || am.diagram !== 'sequence') return { diff, plain, marked: null };
+    if (diff.diagram !== 'sequence' || bm.diagram !== 'sequence' || am.diagram !== 'sequence') return { diff, plain, marked: null, changes: [] };
     const { model, marks } = mergeSequence(bm, am, diff);
-    return { diff, plain, marked: { diagram: 'sequence' as const, layout: layoutSequence(model), marks } };
+    const layout = layoutSequence(model);
+    return { diff, plain, marked: { diagram: 'sequence' as const, layout, marks }, changes: changesOf(layout, marks) };
   });
   return {
     /** A stop's text. */

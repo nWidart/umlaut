@@ -239,8 +239,9 @@ function useChanges(load: (() => Promise<Diff | null>) | undefined, key: string)
   return state?.key === key ? state.diff : undefined;
 }
 
-/** A diff's summary; a button that shows its list of changes when there are any. */
-export function Changes({ diff: d }: { diff: Diff | null | undefined }) {
+/** A diff's summary; a button that shows its list of changes when there are any. With `onPick`,
+ *  each change is a button, which picks it (by its index in `describe`). */
+export function Changes({ diff: d, onPick }: { diff: Diff | null | undefined; onPick?(line: number): void }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   if (d === undefined) return <p className="changes-summary" aria-hidden="true">&nbsp;</p>;
@@ -257,7 +258,7 @@ export function Changes({ diff: d }: { diff: Diff | null | undefined }) {
           {describe(d).map((l, k) => (
             <li key={k} className={`change change-${GLYPH_CLASS[l.glyph]}`}>
               <span className="change-glyph" aria-hidden="true">{l.glyph}</span>
-              <span>{l.text}</span>
+              {onPick ? <button type="button" className="change-pick" onClick={() => onPick(k)}>{l.text}</button> : <span>{l.text}</span>}
             </li>
           ))}
         </ul>

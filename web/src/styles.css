@@ -1267,6 +1267,17 @@ dialog.versions-dialog:not([open]) { display: none; }
 .compare-line button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .compare-line button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .compare-line button.compare-link { border-color: transparent; color: var(--accent); }
+.compare-steps { display: inline-flex; align-items: center; gap: 4px; }
+.compare-line .compare-steps button { width: 26px; padding: 0; }
+.compare-line .compare-steps button:disabled { opacity: 0.45; background: none; }
+.compare-count { min-width: 5ch; text-align: center; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.compare-line .change-pick { all: unset; cursor: pointer; border-radius: 4px; }
+.compare-line .change-pick:hover { text-decoration: underline; }
+.compare-line .change-pick:focus-visible { outline: 2px solid var(--accent-ring); }
+/* The change stepped to: an outline that fades after a moment, or stays without motion. */
+.change-focus { fill: none; stroke: var(--accent); stroke-width: 2; pointer-events: none; animation: change-focus 1.6s ease-out forwards; }
+@keyframes change-focus { 0%, 20%, 45% { opacity: 1; } 10%, 32% { opacity: 0.3; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .change-focus { animation: none; } }
 .compare-toggle { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: var(--surface-sunken); }
 .compare-line .compare-toggle button { height: 22px; padding: 0 8px; border: 0; border-radius: 7px; color: var(--text-secondary); }
 .compare-line .compare-toggle button[aria-checked='true'] { background: var(--surface-elevated); color: var(--text-primary); box-shadow: var(--shadow-node); }
@@ -1302,6 +1313,13 @@ dialog.versions-dialog:not([open]) { display: none; }
 .timeline-stop.to .timeline-dot { background: var(--accent); }
 /* The older end of the pair: a ring. */
 .timeline-stop.from .timeline-dot { border-width: 3px; background: var(--surface-elevated); }
+/* What a stop changed since the one before it: a dot per kind, or a hollow one for nothing. */
+.timeline-kinds { display: flex; gap: 3px; height: 5px; }
+.timeline-kinds span { width: 5px; height: 5px; border-radius: 50%; }
+.timeline-kinds .added { background: var(--added-text); }
+.timeline-kinds .removed { background: var(--danger-text); }
+.timeline-kinds .changed { background: var(--warning-text); }
+.timeline-kinds .none { box-shadow: inset 0 0 0 1px var(--text-tertiary); }
 .timeline-hint { flex: none; padding: 0 10px 0 6px; font-size: 11px; color: var(--text-tertiary); white-space: nowrap; }
 .timeline-stop:is(.to, .from) .timeline-tag { color: var(--accent-text); font-weight: 600; }
 .timeline-tip {

@@ -3,9 +3,10 @@
 // click (or the arrow keys) pins a stop, compared with the one before it, and Shift extends that
 // to a range. Hovering a stop previews what it changed. The line at the top of the canvas says
 // what is compared and lists the changes. The document is never changed here, but by Restore,
-// which leaves compare mode.
+// which leaves compare mode. Previous and Next (or N and Shift+N) step through the changes marked;
+// holding Space peeks at the drawing without its marks.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
-import { GLYPH_CLASS, summarize, type ChangeLine } from './changes';
+import { describe, GLYPH_CLASS, summarize, type ChangeLine, type ChangeTarget } from './changes';
 import { CURRENT, comparer, stopsOf, type Comparison, type Drawing, type Pair, type Stop } from './compare';
 import { Diagram } from './exportImage';
 import type { Versions } from './host';
@@ -50,6 +51,28 @@ const pairKey = (p: Pair | null) => (p ? `${p.before}>${p.after}` : '');
 const pairName = (stops: Stop[], p: Pair) => (p.before === null ? stops[p.after].tag : `${stops[p.before].tag} → ${stops[p.after].tag}`);
 const summaryOf = (c: Comparison | undefined) => (!c ? '' : c.diff ? summarize(c.diff.summary) : 'First version');
 
+/** Whether a key pressed in `el` is typing (its keys are not compare mode's). */
+const typing = (el: EventTarget | null) => el instanceof Element && !!el.closest('input, textarea, select, [contenteditable="true"]');
+
+/** The kinds of change a comparison holds, for the dots under a stop: none when it is not made or
+ *  has nothing before it; `none` alone when nothing changed. A move counts as a change. */
+function kindsOf(c: Comparison | undefined): string[] {
+  const s = c?.diff?.summary;
+  if (!s) return [];
+  const kinds = [s.added && 'added', s.removed && 'removed', (s.changed || s.moved) && 'changed'].filter((k): k is string => !!k);
+  return kinds.length ? kinds : ['none'];
+}
+
+/** Which change of `changes` the `k`th line of `describe(diff)` is: the one with the same words,
+ *  in the same order among those. */
+function targetOf(diff: Comparison['diff'] | undefined, changes: ChangeTarget[], k: number): number {
+  if (!diff) return -1;
+  const lines = describe(diff);
+  const same = (l: ChangeLine) => (m: ChangeLine) => m.glyph === l.glyph && m.text === l.text;
+  const nth = lines.slice(0, k).filter(same(lines[k])).length;
+  return changes.map((c, i) => (c.lines.some(same(lines[k])) ? i : -1)).filter((i) => i >= 0)[nth] ?? -1;
+}
+
 export function Timeline({ versions, current, pin, request, panelOpen, toast, onRestore, onShowVersions, onClose }: Props) {
   const [list, setList] = useState<Version[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,6 +84,8 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
   /** The stop under the pointer: what it changed is previewed. */
   const [preview, setPreview] = useState<number | null>(null);
   const [clean, setClean] = useState(false);
+  /** Space held: the drawing shows without its marks meanwhile. */
+  const [peek, setPeek] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
 
   // The stops, read again when the versions panel closes (a version released, edited or deleted).
@@ -134,20 +159,49 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
   const stepSummary = (k: number) => summaryOf(cmp.get(k ? stops[k - 1] : null, stops[k]));
 
   const pinnedComparison = pinnedPair ? cmp.get(...stopsOfPair(pinnedPair)) : undefined;
-  const drawing = comparison && (clean && comparison.marked ? comparison.plain : comparison.marked ?? comparison.plain);
+  const marking = !!comparison?.marked && !clean;
+  const drawing = comparison && (marking && !peek ? comparison.marked! : comparison.plain);
+
+  // The change stepped to, in the comparison shown; `tick` highlights it again.
+  const changes = comparison?.changes ?? [];
+  const [step, setStep] = useState<{ key: string; at: number; tick: number } | null>(null);
+  const at = step?.key === shownKey ? step.at : null;
+  const goTo = (to: number) => {
+    if (!changes.length || to < 0) return;
+    setClean(false);
+    setStep((s) => ({ key: shownKey, at: to, tick: (s?.tick ?? 0) + 1 }));
+  };
+  const goBy = (by: 1 | -1) => goTo(at === null ? (by > 0 ? 0 : changes.length - 1) : (at + by + changes.length) % changes.length);
 
   // Escape leaves compare mode, wherever the keyboard is (not in a dialog or menu over it, which
-  // keeps its keys).
-  const close = useRef(onClose);
-  close.current = onClose;
+  // keeps its keys). N and Shift+N step through the changes, but not while typing; Space, held
+  // outside a text field and a button, peeks at the drawing without its marks.
+  const keys = useRef({ onClose, goBy, marking });
+  keys.current = { onClose, goBy, marking };
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      e.preventDefault();
-      close.current();
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        keys.current.onClose();
+      } else if (e.key.toLowerCase() === 'n' && !typing(e.target)) {
+        e.preventDefault();
+        keys.current.goBy(e.shiftKey ? -1 : 1);
+      } else if (e.key === ' ' && keys.current.marking && !typing(e.target) && !(e.target instanceof Element && e.target.closest('button'))) {
+        e.preventDefault();
+        setPeek(true);
+      }
     };
+    const onUp = (e: globalThis.KeyboardEvent) => { if (e.key === ' ') setPeek(false); };
+    const onBlur = () => setPeek(false);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, []);
 
   /** The stop with the keyboard (the bar is one tab stop): the pinned end, else the current text. */
@@ -194,7 +248,7 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
           <>
             {previewing && <span className="compare-preview">Preview</span>}
             <span className="compare-what">{pairName(stops, shown)}</span>
-            <Changes diff={diff} />
+            <Changes diff={diff} onPick={comparison?.marked ? (k) => goTo(targetOf(diff, changes, k)) : undefined} />
             {comparison && !comparison.marked && diff?.diagram === 'class' && (
               <button type="button" className="compare-link" onClick={() => onShowVersions(false)}>Changes are listed in Versions</button>
             )}
@@ -202,8 +256,15 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
           </>
         )}
       <span className="compare-actions">
+        {comparison?.marked && !error && (
+          <span className="compare-steps" role="group" aria-label="Changes on the canvas">
+            <button type="button" aria-label="Previous change" title="Previous change (Shift+N)" disabled={!changes.length} onClick={() => goBy(-1)}>↑</button>
+            <span className="compare-count">{at === null ? '–' : at + 1} / {changes.length}</span>
+            <button type="button" aria-label="Next change" title="Next change (N)" disabled={!changes.length} onClick={() => goBy(1)}>↓</button>
+          </span>
+        )}
         {pinnedComparison?.marked && (
-          <span className="compare-toggle" role="radiogroup" aria-label="Show">
+          <span className="compare-toggle" role="radiogroup" aria-label="Show" title="Hold Space to peek at Clean">
             <button type="button" role="radio" aria-checked={!clean} onClick={() => setClean(false)}>Changes</button>
             <button type="button" role="radio" aria-checked={clean} onClick={() => setClean(true)}>Clean</button>
           </span>
@@ -233,7 +294,7 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
 
   return (
     <>
-      {drawing && <CompareCanvas drawing={drawing} />}
+      {drawing && <CompareCanvas drawing={drawing} focus={at !== null && marking && !peek ? { id: changes[at].id, tick: step!.tick } : null} />}
       <div className="compare-top">{line}</div>
       <div className="canvas-chrome">
         <div className="canvas-center">
@@ -248,6 +309,9 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
                 >
                   <span className="timeline-dot" aria-hidden="true" />
                   <span className="timeline-tag">{s.tag}</span>
+                  <span className="timeline-kinds" aria-hidden="true">
+                    {k > 0 && kindsOf(cmp.get(stops[k - 1], s)).map((kind) => <span key={kind} className={kind} />)}
+                  </span>
                 </button>
               ))}
             </div>
@@ -295,7 +359,7 @@ const DRAG_START = 3;
 
 /** A comparison's drawing over the canvas: read only, at the zoom that fits its width, fitted
  *  again when the canvas resizes; dragged or scrolled to pan. Hovering a change says what it is. */
-function CompareCanvas({ drawing }: { drawing: Drawing }) {
+function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: string; tick: number } | null }) {
   const el = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const [room, setRoom] = useState<number | null>(null);
@@ -317,6 +381,24 @@ function CompareCanvas({ drawing }: { drawing: Drawing }) {
     ro.observe(box);
     return () => ro.disconnect();
   }, []);
+
+  // The change stepped to: outlined for a moment, and scrolled into view.
+  const [outline, setOutline] = useState<DOMRect | null>(null);
+  useLayoutEffect(() => {
+    const box = el.current!;
+    const shape = focus && svg.current?.querySelector<SVGGraphicsElement>(`[data-change-id="${CSS.escape(focus.id)}"]`);
+    setOutline(shape ? shape.getBBox() : null);
+    if (!shape) return;
+    const s = shape.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const inView = s.top >= b.top && s.bottom <= b.bottom && s.left >= b.left && s.right <= b.right;
+    if (inView) return;
+    const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollBy({
+      left: s.left < b.left || s.right > b.right ? s.left + s.width / 2 - (b.left + b.width / 2) : 0,
+      top: s.top + s.height / 2 - (b.top + b.height / 2),
+      behavior: smooth ? 'smooth' : 'instant',
+    });
+  }, [focus?.id, focus?.tick, drawing, room]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const view = drawing.diagram === 'sequence'
     ? { x: drawing.layout.x0 - PAD - GUTTER, y: -PAD / 2, width: drawing.layout.width + 2 * PAD + GUTTER, height: drawing.layout.height + PAD }
@@ -375,6 +457,12 @@ function CompareCanvas({ drawing }: { drawing: Drawing }) {
       {room !== null && (view && drawing.diagram === 'sequence' ? (
         <svg ref={svg} width={view.width * fit} height={view.height * fit} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} aria-label="Comparison">
           <SeqDrawing layout={drawing.layout} t={t} part="all" marks={drawing.marks} />
+          {outline && focus && (
+            <rect
+              key={focus.tick} className="change-focus" data-focus={focus.id} rx={6}
+              x={outline.x - 3} y={outline.y - 3} width={outline.width + 6} height={outline.height + 6}
+            />
+          )}
         </svg>
       ) : drawing.diagram === 'class' && (
         <div className="compare-class" aria-label="Comparison">

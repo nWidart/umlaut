@@ -28,6 +28,12 @@ const compareLine = (page: Page) => page.getByRole('group', { name: 'Comparison'
 /** What the compare line says is compared, and what that changed (a button when there is a list). */
 const compared = (page: Page) => compareLine(page).locator('.compare-what, .changes-summary, .changes-toggle');
 const comparison = (page: Page) => page.locator('.compare-canvas');
+/** The dots under a stop: one per kind of change since the stop before, or `none`. */
+const kinds = (page: Page, tag: string) => stop(page, tag).locator('.timeline-kinds span');
+/** Which of the changes marked is stepped to, as `2 / 3`. */
+const count = (page: Page) => compareLine(page).locator('.compare-count');
+/** The outline on the change stepped to. */
+const focused = (page: Page) => comparison(page).locator('.change-focus');
 /** Releases the text as it is, with the suggested tag, from the versions panel. */
 async function release(page: Page) {
   await page.getByRole('button', { name: 'Versions' }).click();
@@ -45,7 +51,7 @@ async function changes(scope: Locator) {
   return scope.getByRole('list', { name: 'Changes' }).getByRole('listitem');
 }
 
-test('release, see what each version and the current text changed, compare one on the canvas, restore and undo, edit details, delete and duplicate a version', async ({ page }) => {
+test('release, see what each version and the current text changed, compare one on the canvas with the dots under its stops, restore and undo, edit details, delete and duplicate a version', async ({ page }) => {
   await openSample(page);
   // One click and Enter: the tag is suggested.
   await page.getByRole('button', { name: 'Versions' }).click();
@@ -88,6 +94,12 @@ test('release, see what each version and the current text changed, compare one o
   await expect(stop(page, 'v2')).toHaveAttribute('aria-pressed', 'true');
   await expect(compared(page)).toHaveText(['v1 → v2', '1 added, 1 changed']);
   await expect(comparison(page).locator('[data-element="Lighthouse"]')).toBeVisible();
+  // The dots under each stop: what it changed; a hollow one when the current text is the newest.
+  await expect(kinds(page, 'v1')).toHaveCount(0);
+  await expect(kinds(page, 'v2')).toHaveClass(['added', 'changed']);
+  await expect(kinds(page, 'Current')).toHaveClass(['none']);
+  // Nothing is marked on a class diagram to step through.
+  await expect(compareLine(page).getByRole('button', { name: 'Next change' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Changes are listed in Versions' }).click();
   await expect(panel(page)).toBeVisible();
   await page.keyboard.press('Escape');
@@ -244,7 +256,7 @@ test('a sequence diagram has versions too, with what each changed; the palette r
   await expect(await changes(version(page, 'v2'))).toHaveText(lines);
 });
 
-test('compare a sequence diagram on the canvas: it opens on the latest change, hover previews, a click pins, Shift-click compares a range, every change marked in place and in view, the list of changes, Clean, versions released meanwhile, Restore with its undo', async ({ page }) => {
+test('compare a sequence diagram on the canvas: it opens on the latest change, hover previews, a click pins, Shift-click compares a range, every change marked in place and in view, the dots under each stop, the list of changes, Next, Previous and a line of the list stepping to a change, Clean and holding Space to peek at it, versions released meanwhile, Restore with its undo', async ({ page }) => {
   await openSample(page, CHECKOUT);
   await release(page);
   await setText(page, SEQ_EDITED);
@@ -266,6 +278,10 @@ test('compare a sequence diagram on the canvas: it opens on the latest change, h
   await expect(page.getByText('Comparing v2 → Current · 2 added, 1 changed')).toBeAttached();
   // An `else` line whose label changed is marked.
   await expect(comparison(page).locator('[data-section-change="changed"]')).toBeVisible();
+  // The dots under each stop: the kinds of change since the stop before.
+  await expect(kinds(page, 'v1')).toHaveCount(0);
+  await expect(kinds(page, 'v2')).toHaveClass(['added', 'removed', 'changed']);
+  await expect(kinds(page, 'Current')).toHaveClass(['added', 'changed']);
 
   // Hovering a stop previews what it changed; leaving the bar shows the pinned pair again.
   await stop(page, 'v2').hover();
@@ -302,11 +318,42 @@ test('compare a sequence diagram on the canvas: it opens on the latest change, h
   await compareLine(page).getByRole('button', { name: '1 added, 1 changed, 1 removed' }).click();
   await expect(compareLine(page).getByRole('list', { name: 'Changes' }).getByRole('listitem')).toHaveCount(3);
 
+  // Next and Previous (N, Shift+N) step through the changes in drawing order, each outlined in view;
+  // a line of the summary goes to its change.
+  await expect(count(page)).toHaveText('– / 3');
+  await compareLine(page).getByRole('button', { name: 'Next change' }).click();
+  await expect(count(page)).toHaveText('1 / 3');
+  await expect(focused(page)).toHaveAttribute('data-focus', /^r:/);
+  const first = await focused(page).getAttribute('data-focus');
+  await page.keyboard.press('n');
+  await expect(count(page)).toHaveText('2 / 3');
+  await expect(focused(page)).not.toHaveAttribute('data-focus', first!);
+  await page.keyboard.press('Shift+N');
+  await expect(count(page)).toHaveText('1 / 3');
+  await expect(focused(page)).toHaveAttribute('data-focus', first!);
+  await compareLine(page).getByRole('button', { name: /^Changed message Shop --> Customer/ }).click();
+  await expect(count(page)).toHaveText('3 / 3');
+  await expect(focused(page)).toBeInViewport();
+  const outline = (await focused(page).boundingBox())!, thanks = (await row('changed').boundingBox())!;
+  expect(outline.y).toBeLessThanOrEqual(thanks.y);
+  expect(outline.y + outline.height).toBeGreaterThanOrEqual(thanks.y + thanks.height);
+
   // Clean draws the after side without marks.
   await page.getByRole('radio', { name: 'Clean' }).click();
   await expect(comparison(page).locator('[data-message]').first()).toBeVisible();
   await expect(comparison(page).locator('[data-change]')).toHaveCount(0);
   await page.getByRole('radio', { name: 'Changes' }).click();
+  await expect(row('removed')).toHaveCount(1);
+  // Holding Space (outside a button) peeks at Clean, as the toggle's tooltip says.
+  await expect(page.getByRole('radiogroup', { name: 'Show' })).toHaveAttribute('title', 'Hold Space to peek at Clean');
+  await page.getByRole('radio', { name: 'Changes' }).focus();
+  await page.keyboard.down('Space');
+  await expect(row('removed')).toHaveCount(1);
+  await page.keyboard.up('Space');
+  await comparison(page).click({ position: { x: 5, y: 5 } });
+  await page.keyboard.down('Space');
+  await expect(comparison(page).locator('[data-change]')).toHaveCount(0);
+  await page.keyboard.up('Space');
   await expect(row('removed')).toHaveCount(1);
 
   // The first version alone marks nothing; Shift-click compares the range from it, fitted so that

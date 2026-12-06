@@ -2,8 +2,9 @@
 // rows of both sides, in the order of their diff (core.ts `diff`), so that a removed row is drawn
 // where it was and nothing around it moves. The result is an ordinary SequenceModel, laid out
 // and drawn as any other (seqLayout.ts, SeqDrawing.tsx), with a mark per row and participant.
-import { participantLines, rowLine, sectionLine, type ChangeLine } from './changes';
+import { participantLines, rowLine, sectionLine, type ChangeLine, type ChangeTarget } from './changes';
 import type { DiffStatus, Participant, RowDiff, SeqEnd, SeqItem, SeqNote, SequenceDiff, SequenceModel } from './model';
+import type { SeqLayout } from './seqLayout';
 
 export interface ChangeMark {
   status: DiffStatus;
@@ -102,4 +103,27 @@ export function mergeSequence(before: SequenceModel, after: SequenceModel, diff:
     },
     marks,
   };
+}
+
+/** The ids the drawing gives a changed participant, row and `else` line (SeqDrawing.tsx). */
+export const changeId = {
+  participant: (id: string) => `p:${id}`,
+  row: (key: string) => `r:${key}`,
+  section: (key: string, k: number) => `s:${key}:${k}`,
+};
+
+/** The marked changes in drawing order: the participants left to right, then the rows (and the
+ *  `else` lines of a group) top to bottom. */
+export function changesOf(layout: SeqLayout, marks: SeqMarks): ChangeTarget[] {
+  const out: ChangeTarget[] = [];
+  const add = (id: string, m: ChangeMark | undefined) => {
+    if (m && m.status !== 'unchanged') out.push({ id, lines: m.lines });
+  };
+  for (const c of layout.columns) add(changeId.participant(c.p.id), marks.participants.get(c.p.id));
+  for (const r of layout.rows) {
+    const m = marks.rows.get(r.key);
+    add(changeId.row(r.key), m);
+    if (r.type === 'group') r.sections.forEach((_, i) => add(changeId.section(r.key, i + 1), m?.sections?.[i + 1]));
+  }
+  return out;
 }

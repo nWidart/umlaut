@@ -12,6 +12,13 @@ export interface ChangeLine {
   text: string;
 }
 
+/** A change drawn on a comparison, by the id its shape carries there (`data-change-id`), with
+ *  what it is in words. */
+export interface ChangeTarget {
+  id: string;
+  lines: ChangeLine[];
+}
+
 /** `2 added, 1 changed, 1 removed`; `Layout only` when only saved positions moved. */
 export function summarize({ added, changed, removed, moved }: DiffSummary): string {
   const parts = [[added, 'added'], [changed, 'changed'], [removed, 'removed'], [moved, 'moved']] as const;

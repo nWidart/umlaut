@@ -6,7 +6,7 @@ import { DASH } from './edges';
 import { stereoText, textWidth } from './geometry';
 import { PARTICIPANT_COLORS, PARTICIPANT_GLYPHS, PARTICIPANT_LABELS } from './icons';
 import type { DiffStatus, SeqHead } from './model';
-import type { SeqMarks } from './seqCompare';
+import { changeId, type SeqMarks } from './seqCompare';
 import {
   BAR, GROUP, HEAD, LINE, NOTE_LINE, NOTE_PAD, SELF, SEQ_FONTS,
   type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow,
@@ -99,8 +99,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   );
   const rowGlyph = (c: Change, y: number, h: number) => glyph(c, x0 - GUTTER, y + h / 2);
   /** A band across the drawing behind a changed row, from `y` down `h`, with a bar at its left. */
-  const changeBandAt = (key: string, c: Change, y: number, h: number) => (
-    <g key={key}>
+  const changeBandAt = (id: string, c: Change, y: number, h: number) => (
+    <g key={id} data-change-id={id}>
       <rect x={x0} y={y} width={width} height={h} {...fill(t(c.band))} />
       <rect x={x0} y={y} width={BAND_BAR} height={h} {...fill(t(c.color))} />
     </g>
@@ -133,7 +133,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     const left = c.x - (HEAD.icon + HEAD.gap + text) / 2;
     return (
       <g
-        key={p.id} data-participant={p.id} className={drag?.id === p.id ? 'seq-dragged' : undefined} transform={drag?.id === p.id ? `translate(${drag.dx},0)` : undefined}
+        key={p.id} data-participant={p.id} data-change-id={change && changeId.participant(p.id)} className={drag?.id === p.id ? 'seq-dragged' : undefined} transform={drag?.id === p.id ? `translate(${drag.dx},0)` : undefined}
         {...(interactive && {
           role: 'option', 'aria-selected': selected, tabIndex: p.id === tabStop ? 0 : -1,
           'aria-label': `${p.label}, ${PARTICIPANT_LABELS[p.kind].toLowerCase()}${p.declared ? '' : ', not declared'}`,
@@ -413,10 +413,10 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     const change = changeOf(mark?.status);
     return (
       <g key={r.key}>
-        {change && changeBandAt('row', change, r.y, r.height)}
+        {change && changeBandAt(changeId.row(r.key), change, r.y, r.height)}
         {r.type === 'group' && r.sections.map((s, i) => {
           const c = changeOf(mark?.sections?.[i + 1]?.status);
-          return c && changeBandAt(String(i), c, s.y, GROUP.section);
+          return c && changeBandAt(changeId.section(r.key, i + 1), c, s.y, GROUP.section);
         })}
       </g>
     );
