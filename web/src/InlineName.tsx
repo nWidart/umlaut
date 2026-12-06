@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef } from 'react';
-import { TextInput } from './TextInput';
+import { TextArea, TextInput } from './TextInput';
 
 /** The element being named on the canvas, right after it was created. */
 export interface Naming {
@@ -53,6 +53,53 @@ export function InlineName({ name, label = 'Name', placeholder, breaks = false }
         } else if (e.key === 'Tab' && !e.shiftKey && next) {
           e.preventDefault();
           done.current = next(el.value);
+        }
+      }}
+      onBlur={(e) => { if (!done.current) commit(e.currentTarget.value, true); }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    />
+  );
+}
+
+/** Field of several lines drawn in place of a note's text: Enter writes it, Shift+Enter breaks
+ *  the line, Escape keeps the text. It grows with the lines typed. */
+export function InlineText({ text, label }: { text: string; label: string }) {
+  const { commit, cancel } = useNaming();
+  const area = useRef<HTMLTextAreaElement>(null);
+  /** Set once Enter or Escape closed the field, so the blur that follows does not commit again. */
+  const done = useRef(false);
+  const fit = () => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  };
+
+  useEffect(() => {
+    fit();
+    area.current?.focus();
+    area.current?.select();
+  }, []);
+
+  return (
+    <TextArea
+      ref={area}
+      className="uml-name-input nodrag nopan"
+      aria-label={label}
+      defaultValue={text}
+      rows={1}
+      spellCheck={false}
+      onInput={fit}
+      onKeyDown={(e) => {
+        // Keys belong to the field: no shortcuts.
+        e.stopPropagation();
+        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          done.current = commit(e.currentTarget.value, false);
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          done.current = true;
+          cancel();
         }
       }}
       onBlur={(e) => { if (!done.current) commit(e.currentTarget.value, true); }}

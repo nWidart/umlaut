@@ -28,8 +28,8 @@ interface Props {
   tabStop?: string | null;
   /** The participant being dragged along the strip, and how far. */
   drag?: { id: string; dx: number } | null;
-  /** The row (a message, a divider, a delay) whose label is typed in a field over it: the label
-   *  is not drawn. */
+  /** The row (a message, a divider, a delay) whose label, or the note whose text, is typed in a
+   *  field over it: that is not drawn. */
   labeling?: string | null;
   /** More rows selected with the picked item: a range of rows side by side. */
   range?: ReadonlySet<string>;
@@ -210,7 +210,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
 
   const noteBox = ({ note, rect: r, lines }: NoteBox) => {
     const accent = cssColor(note.color) ?? t('note-accent');
-    const box = { ...fill(t('note-bg')), ...stroke(t('note-border')) };
+    const selected = interactive && picked(note.key);
+    const box = { ...fill(t('note-bg')), ...stroke(t(selected ? 'accent' : 'note-border')), strokeWidth: selected ? 1.5 : 1 };
     return (
       <g key={note.key} data-note={note.key}>
         {note.shape === 'hnote' ? (
@@ -221,11 +222,11 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
             <rect x={r.x} y={r.y} width={NOTE_PAD.bar} height={r.height} rx={note.shape === 'rnote' ? 0 : 1.5} fill={accent} />
           </>
         )}
-        <text {...sans(12)} fill={t('text-primary')} style={{ whiteSpace: 'pre' }}>
+        {note.key !== labeling && <text {...sans(12)} fill={t('text-primary')} style={{ whiteSpace: 'pre' }}>
           {lines.map((l, i) => (
             <tspan key={i} x={r.x + NOTE_PAD.bar + NOTE_PAD.x} y={baseline(r.y + NOTE_PAD.y + i * NOTE_LINE + NOTE_LINE / 2, 12)}>{l}</tspan>
           ))}
-        </text>
+        </text>}
       </g>
     );
   };
@@ -392,6 +393,11 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
         aria-selected={picked(r.key)} x={x0} y={y} width={width} height={h}
       />
     );
+    // A note on a message takes its own clicks, over the message's band.
+    const note = ({ note: n, rect: b }: NoteBox) => (
+      <rect key={n.key} className="seq-note-hit" data-seq-item={r.key} data-seq-note={n.key} x={b.x} y={b.y} width={b.width} height={b.height} />
+    );
+    if (r.type === 'message') return [one(r.y, r.height), ...r.notes.map(note)];
     return r.type === 'group' ? [one(r.y, r.height), ...r.sections.map((s, i) => one(s.y, GROUP.section, i + 1))] : one(r.y, r.height);
   };
 

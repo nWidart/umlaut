@@ -8,18 +8,19 @@
 // message there. The selected message has a bar of actions over it, a handle at each end to drag
 // to another lifeline, and its label is typed in a field over it, as a divider's or a delay's is.
 // A `+` in the gutter left of the drawing, at the gap the pointer is at, opens the menu of rows
-// to insert there.
+// to insert there. A note on a message is picked on its own; a note's text is typed in a field of
+// several lines over it.
 import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
 import { flatItems } from './anchors';
 import type { Rect } from './geometry';
 import { FitIcon } from './icons';
-import { InlineName, NamingContext, useNaming, type Naming } from './InlineName';
+import { InlineName, InlineText, NamingContext, useNaming, type Naming } from './InlineName';
 import { MessageBar } from './MessageBar';
 import type { Range } from './model';
 import { SeqDrawing, arrowHead } from './SeqDrawing';
-import { DRAFT, GROUP, NEW_PARTICIPANT, SELF, answers, hasLabel, isBand, type BandType, type GroupRow, type MessageRow, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
+import { DRAFT, GROUP, NEW_PARTICIPANT, SELF, answers, hasLabel, isBand, type BandType, type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
 import { TextInput } from './TextInput';
 import { cssTokens } from './svgPaint';
 import { ZoomPill } from './ViewportPill';
@@ -55,7 +56,7 @@ export interface SequenceHandlers {
   connecting(phase: 'drag' | 'click' | null): void;
   /** An end of a message dropped on another lifeline. */
   retarget(message: string, end: 'from' | 'to', participant: string): void;
-  /** A double-click on a row that has a label: a message, a divider, a delay. */
+  /** A double-click on a row that has a label (a message, a divider, a delay) or on a note. */
   editLabel(row: string): void;
   /** The label field: Enter (`final` false) or leaving it. False when the label is refused,
    *  and the field stays. */
@@ -91,7 +92,8 @@ interface Props {
   pickedParticipant: string | null;
   /** The participant whose head Tab lands on. */
   tabStop: string | null;
-  /** The row (by key: a message, a divider, a delay) whose label is typed in a field over it. */
+  /** The row (by key: a message, a divider, a delay) whose label, or the note whose text, is typed
+   *  in a field over it. */
   labeling: string | null;
   /** The rows selected, side by side in one section, in text order: `pickedItem` alone or with
    *  more; empty when no row is. */
@@ -164,6 +166,8 @@ interface Lift { kind: 'lift'; keys: ReadonlySet<string>; slot: number | null }
 type Aim = number | 'new' | null;
 
 const itemAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-seq-item]')?.dataset;
+/** The note on a message under the event, by key. */
+const noteAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-seq-note]')?.dataset.seqNote;
 /** Whether the event is on something laid over the drawing: a field, the bar. */
 const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar, .seq-gutter');
 
@@ -539,7 +543,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       if (icon) handlers.kindMenu(column.p.id, icon.left, icon.bottom + 4);
       return;
     }
-    const data = itemAt(e);
+    const data = itemAt(e), note = noteAt(e);
+    if (note) return handlers.pick(notes.get(note)!.note.range, { item: note });
     const row = layout.rows.find((r) => r.key === data?.seqItem);
     // A frame's head line or one of its `else` lines.
     if (row) handlers.pick(row.type === 'group' ? row.group.sections[Number(data!.section ?? 0)].headRange : row.range, { item: row.key }, e.shiftKey);
@@ -566,7 +571,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
 
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
-    const participant = participantAt(e), item = itemAt(e)?.seqItem;
+    const participant = participantAt(e), item = noteAt(e) ?? itemAt(e)?.seqItem;
     handlers.menu(participant !== undefined ? { participant } : item !== undefined ? { item } : null, e.clientX, e.clientY);
   };
 
@@ -576,13 +581,19 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       if (!onKindIcon(e)) handlers.rename(id);
       return;
     }
-    const data = itemAt(e);
-    if (data && hasLabel({ type: data.type ?? '' }) && !onOverlay(e)) handlers.editLabel(data.seqItem!);
+    const data = itemAt(e), note = noteAt(e);
+    if (onOverlay(e)) return;
+    if (note) handlers.editLabel(note);
+    else if (data && (hasLabel({ type: data.type ?? '' }) || data.type === 'note')) handlers.editLabel(data.seqItem!);
   };
 
   /** The selected message, when it is one and alone. */
   const picked = range.length > 1 ? undefined : layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === pickedItem);
   const labeled = labeling === null ? undefined : layout.rows.find((r) => r.key === labeling);
+  /** Every note drawn, by key: a row of its own or one on a message. */
+  const notes = useMemo(() => new Map(layout.rows.flatMap((r): [string, NoteBox][] => (r.type === 'note' ? [[r.key, r.box]] : r.type === 'message' ? r.notes.map((n) => [n.note.key, n]) : []))), [layout]);
+  /** The note whose text is typed over it. */
+  const noted = labeling === null ? undefined : notes.get(labeling);
 
   // The selection scrolls into view, below the participants' strip (the source cursor moves it).
   // Measured, so not on a zoom, which keeps what is under the pointer in place.
@@ -797,6 +808,19 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     );
   };
 
+  /** The field over a note, its text typed in, which it covers. */
+  const noteField = (b: NoteBox) => {
+    const at = over(b.rect.x, b.rect.y);
+    const width = Math.max(b.rect.width * zoom, 180);
+    return (
+      <div className="seq-field seq-note-field" style={{ left: at.left, top: at.top, width, minHeight: b.rect.height * zoom }}>
+        <NamingContext value={{ id: b.note.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
+          <InlineText key={b.note.key} text={b.note.text} label="Note text" />
+        </NamingContext>
+      </div>
+    );
+  };
+
   /** The gutter's `+` at gap `i`: a click opens the menu of rows to insert there. */
   const gutterPlus = (i: number) => {
     const slot = layout.slots[i], x = left + GUTTER.width / 2 + PAD / 2, y = slot.y;
@@ -832,7 +856,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     );
   };
   /** The gap whose `+` the gutter shows: not while a gesture, a draft or a field is under way. */
-  const inserting = gutter !== null && !gesture && !drag && !drafting && !labeled && !naming && layout.slots[gutter] ? gutter : null;
+  const inserting = gutter !== null && !gesture && !drag && !drafting && !labeled && !noted && !naming && layout.slots[gutter] ? gutter : null;
   /** Where the badge naming the frame of a gap goes: under the dot a message is drawn from, or
    *  under the start of the line rows would be dropped on. */
   const scoped = (() => {
@@ -897,6 +921,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           {nameField(named?.created ? named : undefined, headerHeight)}
           {labeled?.type === 'message' && labelField(labeled)}
           {isBand(labeled) && bandField(labeled)}
+          {noted && noteField(noted)}
           {drafted && draftField(drafted)}
           {picked && !gesture && !labeled && !drafted && bar(picked)}
           {scoped && <div className="seq-scope" style={over(scoped.x, scoped.slot.y)}>{scoped.slot.scope ? `Inside ${scoped.slot.scope}` : 'Top level'}</div>}

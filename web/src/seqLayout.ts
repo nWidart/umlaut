@@ -210,6 +210,24 @@ export function messageIn(items: SeqItem[], key: string): Message | null {
   return item?.type === 'message' ? item : null;
 }
 
+/** The note with key `key`: a row of its own, or one on a message (then with that message). */
+export function noteIn(items: SeqItem[], key: string): { note: SeqNote; on: Message | null } | null {
+  for (const it of items) {
+    if (it.type === 'note' && it.key === key) return { note: it, on: null };
+    if (it.type === 'message') {
+      const note = it.notes.find((n) => n.key === key);
+      if (note) return { note, on: it };
+    }
+    if (it.type === 'group') {
+      for (const s of it.sections) {
+        const found = noteIn(s.items, key);
+        if (found) return found;
+      }
+    }
+  }
+  return null;
+}
+
 /** Whether item `it` itself (not what a frame holds) is about participant `id`. */
 export function involves(it: SeqItem, id: string): boolean {
   switch (it.type) {

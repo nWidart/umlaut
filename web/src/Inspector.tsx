@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MESSAGE_BARS, MESSAGE_STYLES, actionById, fixedArrow, fixedEnds, hintOf, type ActionContext } from './actions';
+import { MESSAGE_BARS, MESSAGE_STYLES, NOTE_PLACEMENTS, NOTE_SHAPES, actionById, fixedArrow, fixedEnds, hintOf, noteTargets, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
@@ -8,13 +8,13 @@ import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, PARTICIPAN
 import { ArrowGlyph } from './MessageBar';
 import {
   EDITABLE_KINDS,
-  type Element, type ClassModel, type Message, type Package, type Participant, type ParticipantKind, type Relation, type SeqEnd, type SeqItem, type SequenceModel, type StatementRef,
+  type Element, type ClassModel, type Message, type Package, type Participant, type ParticipantKind, type Relation, type SeqEnd, type SeqItem, type SeqNote, type SequenceModel, type StatementRef,
 } from './model';
 import { join, parentOf, plural, shortName, splitList, tail, within } from './names';
 import type { RelationRef } from './anchors';
 import type { Place } from './geometry';
 import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitter';
-import { withId, type Step } from './textEdits';
+import { withAt, withId, type Step } from './textEdits';
 import { useStored } from './stored';
 
 /**
@@ -42,8 +42,9 @@ export interface FocusRequest {
 }
 
 /** What the inspector shows, as one key: a new key starts it with fresh fields. */
-export function selectionKey({ participant, message, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'message' | 'relation' | 'package' | 'elements'>) {
+export function selectionKey({ participant, message, seqNote, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'message' | 'seqNote' | 'relation' | 'package' | 'elements'>) {
   if (participant) return `participant:${participant.id}`;
+  if (seqNote) return `seqNote:${seqNote.note.key}`;
   if (message) return `message:${message.key}`;
   if (relation) return `rel:${relation.key}`;
   if (pkg) return `pkg:${pkg.id}`;
@@ -56,8 +57,9 @@ export interface InspectorProps {
   getText(): string;
   /** How the core addresses relation `key` in the current text. */
   relationRef(key: string): RelationRef | null;
-  /** How the core addresses an item of a sequence diagram in the current text. */
-  statementRef(item: SeqItem): StatementRef;
+  /** How the core addresses an item of a sequence diagram (or a note on a message) in the current
+   *  text. */
+  statementRef(item: SeqItem | SeqNote): StatementRef;
   /** Where a type created from the class inspector goes, beside class `id`, for its size. */
   placeBeside(id: string): Place | undefined;
   focus: FocusRequest | null;
@@ -75,7 +77,7 @@ export interface InspectorProps {
 export function Inspector({ context, getText, relationRef, statementRef, placeBeside, focus, onFocused, floating, size, onResize, onClose }: InspectorProps) {
   const panel = useRef<HTMLElement>(null);
   const panelId = useId();
-  const { model, app, sequence, participant, message, relation, package: pkg, elements } = context;
+  const { model, app, sequence, participant, message, seqNote, relation, package: pkg, elements } = context;
   const key = selectionKey(context);
 
   // Move the keyboard to the requested field once this selection's fields are rendered.
@@ -93,6 +95,9 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
   if (participant) {
     title = <><KindIcon kind={{ participant: participant.kind }} size={16} /><span title={participant.id}>{participant.label}</span></>;
     body = <ParticipantFields context={context} p={participant} />;
+  } else if (seqNote && sequence) {
+    title = <><KindIcon kind="note" size={16} />Note</>;
+    body = <SeqNoteFields context={context} found={seqNote} participants={sequence.participants} statementRef={statementRef} />;
   } else if (message && sequence) {
     title = 'Message';
     body = <MessageFields context={context} m={message} participants={sequence.participants} statementRef={statementRef} />;
@@ -579,6 +584,97 @@ function MessageFields({ m, participants, context, statementRef }: { m: Message;
   );
 }
 
+/** A note of a sequence diagram: its text, where it is, the participants it is beside or over,
+ *  its shape and its colour, each written as its own edit. A note on a message is left or right
+ *  of it. */
+function SeqNoteFields({ found, participants, context, statementRef }: {
+  found: { note: SeqNote; on: Message | null };
+  participants: Participant[];
+  context: ActionContext;
+  statementRef(item: SeqItem | SeqNote): StatementRef;
+}) {
+  const { note, on } = found;
+  const id = useId();
+  const { apply, message } = useApply();
+  const sections = useSections({ color: note.color });
+  // Where the note is once written, to keep it selected: an edit may move its line.
+  let at = note.range.start;
+  const select = () => ({ statement: at });
+  const steps = (change: Partial<core.SeqNoteSpec>): Step[] => {
+    const ref = statementRef(note);
+    return [withAt((t) => core.updateSeqNote(t, ref, { ...core.seqNoteSpec(note), ...change }), (a) => { at = a; })];
+  };
+  const write = (change: Partial<core.SeqNoteSpec>) => apply(steps(change), select);
+  const setColor = (value: string) => steps({ color: value.trim() || null });
+  const placements = NOTE_PLACEMENTS.filter(([p]) => !on || p === 'left' || p === 'right');
+  const name = (p: Participant) => p.label.replace(/\\n/g, ' ');
+  const segmented = <T extends string>(field: string, label: string, options: readonly (readonly [T, string])[], now: T, pick: (value: T) => void) => (
+    <div className="field">
+      <span className="label" id={`${id}-${field}`}>{label}</span>
+      <div className="segmented" role="radiogroup" aria-labelledby={`${id}-${field}`}>
+        {options.map(([value, text]) => (
+          <label key={value} className={value === now ? 'checked' : ''}>
+            <input type="radio" name={`${id}-${field}`} checked={value === now} onChange={() => pick(value)} />
+            {text}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+  return (
+    <>
+      <div className="field">
+        <label htmlFor={`${id}-text`}>Text</label>
+        <CommitTextArea id={`${id}-text`} data-inspect="text" rows={3} value={note.text} placeholder="What should readers know?" steps={(text) => steps({ text })} select={select} />
+        <span className="hint">⌘↵ or leaving the field saves</span>
+      </div>
+      {segmented('placement', on ? 'Side of the message' : 'Placement', placements, note.placement, (placement) => write({ placement, over: noteTargets(context, placement) }))}
+      {(note.placement === 'left' || note.placement === 'right') && !on && (
+        <div className="field">
+          <label htmlFor={`${id}-of`}>Beside</label>
+          <select id={`${id}-of`} value={note.over[0]} onChange={(e) => write({ over: [e.target.value] })}>
+            {participants.map((p) => <option key={p.id} value={p.id}>{name(p)}</option>)}
+          </select>
+        </div>
+      )}
+      {note.placement === 'over' && (
+        <fieldset className="field note-over">
+          <legend className="label">Over</legend>
+          {participants.map((p) => {
+            const checked = note.over.includes(p.id);
+            // In the order of the participants, as PlantUML spans them.
+            const toggle = () => write({ over: participants.filter((x) => (x.id === p.id ? !checked : note.over.includes(x.id))).map((x) => x.id) });
+            return (
+              <label key={p.id} className="check">
+                <input type="checkbox" checked={checked} disabled={checked && note.over.length === 1} onChange={toggle} />
+                {name(p)}
+              </label>
+            );
+          })}
+        </fieldset>
+      )}
+      {segmented('shape', 'Shape', NOTE_SHAPES, note.shape, (shape) => write({ shape }))}
+      {sections.has('color') && (
+        <Section name="color" label="Colour" htmlFor={`${id}-color`} onRemove={() => { if (!note.color || apply(setColor(''), select)) sections.hide('color'); }}>
+          <div className="swatches" role="group" aria-label="Colours">
+            {SWATCHES.map((c) => (
+              <button
+                key={c} type="button" className="swatch" style={{ background: c }} title={c} aria-label={c}
+                aria-pressed={note.color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(setColor(c), select)}
+              />
+            ))}
+          </div>
+          <CommitInput id={`${id}-color`} className="mono" value={note.color ?? ''} spellCheck={false} placeholder="#FFAAAA" steps={setColor} select={select} />
+        </Section>
+      )}
+      <AddOptions options={[['color', 'Colour']]} sections={sections} />
+      {message}
+      {on && <p className="muted">On the message above it: it moves and goes with that message.</p>}
+      <ActionButtons ids={['seqNote.showInSource', 'seqNote.delete']} context={context} />
+    </>
+  );
+}
+
 function SequenceFields({ sequence, context }: { sequence: SequenceModel; context: ActionContext }) {
   const messages = (items: SeqItem[]): number =>
     items.reduce((n, it) => n + (it.type === 'message' ? 1 : it.type === 'group' ? it.sections.reduce((m, s) => m + messages(s.items), 0) : 0), 0);
@@ -600,7 +696,7 @@ function SequenceFields({ sequence, context }: { sequence: SequenceModel; contex
         )}
       </div>
       <p className="muted">
-        Select a participant or a message to edit it here. Double-click a name or a label to edit it on the canvas. Drag from a lifeline to another to add a message.
+        Select a participant, a message or a note to edit it here. Double-click a name or a label to edit it on the canvas. Drag from a lifeline to another to add a message.
       </p>
     </>
   );
