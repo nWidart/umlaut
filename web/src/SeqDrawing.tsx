@@ -71,7 +71,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
 
   const head = (c: SeqColumn) => {
     const { p, head: r } = c;
-    const color = cssColor(p.color) ?? t(`kind-${PARTICIPANT_COLORS[p.kind]}-fg`);
+    const own = cssColor(p.color);
+    const color = own ?? t(`kind-${PARTICIPANT_COLORS[p.kind]}-fg`);
     const selected = pickedParticipant === p.id;
     const stereo = stereoText(p);
     const mid = r.y + r.height / 2 + 1.5 + (stereo ? HEAD.stereo / 2 : 0);
@@ -87,6 +88,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
           x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('surface-node'))}
           {...stroke(t(selected ? 'accent' : 'border-node'))} strokeWidth={selected ? 1.5 : 1} strokeDasharray={p.declared ? undefined : '4 3'}
         />
+        {/* Its own colour tints the box, as PlantUML fills it. */}
+        {own && <rect data-tint x={r.x + 1} y={r.y + 1} width={r.width - 2} height={r.height - 2} rx={7.5} {...fill(own, 0.2)} />}
         <path d={`M${r.x + 9},${r.y + 2.5}H${r.x + r.width - 9}`} stroke={color} strokeWidth={2.5} strokeLinecap="round" />
         {stereo && <text x={c.x} y={baseline(r.y + 5 + HEAD.stereo / 2, 11)} textAnchor="middle" {...sans(11)} fill={t('text-secondary')}>{stereo}</text>}
         {/* On the canvas the icon is a button: a click offers the other kinds. */}

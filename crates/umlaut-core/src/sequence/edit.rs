@@ -9,13 +9,15 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use super::model::{self, End, Item, Participant, ParticipantKind, SequenceModel, naming};
+use super::model::{
+    self, End, Item, Participant, ParticipantKind, SequenceModel, naming, order_tokens,
+};
 use super::parser::{self, is_name_char};
 use crate::diagram::DiagramKind;
 use crate::edit::{EditError, TextEdit, apply, line_start, next_line};
-use crate::model::{Range, Severity, child};
+use crate::model::{Range, Severity, child, tokens};
 use crate::parser::skip_ws;
-use crate::refactor::{diff, removal_edits, whole_lines};
+use crate::refactor::{diff, removal_edits, stereotype_names, whole_lines};
 use crate::syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
@@ -89,6 +91,41 @@ impl Decl {
     }
 }
 
+/// What a declaration says after the participant's name. PlantUML reads these parts in one order
+/// only: stereotypes, `order N`, a colour (`participant "Long" as L <<Service>> order 10 #red`).
+struct Head {
+    /// Where the name ends, with its alias.
+    name_end: usize,
+    stereotypes: Vec<SyntaxToken>,
+    /// The `order` keyword and its number.
+    order: Option<(SyntaxToken, SyntaxToken)>,
+    color: Option<SyntaxToken>,
+}
+
+impl Head {
+    fn of(decl: &SyntaxNode) -> Option<Head> {
+        let name = child(decl, ALIAS).or_else(|| child(decl, NAME))?;
+        let of_kind = |kind| tokens(decl).filter(move |t| t.kind() == kind);
+        Some(Head {
+            name_end: end(&name),
+            stereotypes: of_kind(STEREOTYPE).collect(),
+            order: order_tokens(decl),
+            color: of_kind(COLOR).next(),
+        })
+    }
+
+    /// Where an `order` goes: after the stereotypes.
+    fn stereotypes_end(&self) -> usize {
+        self.stereotypes.last().map_or(self.name_end, token_end)
+    }
+
+    /// Where a colour goes: after every other part.
+    fn end(&self) -> usize {
+        let order = self.order.as_ref().map(|(_, number)| token_end(number));
+        order.unwrap_or(self.stereotypes_end())
+    }
+}
+
 struct Ctx<'a> {
     src: &'a str,
     root: SyntaxNode,
@@ -136,6 +173,10 @@ fn start(node: &SyntaxNode) -> usize {
 
 fn end(node: &SyntaxNode) -> usize {
     node.text_range().end().into()
+}
+
+fn token_end(token: &SyntaxToken) -> usize {
+    token.text_range().end().into()
 }
 
 fn replace(token: &SyntaxToken, text: String) -> Option<TextEdit> {
@@ -333,6 +374,104 @@ impl<'a> Ctx<'a> {
 
     fn mentions_of<'s>(&'s self, id: &'s str) -> impl Iterator<Item = &'s Mention> {
         self.mentions.iter().filter(move |m| m.id == id)
+    }
+
+    /// Every participant as it is, in the order they show in.
+    fn all(&self) -> Vec<Listed> {
+        self.model.participants.iter().map(listed).collect()
+    }
+
+    /// The participant declarations, in text order.
+    fn declarations(&self) -> impl Iterator<Item = &Mention> {
+        self.mentions
+            .iter()
+            .filter(|m| m.node.kind() == PARTICIPANT)
+    }
+
+    /// What each declaration of `id` says after the name.
+    fn heads(&self, id: &str) -> Vec<Head> {
+        let own = self.declarations().filter(|m| m.id == id);
+        own.filter_map(|m| Head::of(&m.node)).collect()
+    }
+
+    /// The part of a head from `from` to `to`, with the blanks before it unless the next part
+    /// follows it at once (`<<a>>order 5`), which then keeps them.
+    fn part(&self, from: &SyntaxToken, to: &SyntaxToken) -> Range {
+        let (start, end) = (usize::from(from.text_range().start()), token_end(to));
+        let alone = self.src[end..].starts_with([' ', '\t', '\r', '\n']) || end == self.src.len();
+        let blanks = self.src[..start].trim_end_matches([' ', '\t']).len();
+        Range {
+            start: if alone { blanks } else { start } as u32,
+            end: end as u32,
+        }
+    }
+
+    /// Declares `p`, which only messages name, as a participant of `kind` with `parts` after its
+    /// name; those before it are declared too, so the order stays.
+    fn declare(
+        &self,
+        p: &Participant,
+        kind: ParticipantKind,
+        parts: &str,
+    ) -> Result<Vec<TextEdit>, EditError> {
+        let line = format!("{}{parts}", declaration(kind, &p.label, &p.id));
+        let lines = HashMap::from([(p.id.clone(), line)]);
+        self.arrange(&self.order(), None, Some(&p.id), &lines)
+    }
+
+    /// Adds `parts` (` <<a>>`, ` order 5`) to a declaration of `p` at `at`; without one, to a
+    /// declaration made for it.
+    fn append(
+        &self,
+        p: &Participant,
+        at: Option<usize>,
+        parts: String,
+    ) -> Result<Vec<TextEdit>, EditError> {
+        match at {
+            Some(at) => Ok(vec![TextEdit::insert(at, parts)]),
+            None => self.declare(p, p.kind, &parts),
+        }
+    }
+
+    /// Writes `value` as one part of the declarations of `p`: in place of each one `written` (its
+    /// range, and the token that holds its value), else after `lead` at `at` (see `append`).
+    /// Without a value, the parts are cut.
+    fn write_part(
+        &self,
+        p: &Participant,
+        written: &[(Range, &SyntaxToken)],
+        value: Option<&str>,
+        lead: &str,
+        at: Option<usize>,
+    ) -> Result<Vec<TextEdit>, EditError> {
+        let Some(value) = value else {
+            return Ok(removal_edits(written.iter().map(|(r, _)| *r).collect()));
+        };
+        if written.is_empty() {
+            return self.append(p, at, format!("{lead}{value}"));
+        }
+        let values = written.iter().map(|(_, token)| token);
+        Ok(values
+            .filter_map(|token| replace(token, value.to_string()))
+            .collect())
+    }
+
+    /// `edits`, when they leave the participants as `expect`, `id` as `ok` wants it and the body
+    /// as it was; else the refusal `refused`, which says what cannot be done.
+    fn settled(
+        &self,
+        edits: Vec<TextEdit>,
+        id: &str,
+        expect: &[Listed],
+        ok: impl Fn(&Participant) -> bool,
+        refused: &str,
+    ) -> Result<Vec<TextEdit>, EditError> {
+        let after = self.edited(&edits);
+        if holds(self, &after, expect, &same, None) && after.participant(id).is_some_and(ok) {
+            Ok(edits)
+        } else {
+            err(format!("{refused} here: edit it in the source"))
+        }
     }
 
     /// The blanks the line of `at` starts with.
@@ -682,14 +821,163 @@ pub fn set_participant_kind(
         edits.extend(replace(&keyword, kind.keyword().to_string()));
     }
     if !declared {
-        let lines = HashMap::from([(id.to_string(), declaration(kind, &p.label, id))]);
-        edits = ctx.arrange(&ctx.order(), None, Some(id), &lines)?;
+        edits = ctx.declare(p, kind, "")?;
     }
     let expect = ctx.listed_with(id, (id.to_string(), p.label.clone(), kind));
-    if !holds(&ctx, &ctx.edited(&edits), &expect, &same, None) {
-        return err(format!(
-            "the kind of `{id}` cannot be changed here: edit it in the source"
-        ));
+    let refused = format!("the kind of `{id}` cannot be changed");
+    ctx.settled(edits, id, &expect, |_| true, &refused)
+}
+
+/// Declares a participant that only messages name, as the kind it shows as, with those before
+/// it: the order stays. No edit for one that is declared.
+pub fn declare_participant(src: &str, id: &str) -> Result<Vec<TextEdit>, EditError> {
+    let ctx = read(src)?;
+    let p = ctx.participant(id)?;
+    if p.declared {
+        return Ok(Vec::new());
+    }
+    let edits = ctx.declare(p, p.kind, "")?;
+    let refused = format!("`{id}` cannot be declared");
+    ctx.settled(edits, id, &ctx.all(), |p| p.declared, &refused)
+}
+
+/// Sets a participant's colour (`LightBlue`, `#99FF99`) in its declaration, replacing only the
+/// colour that is there; an empty `color` removes it. One that only messages name is declared.
+pub fn set_participant_color(src: &str, id: &str, color: &str) -> Result<Vec<TextEdit>, EditError> {
+    let ctx = read(src)?;
+    let p = ctx.participant(id)?;
+    let name = color.trim().trim_start_matches('#');
+    if !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return err("a colour is a name or a hex code, like `LightBlue` or `99FF99`");
+    }
+    let color = (!name.is_empty()).then(|| format!("#{name}"));
+    let heads = ctx.heads(id);
+    let colors = heads.iter().filter_map(|h| h.color.as_ref());
+    let written: Vec<_> = colors.map(|t| (ctx.part(t, t), t)).collect();
+    let at = heads.first().map(Head::end);
+    let edits = ctx.write_part(p, &written, color.as_deref(), " ", at)?;
+    let refused = format!("the colour of `{id}` cannot be changed");
+    ctx.settled(edits, id, &ctx.all(), |p| p.color == color, &refused)
+}
+
+/// Sets a participant's `order`, a whole number that sorts the participants (those without one
+/// count as 0), in its declaration; an empty `order` removes it. One that only messages name is
+/// declared.
+pub fn set_participant_order(src: &str, id: &str, order: &str) -> Result<Vec<TextEdit>, EditError> {
+    let ctx = read(src)?;
+    let p = ctx.participant(id)?;
+    let order = match order.trim() {
+        "" => None,
+        n => match n.parse::<i32>() {
+            // As many digits as PlantUML reads.
+            Ok(n) if n.unsigned_abs() <= 9_999_999 => Some(n),
+            _ => return err("an order is a whole number of at most 7 digits, like 10"),
+        },
+    };
+    let heads = ctx.heads(id);
+    let orders = heads.iter().filter_map(|h| h.order.as_ref());
+    let written: Vec<_> = orders.map(|(word, n)| (ctx.part(word, n), n)).collect();
+    let at = heads.first().map(Head::stereotypes_end);
+    let value = order.map(|n| n.to_string());
+    let edits = ctx.write_part(p, &written, value.as_deref(), " order ", at)?;
+    // Those of one `order` show in the order the text first names them.
+    let named = ctx.order();
+    let mut expect: Vec<&Participant> = named
+        .iter()
+        .filter_map(|x| ctx.model.participant(x))
+        .collect();
+    expect.sort_by_key(|q| if q.id == id { order } else { q.order }.unwrap_or(0));
+    let expect: Vec<Listed> = expect.into_iter().map(listed).collect();
+    let refused = format!("the order of `{id}` cannot be changed");
+    ctx.settled(edits, id, &expect, |p| p.order == order, &refused)
+}
+
+/// Sets a participant's stereotypes (`<<Service>>`) in its declaration: one that is there gets
+/// its new name in place, keeping its blanks (`<< Service >>`). One that only messages name is
+/// declared.
+pub fn set_participant_stereotypes(
+    src: &str,
+    id: &str,
+    stereotypes: &[String],
+) -> Result<Vec<TextEdit>, EditError> {
+    let ctx = read(src)?;
+    let p = ctx.participant(id)?;
+    let names = stereotype_names(stereotypes)?;
+    let heads = ctx.heads(id);
+    let written: Vec<&SyntaxToken> = heads.iter().flat_map(|h| &h.stereotypes).collect();
+    let mut edits = Vec::new();
+    let mut cut = Vec::new();
+    for (i, token) in written.iter().enumerate() {
+        let Some(name) = names.get(i) else {
+            cut.push(ctx.part(token, token));
+            continue;
+        };
+        let text = token.text();
+        let inner = &text[2..text.len() - 2];
+        let lead = &inner[..inner.len() - inner.trim_start().len()];
+        let trail = &inner[inner.trim_end().len().max(lead.len())..];
+        edits.extend(replace(token, format!("<<{lead}{name}{trail}>>")));
+    }
+    let more = names.iter().skip(written.len());
+    let more: String = more.map(|n| format!(" <<{n}>>")).collect();
+    if !more.is_empty() {
+        // After the last one written, else after the first declaration's name.
+        let holder = if written.is_empty() {
+            heads.first()
+        } else {
+            heads.last()
+        };
+        edits.extend(ctx.append(p, holder.map(Head::stereotypes_end), more)?);
+    }
+    edits.extend(removal_edits(cut));
+    let refused = format!("the stereotypes of `{id}` cannot be changed");
+    let same_names = |p: &Participant| {
+        p.stereotypes
+            .iter()
+            .map(String::as_str)
+            .eq(names.iter().copied())
+    };
+    ctx.settled(joined(edits), id, &ctx.all(), same_names, &refused)
+}
+
+/// Removes every `order` and moves the declarations that had one to where it put their
+/// participants, so that all keep their places: after it the text alone places them, and each
+/// can move.
+pub fn remove_participant_orders(src: &str) -> Result<Vec<TextEdit>, EditError> {
+    let ctx = read(src)?;
+    let orders = ctx.declarations().filter_map(|m| order_tokens(&m.node));
+    let cut: Vec<Range> = orders.map(|(word, n)| ctx.part(&word, &n)).collect();
+    if cut.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refused = || {
+        EditError(
+            "without `order` the participants cannot keep their places: remove it in the source"
+                .into(),
+        )
+    };
+    let mut text = apply(src, &removal_edits(cut));
+    // Each goes after the one it shows after; those before it are in place already.
+    let mut now = read(&text)?.ids();
+    let mut before: Option<&str> = None;
+    for p in &ctx.model.participants {
+        if p.order.is_some() {
+            now.retain(|x| *x != p.id);
+            let to = match before {
+                Some(b) => now.iter().position(|x| x == b).ok_or_else(refused)? + 1,
+                None => 0,
+            };
+            let moves = move_participant(&text, &p.id, to).map_err(|_| refused())?;
+            text = apply(&text, &moves);
+            now.insert(to, p.id.clone());
+        }
+        before = Some(&p.id);
+    }
+    let edits = diff(src, &text);
+    let after = ctx.edited(&edits);
+    let placed = holds(&ctx, &after, &ctx.all(), &same, None);
+    if !placed || after.participants.iter().any(|p| p.order.is_some()) {
+        return Err(refused());
     }
     Ok(edits)
 }

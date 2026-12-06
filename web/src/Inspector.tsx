@@ -6,7 +6,7 @@ import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edge
 import { ActionButtons, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
 import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, PARTICIPANT_KINDS, PARTICIPANT_LABELS, SwapIcon } from './icons';
 import { EDITABLE_KINDS, type Element, type ClassModel, type Package, type Participant, type ParticipantKind, type Relation, type SeqItem, type SequenceModel } from './model';
-import { join, parentOf, plural, shortName, tail, within } from './names';
+import { join, parentOf, plural, shortName, splitList, tail, within } from './names';
 import type { RelationRef } from './anchors';
 import type { Place } from './geometry';
 import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitter';
@@ -381,19 +381,28 @@ function PackageFields({ pkg, context }: FieldsProps & { pkg: Package }) {
   );
 }
 
-/** A participant of a sequence diagram: its name, kind and alias, each written as its own edit. */
+/** Colours PlantUML knows by name, offered as swatches; any other is typed. */
+const SWATCHES = ['LightBlue', 'PaleGreen', 'Khaki', 'Orange', 'LightCoral', 'Pink', 'Plum', 'LightGray'];
+/** The optional parts of a participant's declaration, in the order PlantUML reads them. */
+const PARTICIPANT_PARTS: ['alias' | 'stereotype' | 'order' | 'color', string][] = [['alias', 'Alias'], ['stereotype', 'Stereotype'], ['order', 'Order'], ['color', 'Colour']];
+
+/** A participant of a sequence diagram: its name and kind, and the alias, stereotypes, order and
+ *  colour its declaration can hold, each written as its own edit. */
 function ParticipantFields({ p, context }: { p: Participant; context: ActionContext }) {
   const id = useId();
   const { apply, message } = useApply();
   /** The name messages use, when it is not the name shown. */
   const alias = p.id === p.label ? '' : p.id;
-  const sections = useSections({ alias });
+  const sections = useSections({ alias, stereotype: p.stereotypes.length, order: p.order !== null, color: p.color });
   // A rename or an alias changes the participant's id, known once the core has written it.
   let next = p.id;
   const select = () => ({ participant: next });
   const named = (command: (text: string) => core.ParticipantEdit): Step[] => [withId(command, (made) => { next = made; })];
   const rename = (name: string) => named((t) => core.renameParticipant(t, p.id, name));
   const setAlias = (value: string) => named((t) => core.setParticipantAlias(t, p.id, value));
+  const setStereotypes = (value: string): Step[] => [(t) => core.setParticipantStereotypes(t, p.id, splitList(value))];
+  const setOrder = (value: string): Step[] => [(t) => core.setParticipantOrder(t, p.id, value)];
+  const setColor = (value: string): Step[] => [(t) => core.setParticipantColor(t, p.id, value)];
   return (
     <>
       <div className="field">
@@ -431,10 +440,39 @@ function ParticipantFields({ p, context }: { p: Participant; context: ActionCont
           />
         </Section>
       )}
+      {sections.has('stereotype') && (
+        <Section name="stereotype" label="Stereotype" htmlFor={`${id}-stereotype`} onRemove={() => { if (!p.stereotypes.length || apply(setStereotypes(''))) sections.hide('stereotype'); }}>
+          <CommitInput id={`${id}-stereotype`} className="mono" value={p.stereotypes.join(', ')} spellCheck={false} placeholder="Service" steps={setStereotypes} />
+        </Section>
+      )}
+      {sections.has('order') && (
+        <Section name="order" label="Order" htmlFor={`${id}-order`} onRemove={() => { if (p.order === null || apply(setOrder(''))) sections.hide('order'); }}>
+          <CommitInput id={`${id}-order`} className="mono" inputMode="numeric" value={p.order === null ? '' : String(p.order)} placeholder="10" steps={setOrder} />
+          <span className="hint">Lower numbers come first; a participant without one counts as 0</span>
+        </Section>
+      )}
+      {sections.has('color') && (
+        <Section name="color" label="Colour" htmlFor={`${id}-color`} onRemove={() => { if (!p.color || apply(setColor(''))) sections.hide('color'); }}>
+          <div className="swatches" role="group" aria-label="Colours">
+            {SWATCHES.map((c) => (
+              <button
+                key={c} type="button" className="swatch" style={{ background: c }} title={c} aria-label={c}
+                aria-pressed={p.color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(setColor(c))}
+              />
+            ))}
+          </div>
+          <CommitInput id={`${id}-color`} className="mono" value={p.color ?? ''} spellCheck={false} placeholder="#99FF99" steps={setColor} />
+        </Section>
+      )}
       {/* Only a declaration can give a participant another name for messages. */}
-      {p.declared && <AddOptions options={[['alias', 'Alias']]} sections={sections} />}
+      <AddOptions options={PARTICIPANT_PARTS.filter(([part]) => part !== 'alias' || p.declared)} sections={sections} />
       {message}
-      {!p.declared && <p className="muted">Not declared: only messages name it. Changing its kind declares it.</p>}
+      {!p.declared && (
+        <>
+          <p className="muted">Not declared: only messages name it. A kind, a stereotype, an order or a colour declares it too.</p>
+          <ActionButtons ids={['participant.declare']} context={context} />
+        </>
+      )}
       <ActionButtons ids={['participant.move.left', 'participant.move.right', 'participant.showInSource', 'participant.delete']} context={context} />
     </>
   );

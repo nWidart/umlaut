@@ -32,6 +32,9 @@ export function commonPackage(packages: (string | null)[]): string | null {
 /** "1 class", "2 classes". */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** The names of a comma-separated list; a comma in brackets is part of a name (`(C,#ADD1B2) Spot`). */
+export const splitList = (s: string) => s.split(/,(?![^(]*\))/).map((x) => x.trim()).filter(Boolean);
+
 /** Member visibility markers, by name (as PlantUML writes them, first on the line). */
 export const VISIBILITY: Record<string, string> = { '+': 'public', '-': 'private', '#': 'protected', '~': 'package' };
 /** The visibility marker a member starts with, or ''. */

@@ -643,6 +643,14 @@ pub(super) fn naming(name: &SyntaxToken, alias: Option<&SyntaxToken>) -> (String
     }
 }
 
+/// The `order` keyword of a participant declaration and the number after it.
+pub(super) fn order_tokens(decl: &SyntaxNode) -> Option<(SyntaxToken, SyntaxToken)> {
+    let mut words = tokens(decl)
+        .filter(|t| t.kind() == WORD)
+        .skip_while(|t| !t.text().eq_ignore_ascii_case("order"));
+    words.next().zip(words.next())
+}
+
 impl Builder {
     fn diag(&mut self, severity: Severity, message: String, range: Range) {
         self.model.diagnostics.push(Diagnostic {
@@ -777,18 +785,15 @@ impl Builder {
         let (id, label) = naming(&name, alias.as_ref());
         let range: Range = node.text_range().into();
         let i = self.participant(&id, &label, range);
-        let words: Vec<_> = tokens(node).filter(|t| t.kind() == WORD).collect();
-        let order = words
-            .iter()
-            .position(|t| t.text().eq_ignore_ascii_case("order"))
-            .and_then(|at| words.get(at + 1)?.text().parse().ok());
+        let keyword = token(node, WORD);
+        let order = order_tokens(node).and_then(|(_, number)| number.text().parse().ok());
         let p = &mut self.model.participants[i];
         if !p.declared {
             p.range = range;
         }
         p.declared = true;
         p.label = label;
-        p.kind = ParticipantKind::from_keyword(words.first().map_or("", |t| t.text()));
+        p.kind = ParticipantKind::from_keyword(keyword.as_ref().map_or("", |t| t.text()));
         p.in_box = self.current_box.or(p.in_box);
         p.order = order.or(p.order);
         p.color = color(node).or(p.color.take());

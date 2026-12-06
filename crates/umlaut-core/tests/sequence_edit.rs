@@ -2,8 +2,10 @@
 //! edit that keeps comments, formatting and the order of the other participants.
 
 use umlaut_core::sequence::{
-    self, ParticipantKind, Removed, StatementRef, add_participant, delete_participant,
-    move_participant, rename_participant, set_participant_alias, set_participant_kind, statement,
+    self, ParticipantKind, Removed, StatementRef, add_participant, declare_participant,
+    delete_participant, move_participant, remove_participant_orders, rename_participant,
+    set_participant_alias, set_participant_color, set_participant_kind, set_participant_order,
+    set_participant_stereotypes, statement,
 };
 use umlaut_core::{EditError, TextEdit, apply};
 
@@ -309,6 +311,249 @@ fn kind_of_an_undeclared_participant_declares_it_and_those_before_it() {
             "Dave:participant"
         ]
     );
+}
+
+/// The one line of SHOP an edit changed: as it is afterwards.
+fn rewritten(edits: Result<Vec<TextEdit>, EditError>) -> String {
+    let (added, removed) = changed(SHOP, &edited(SHOP, edits));
+    assert_eq!(
+        (added.len(), removed.len()),
+        (1, 1),
+        "{added:?} {removed:?}"
+    );
+    added[0].trim_start().to_string()
+}
+
+/// A participant with a label of several lines, which PlantUML wants after every other part.
+const TITLED: &str =
+    "@startuml\nparticipant Bob [\n  =Bob\n  ----\n  clerk\n]\nBob -> Bob\n@enduml\n";
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn colour_is_written_last_replaced_in_place_and_removed() {
+    // Replaced where it is; with or without `#`.
+    for color in ["LightBlue", "#LightBlue"] {
+        assert_eq!(
+            rewritten(set_participant_color(SHOP, "Orders", color)),
+            "database \"Order store\" as Orders <<db>> order 5 #LightBlue"
+        );
+    }
+    assert_eq!(
+        rewritten(set_participant_color(SHOP, "Orders", "")),
+        "database \"Order store\" as Orders <<db>> order 5"
+    );
+    // Added after the name, whichever way the alias is written.
+    assert_eq!(
+        rewritten(set_participant_color(SHOP, "Bob", "#99FF99")),
+        "participant Bob #99FF99"
+    );
+    assert_eq!(
+        rewritten(set_participant_color(SHOP, "Events", "red")),
+        "queue Events as \"Event bus\" #red"
+    );
+    // Before the `[` that opens a label of several lines.
+    let text = edited(TITLED, set_participant_color(TITLED, "Bob", "red"));
+    assert_eq!(text, TITLED.replace("Bob [", "Bob #red ["));
+    assert_eq!(
+        edited(&text, set_participant_color(&text, "Bob", "")),
+        TITLED
+    );
+
+    assert_eq!(set_participant_color(SHOP, "Alice", "").unwrap(), vec![]);
+    assert_eq!(
+        set_participant_color(SHOP, "Orders", "#red").unwrap(),
+        vec![]
+    );
+    assert!(refusal(set_participant_color(SHOP, "Bob", "red/blue")).contains("a name or a hex"));
+    assert!(refusal(set_participant_color(SHOP, "Nobody", "red")).contains("no longer there"));
+}
+
+#[test]
+fn stereotypes_are_written_after_the_name_and_renamed_in_place() {
+    assert_eq!(
+        rewritten(set_participant_stereotypes(
+            SHOP,
+            "Orders",
+            &names(&["store", "Slow disk"])
+        )),
+        "database \"Order store\" as Orders <<store>> <<Slow disk>> order 5 #red"
+    );
+    assert_eq!(
+        rewritten(set_participant_stereotypes(SHOP, "Orders", &[])),
+        "database \"Order store\" as Orders order 5 #red"
+    );
+    assert_eq!(
+        rewritten(set_participant_stereotypes(
+            SHOP,
+            "Events",
+            &names(&[" Bus ", ""])
+        )),
+        "queue Events as \"Event bus\" <<Bus>>"
+    );
+
+    // The blanks inside `<< >>` stay; one more goes after it, one less takes its blank along,
+    // and what follows without a blank keeps apart from the name.
+    let spaced = "@startuml\nparticipant Api << Service >>order 2#red\nApi -> Api\n@enduml\n";
+    let set = |list: &[&str]| {
+        let text = edited(
+            spaced,
+            set_participant_stereotypes(spaced, "Api", &names(list)),
+        );
+        text.lines().nth(1).unwrap().to_string()
+    };
+    assert_eq!(
+        set(&["Gateway", "Edge"]),
+        "participant Api << Gateway >> <<Edge>>order 2#red"
+    );
+    assert_eq!(set(&[]), "participant Api order 2#red");
+
+    let text = edited(
+        TITLED,
+        set_participant_stereotypes(TITLED, "Bob", &names(&["Clerk"])),
+    );
+    assert_eq!(text, TITLED.replace("Bob [", "Bob <<Clerk>> ["));
+
+    let why = refusal(set_participant_stereotypes(SHOP, "Bob", &names(&["a>>b"])));
+    assert_eq!(why, "a stereotype cannot contain `<`, `>` or line breaks");
+}
+
+#[test]
+fn order_is_written_between_stereotypes_and_colour_and_sorts_the_participants() {
+    // The one line of SHOP that changes, and the participants in the order they then show.
+    let set = |id: &str, order: &str| {
+        let text = edited(SHOP, set_participant_order(SHOP, id, order));
+        (changed(SHOP, &text).0, ids(&text).join(" "))
+    };
+    let line = |text: &str| vec![text.to_string()];
+    assert_eq!(
+        set("Orders", "-1"),
+        (
+            line("  database \"Order store\" as Orders <<db>> order -1 #red"),
+            "Orders Alice Bob Events".to_string()
+        )
+    );
+    // Without it the text places it: between Bob and Events.
+    assert_eq!(
+        set("Orders", ""),
+        (
+            line("  database \"Order store\" as Orders <<db>> #red"),
+            "Alice Bob Orders Events".to_string()
+        )
+    );
+    assert_eq!(
+        set("Bob", " 7 "),
+        (
+            line("  participant Bob order 7"),
+            "Alice Events Orders Bob".to_string()
+        )
+    );
+    // Added before the colour, and before the `[` of a label of several lines.
+    let text = edited(SHOP, set_participant_order(SHOP, "Orders", ""));
+    assert_eq!(
+        edited(&text, set_participant_order(&text, "Orders", "5")),
+        SHOP
+    );
+    let text = edited(TITLED, set_participant_order(TITLED, "Bob", "2"));
+    assert_eq!(text, TITLED.replace("Bob [", "Bob order 2 ["));
+
+    for order in ["10000000", "1.5", "last", "-"] {
+        assert_eq!(
+            refusal(set_participant_order(SHOP, "Bob", order)),
+            "an order is a whole number of at most 7 digits, like 10"
+        );
+    }
+}
+
+#[test]
+fn a_part_of_an_undeclared_participant_declares_it_and_those_before_it() {
+    let declared = |edits: Result<Vec<TextEdit>, EditError>, line: &str| {
+        let text = edited(IMPLICIT, edits);
+        let head = format!("@startuml\nparticipant Alice\n{line}\n\nAlice -> Bob : hi\n");
+        assert!(text.starts_with(&head), "{text}");
+        text
+    };
+    let text = declared(
+        set_participant_color(IMPLICIT, "Bob", "red"),
+        "participant Bob #red",
+    );
+    assert_eq!(ids(&text), ids(IMPLICIT));
+    declared(
+        set_participant_stereotypes(IMPLICIT, "Bob", &names(&["Clerk"])),
+        "participant Bob <<Clerk>>",
+    );
+    let text = declared(
+        set_participant_order(IMPLICIT, "Bob", "3"),
+        "participant Bob order 3",
+    );
+    assert_eq!(ids(&text), ["Alice", "Carol", "Dave", "Bob"]);
+    // Nothing to remove: nothing to declare.
+    assert_eq!(set_participant_color(IMPLICIT, "Bob", "").unwrap(), vec![]);
+    assert_eq!(set_participant_order(IMPLICIT, "Bob", "").unwrap(), vec![]);
+}
+
+#[test]
+fn declare_writes_a_plain_declaration_where_the_order_stays() {
+    let text = edited(IMPLICIT, declare_participant(IMPLICIT, "Carol"));
+    assert_eq!(
+        text,
+        IMPLICIT.replace(
+            "Alice -> Bob",
+            "participant Alice\nparticipant Bob\nparticipant Carol\n\nAlice -> Bob"
+        )
+    );
+    assert_eq!(ids(&text), ids(IMPLICIT));
+    assert!(
+        sequence::analyze(&text)
+            .participant("Carol")
+            .unwrap()
+            .declared
+    );
+    assert_eq!(declare_participant(&text, "Carol").unwrap(), vec![]);
+
+    // Under the declarations that are there, above a comment and the body; a quoted name and a
+    // label a message gives keep their form.
+    let src = "@startuml\nactor Ann\n' talk\nAnn -> \"Bo Li\" : hi\n\"Carol Jones\" as Carol -> Ann\n@enduml\n";
+    let text = edited(src, declare_participant(src, "Carol"));
+    assert_eq!(
+        text,
+        src.replace(
+            "actor Ann\n",
+            "actor Ann\nparticipant \"Bo Li\"\nparticipant \"Carol Jones\" as Carol\n"
+        )
+    );
+    assert_eq!(ids(&text), ["Ann", "Bo Li", "Carol"]);
+}
+
+#[test]
+fn removing_every_order_moves_the_ordered_declarations_so_the_places_stay() {
+    // Orders shows last by its `order 5`: its declaration goes under the last one.
+    let text = edited(SHOP, remove_participant_orders(SHOP));
+    assert_eq!(
+        changed(SHOP, &text),
+        (
+            vec!["database \"Order store\" as Orders <<db>> #red".to_string()],
+            vec!["  database \"Order store\" as Orders <<db>> order 5 #red".to_string()]
+        )
+    );
+    assert!(text.contains("end box\nqueue Events as \"Event bus\"\ndatabase \"Order store\""));
+    assert_eq!(ids(&text), ids(SHOP));
+    // The move an `order` refused now works.
+    let moved = edited(&text, move_participant(&text, "Alice", 3));
+    assert_eq!(ids(&moved), ["Bob", "Events", "Orders", "Alice"]);
+    assert_eq!(remove_participant_orders(&text).unwrap(), vec![]);
+
+    // Those that only messages name are declared before the ones an `order` put after them.
+    let src =
+        "@startuml\n' sorted\nparticipant A order 2\nparticipant B order 1\nA -> C\n@enduml\n";
+    let text = edited(src, remove_participant_orders(src));
+    assert_eq!(
+        text,
+        "@startuml\n' sorted\nparticipant C\nparticipant B\nparticipant A\nA -> C\n@enduml\n"
+    );
+    assert_eq!(ids(&text), ids(src));
 }
 
 #[test]

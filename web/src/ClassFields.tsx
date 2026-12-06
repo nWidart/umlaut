@@ -7,7 +7,7 @@ import {
 import { CloseIcon } from './icons';
 import { placed, type Place } from './geometry';
 import type { Element, ElementKind } from './model';
-import { VISIBILITY, join, shortName, visibilityOf } from './names';
+import { VISIBILITY, join, shortName, splitList, visibilityOf } from './names';
 import type { Step } from './textEdits';
 
 type Supers = { extends: string[]; implements: string[] };
@@ -18,7 +18,6 @@ const VISIBILITY_OPTIONS = [...Object.entries(VISIBILITY), ['', 'none'] as const
   icon: <span className={`vis-mark vis-${label}`} aria-hidden>{value || '·'}</span>,
 }));
 
-const splitList = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
 
 /** The shortest way to write `id` from inside `pkg`: its short name when that resolves to it. */
 function displayNames(text: string, pkg: string | null, ids: string[]): string[] {

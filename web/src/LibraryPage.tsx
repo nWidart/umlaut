@@ -561,7 +561,7 @@ export function LibraryPage({ host }: { host: Host }) {
             </table>
           )}
         </div>
-        {toast && <div className="toast" role="status">{toast}</div>}
+        {toast && <div className="toast" role="status">{toast.message}</div>}
       </main>
 
       {fileDrag && (
