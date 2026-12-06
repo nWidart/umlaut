@@ -31,18 +31,20 @@ import { InteractionContext, type InlineTarget, type Interaction, type Selection
 import { NAME_CHAR, displayName } from './library';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
-import type { Element, ElementKind, Model, Package, Range, RelationKind, TextEdit } from './model';
+import type { ClassModel, Element, ElementKind, Package, Range, RelationKind, SequenceModel, TextEdit } from './model';
 import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
+import { SEQ_PAD, SequenceCanvas } from './SequenceCanvas';
+import { itemAt, layoutSequence } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast } from './toast';
 import { useRoutes } from './useRoutes';
 import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, errorMessage, mapThrough, reason, sequence, type Step } from './textEdits';
-import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
+import { Minimap, ViewportPill, ZoomPill, useMinimap } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
 
@@ -84,7 +86,7 @@ const rectOf = (n: ElementNode): Rect => ({ ...n.position, width: n.width!, heig
 
 /** Name for a new element of `kind`: `NewClass`, else `NewClass2`, `NewClass3`… No element has
  *  it as its short name, so it resolves wherever it is written. */
-function defaultName(model: Model, kind: ElementKind): string {
+function defaultName(model: ClassModel, kind: ElementKind): string {
   const words = ELEMENT_KINDS.find(([k]) => k === kind)![1].split(' ');
   const base = `New${words.map((w) => w[0].toUpperCase() + w.slice(1)).join('')}`;
   const taken = new Set(model.elements.map((e) => shortName(e.id)));
@@ -113,7 +115,7 @@ function blurEditor() {
 
 /** Layout places (`fallback`) of the elements an edit renamed, moved to their new ids: an
  *  element's declaration is found again where the edit moved its start. */
-function carryPlaces(fallback: Positions, before: Model, after: Model, batches: TextEdit[][]): Positions {
+function carryPlaces(fallback: Positions, before: ClassModel, after: ClassModel, batches: TextEdit[][]): Positions {
   const at = new Map(after.elements.map((e) => [e.range.start, e]));
   let next = fallback;
   for (const el of before.elements) {
@@ -129,7 +131,7 @@ function carryPlaces(fallback: Positions, before: Model, after: Model, batches: 
 
 /** The element named `symbol`, else the first with a member that mentions it, with the range to
  *  select: what a library search matched, found again in the open diagram. */
-function findSymbol(model: Model, symbol: string): { id: string; range: Range } | null {
+function findSymbol(model: ClassModel, symbol: string): { id: string; range: Range } | null {
   const el = model.elements.find((e) => e.name === symbol);
   if (el) return { id: el.id, range: el.range };
   const c = NAME_CHAR.source;
@@ -163,7 +165,14 @@ export function App({ host }: { host: Host }) {
 const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Host; initial: string; openAt?: string }) {
   const editor = useRef<EditorHandle>(null);
   const [ready, setReady] = useState(false);
-  const [model, setModel] = useState<Model | null>(null);
+  const [model, setModel] = useState<ClassModel | null>(null);
+  /** Set when the text is a sequence diagram, which has its own canvas: `model` is then an empty
+   *  class diagram (with the sequence diagram's diagnostics), so nothing class-only has a target. */
+  const [seq, setSeq] = useState<SequenceModel | null>(null);
+  /** What is selected on the sequence canvas: the item or the declared participant whose text
+   *  holds offset `at` (which follows edits), or a participant picked on the canvas. */
+  const [seqPick, setSeqPick] = useState<{ at: number } | { participant: string } | null>(null);
+  const [seqZoom, setSeqZoom] = useState(1);
   const [parseError, setParseError] = useState<string | null>(null);
   const [toast, showToast] = useToast();
   const [fallback, setFallback] = useState<Positions>(new Map());
@@ -209,6 +218,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
 
   const modelRef = useRef(model);
   modelRef.current = model;
+  const seqRef = useRef(seq);
+  seqRef.current = seq;
   const nodesRef = useRef(elementNodes);
   nodesRef.current = elementNodes;
   const dropRef = useRef(drop);
@@ -238,19 +249,23 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** The text `model` was parsed from, which its ranges point into. */
   const modelText = useRef('');
   const parse = useCallback((text: string) => {
-    const m = core.parse(text);
+    const read = core.parse(text);
+    const sequence = read.diagram === 'sequence' ? read : null;
+    const m: ClassModel = sequence ? { diagram: 'class', elements: [], packages: [], relations: [], diagnostics: sequence.diagnostics } : read as ClassModel;
     relationIds.assign(m.relations, text);
     modelText.current = text;
-    return m;
+    return { m, sequence };
   }, [relationIds]);
 
   /** Parses `text` into the model shown; returns it, or null when parsing failed. */
-  const reparse = useCallback((text: string): Model | null => {
+  const reparse = useCallback((text: string): ClassModel | null => {
     if (!ready) return null;
     try {
-      const m = parse(text);
+      const { m, sequence } = parse(text);
       setModel(m);
+      setSeq(sequence);
       modelRef.current = m; // for handlers that run before the next render
+      seqRef.current = sequence;
       editor.current?.setDiagnostics(m.diagnostics); // now, while the editor still holds `text`
       setParseError(null);
       return m;
@@ -271,6 +286,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     // written later, they would land on the changed text, so they are dropped.
     takeNudge();
     relationIds.map(changes);
+    setSeqPick((p) => (p && 'at' in p ? { at: changes.mapPos(p.at, -1) } : p));
     host.textChanged(text);
     clearTimeout(pending.current);
     pending.current = undefined;
@@ -282,7 +298,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** Runs core commands on the live text as one undoable edit and re-parses immediately. Returns
    *  the new model, or the core's message when a command refused.
    *  `nudge`: a move by arrow keys, naming the boxes moved (see EditorHandle.applyEdits). */
-  const attempt = useCallback((steps: Step | Step[], nudge?: string): Model | string => {
+  const attempt = useCallback((steps: Step | Step[], nudge?: string): ClassModel | string => {
     if (!ready || !editor.current) return 'The diagram is still loading';
     try {
       const before = modelRef.current;
@@ -301,7 +317,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   }, [ready, reparse]);
 
   /** `attempt`, showing a refusal as a toast; null when refused. */
-  const runEdit = useCallback((steps: Step | Step[], nudge?: string): Model | null => {
+  const runEdit = useCallback((steps: Step | Step[], nudge?: string): ClassModel | null => {
     const r = attempt(steps, nudge);
     if (typeof r !== 'string') return r;
     // Core refusals are phrased to follow a colon; on their own they start a sentence.
@@ -338,6 +354,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     const select = pendingSelect.current?.every((id) => drawable.has(id)) ? pendingSelect.current : null;
     if (select) pendingSelect.current = null;
     setElementNodes((prev) => {
+      // Nothing to draw before and now (a sequence diagram): the same list, so nothing renders.
+      if (!prev.length && !model.elements.length) return prev;
       const selected = new Set(select ?? prev.filter((n) => n.selected).map((n) => n.id));
       return model.elements.flatMap((el): ElementNode[] => {
         const pos = el.position ?? fallback.get(el.id);
@@ -518,9 +536,34 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     });
   }, [visibleRelations, routes, hovered, selectedEdge, focused, focus]);
 
+  const seqLayout = useMemo(() => seq && layoutSequence(seq), [seq]);
+  // The first view of a sequence diagram wider than the canvas: all its participants.
+  const seqFitted = useRef(false);
+  useEffect(() => {
+    const room = canvasEl.current?.clientWidth;
+    if (seqFitted.current || !seqLayout || !room) return;
+    seqFitted.current = true;
+    setSeqZoom(Math.min(1, Math.max(0.5, Math.floor((room / (seqLayout.width + 2 * SEQ_PAD)) * 20) / 20)));
+  }, [seqLayout]);
+  /** The selection on the sequence canvas: an item's key, or a participant's id. */
+  const seqPicked = useMemo((): { item?: string; participant?: string } => {
+    if (!seq || !seqPick) return {};
+    if ('participant' in seqPick) return seq.participants.some((p) => p.id === seqPick.participant) ? seqPick : {};
+    const { at } = seqPick;
+    const item = itemAt(seq.items, at);
+    if (item) return { item: item.key };
+    return { participant: seq.participants.find((p) => p.declared && p.range.start <= at && at <= p.range.end)?.id };
+  }, [seq, seqPick]);
+  const pickSeq = useCallback((range: Range | null, participant?: string) => {
+    blurEditor(); // the shortcuts then act on the canvas (Esc clears the selection)
+    setSeqPick(!range ? null : participant !== undefined ? { participant } : { at: range.start });
+    if (range) editor.current?.select(range);
+  }, []);
+
   /** What an export draws: the part of the canvas `scope` names, as laid out now. A part gets its
    *  own package frames, around only what it holds. */
   const scene = (scope: ExportScope): Scene => {
+    if (seqLayout) return { sequence: seqLayout };
     const kept = scope.kind === 'all' ? null : new Set(scope.ids);
     const elements = (model?.elements ?? []).flatMap((el) => {
       const rect = rects.get(el.id);
@@ -588,6 +631,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const onCursor = useCallback((offset: number) => {
     const m = modelRef.current;
     if (!m) return;
+    // On a sequence diagram: the item or the participant declared at the cursor.
+    if (seqRef.current) return setSeqPick({ at: offset });
     const inside = (r: Range) => r.start <= offset && offset <= r.end;
     const el = m.elements
       .filter((e) => inside(e.range))
@@ -1069,6 +1114,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       edit: (start: number, end: number, insert: string) => editor.current?.applyEdits([[{ start, end, insert }]]),
       ready: () => ready && modelRef.current !== null,
       model: () => modelRef.current,
+      sequence: () => seqRef.current,
       // The router itself, to time it in the page.
       computeRoutes,
     };
@@ -1386,7 +1432,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     toggleInspector: inspector.toggle,
     undo: () => editor.current?.undo(),
     redo: () => editor.current?.redo(),
-    clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); },
+    clearSelection: () => { selectEdge(null); selectNode(null); setSelectedPkg(null); setSeqPick(null); },
     stepFocus: () => setFocus((f) => (f + 1) % (FOCUS_STEPS + 1)),
     toggleMinimap,
     openPalette: () => { setMenu(null); setPalette({ opening: ++openings.current }); },
@@ -1403,7 +1449,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     }),
   };
   contextFor.current = (target) => ({
-    model,
+    model: seq ? null : model,
+    sequence: seq,
+    sequenceSelected: (seqPicked.item ?? seqPicked.participant) !== undefined,
     elements: selectedIds.map((id) => model?.elements.find((e) => e.id === id)).filter((e): e is Element => !!e),
     relation: selectedRel ?? null,
     relationFrom,
@@ -1461,7 +1509,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const diagLines = useMemo(() => (model?.diagnostics ?? []).map((d) => lineOf(modelText.current, d.range.start)), [model]);
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
   // A broken document shows its diagnostics instead: the canvas is not truly empty then.
-  const blank = !!model && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
+  const blank = !!model && !seq && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
   const more = `right-click or ${hintOf('palette.open')} for more`;
   // Shown only while something is going on: a drag, a connection or a selection beyond one element.
   // With the keyboard on a relation reached with L: how to go on, and back.
@@ -1517,7 +1565,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             Source
           </button>
         )}
-        <button className={inspector.mode === 'rail' ? '' : 'on'} onClick={inspector.toggle} title={`Show or hide the inspector (${hintOf('view.toggleInspector')})`}>
+        <button className={inspector.mode === 'rail' || seq ? '' : 'on'} onClick={inspector.toggle} disabled={!!seq} title={seq ? 'The inspector edits class diagrams' : `Show or hide the inspector (${hintOf('view.toggleInspector')})`}>
           <span className="label">Inspector</span>
         </button>
         <span className="toolbar-sep" />
@@ -1594,6 +1642,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           onFocus={onCanvasFocus}
         >
           <MarkerDefs />
+          {seqLayout ? (
+            <SequenceCanvas layout={seqLayout} zoom={seqZoom} pickedItem={seqPicked.item ?? null} pickedParticipant={seqPicked.participant ?? null} onPick={pickSeq} />
+          ) : (
           <InteractionContext value={interaction}><NamingContext value={naming}>
             <ReactFlow
               nodes={nodes}
@@ -1690,20 +1741,28 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
               )}
             </ReactFlow>
           </NamingContext></InteractionContext>
+          )}
           {blank && <EmptyCanvas context={context} />}
           <div className="canvas-chrome">
-            <ViewportPill context={context} />
+            {seq ? (
+              <ZoomPill
+                zoom={seqZoom}
+                onZoom={(to) => setSeqZoom((z) => (to === 'reset' ? 1 : Math.min(2, Math.max(0.25, Math.round(z * (to === 'in' ? 125 : 80)) / 100))))}
+              />
+            ) : (
+              <ViewportPill context={context} />
+            )}
             <div className="canvas-center">
               <div className="canvas-above">
                 {toast && <div className="toast" role="status" data-canvas-control>{toast}</div>}
                 {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
               </div>
-              <CanvasDock context={context} />
+              {!seq && <CanvasDock context={context} />}
             </div>
           </div>
         </main>
-        {inspector.mode !== 'docked' && <InspectorRail onOpen={inspector.show} selected={selectionKey(context) !== 'diagram'} />}
-        {inspector.mode !== 'rail' && model && (
+        {inspector.mode !== 'docked' && !seq && <InspectorRail onOpen={inspector.show} selected={selectionKey(context) !== 'diagram'} />}
+        {inspector.mode !== 'rail' && model && !seq && (
           <ErrorBoundary key={selectionKey(context)} onError={(e) => showToast(`The inspector failed: ${e.message}. Your diagram is unchanged.`)}>
             <Inspector
               context={{ ...context, model }}

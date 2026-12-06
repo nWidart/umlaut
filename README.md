@@ -7,6 +7,8 @@ canvas gesture becomes a minimal, undoable text edit computed by a Rust core (co
 so comments, formatting and ordering survive.
 
 - **Canvas editing**: add, connect, rename and move classes, notes and packages; ⌘K finds any action.
+- **Sequence diagrams**: a text that is one (PlantUML decides by the text, and so does umlaut) is
+  drawn on its own canvas, in step with the source. Read-only for now; edit it in the source pane.
 - **Library**: saved diagrams with folders, search, stars and live previews.
 - **Desktop app** (Tauri) that edits `.puml` files on disk, or the same app in a browser.
 - **Java import**: `umlaut import` generates a class diagram from source code.
@@ -61,7 +63,8 @@ desktop/             Tauri 2 app wrapping web/
 fixtures/            test diagrams; fixtures/demos holds the examples a new browser library starts with
 ```
 
-The JSON contract between core and canvas is `web/src/model.ts`. Box positions are kept as
+The JSON contract between core and canvas is `web/src/model.ts`: a class model or a sequence
+model, as `umlaut_core::detect` reads the text. Box positions are kept as
 comments that PlantUML ignores, one per element: `' @pos org.example.Book 120 40`.
 
 ## Test

@@ -1064,3 +1064,20 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 .quick-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--text-secondary); }
 .quick-foot .btn { height: 28px; font-size: 12.5px; }
 .quick-foot .btn:disabled { opacity: 0.45; cursor: default; }
+
+/* ---- Sequence canvas (SequenceCanvas.tsx): a scrolling sheet, the participants' strip pinned ---- */
+.seq-canvas {
+  position: absolute; inset: 0; overflow: auto; padding: 0 0 76px; user-select: none;
+  background-color: var(--bg-canvas); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); background-size: 24px 24px;
+}
+.seq-sheet { margin: 0 auto; }
+.seq-sheet svg { display: block; }
+.seq-header { position: sticky; top: 0; z-index: 1; background: color-mix(in srgb, var(--bg-canvas) 88%, transparent); backdrop-filter: blur(6px); }
+.seq-shapes { pointer-events: none; }
+.seq-row { fill: transparent; cursor: pointer; }
+.seq-row:hover { fill: color-mix(in srgb, var(--surface-hover) 70%, transparent); }
+.seq-row[aria-selected='true'] { fill: var(--accent-soft-strong); }
+.seq-canvas [data-participant] { cursor: pointer; }
+@media (prefers-reduced-motion: no-preference) {
+  .seq-row { transition: fill 0.1s; }
+}

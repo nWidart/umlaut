@@ -1,11 +1,15 @@
 // A miniature of a diagram for the library: its classes, notes, package frames and relations, laid
-// out as the canvas lays them out (saved positions, ELK for the rest), drawn as one small SVG.
+// out as the canvas lays them out (saved positions, ELK for the rest), drawn as one small SVG. A
+// sequence diagram is drawn as on its canvas, from the top.
 import { memo, useEffect, useState, type CSSProperties, type RefObject } from 'react';
 import * as core from './core';
 import { COMP_PAD, FONTS, LINE_H, compartmentHeight, elementSize, headerHeight, moreText, packageFrames, shownCompartments, tabRect, textWidth, type Rect } from './geometry';
 import { kindColor } from './icons';
 import { elkLayout } from './layout';
 import type { ElementKind, Element as UmlElement } from './model';
+import { SeqDrawing } from './SeqDrawing';
+import { layoutSequence, type SeqLayout } from './seqLayout';
+import { cssTokens } from './svgPaint';
 
 interface Box extends Rect {
   name: string;
@@ -21,7 +25,9 @@ export interface Preview {
   frames: { rect: Rect; tab: Rect }[];
   lines: { x1: number; y1: number; x2: number; y2: number; dashed: boolean }[];
   view: Rect;
-  /** Classes, interfaces, enums…: everything but notes. */
+  /** A sequence diagram's drawing, instead of boxes, frames and lines. */
+  sequence?: SeqLayout;
+  /** Classes, interfaces, enums…: everything but notes. A sequence diagram's participants. */
   count: number;
   errors: number;
 }
@@ -46,8 +52,17 @@ function shownMemberWidths(el: UmlElement): number[][] {
 async function build(text: string): Promise<Preview> {
   await core.loadCore();
   const model = core.parse(text);
-  const count = model.elements.filter((e) => e.kind !== 'note').length;
   const errors = model.diagnostics.filter((d) => d.severity === 'error').length;
+  if (model.diagram === 'sequence') {
+    const all = layoutSequence(model);
+    // The top of a long diagram, at a size its participants stay readable at; what starts below
+    // the view is not drawn (nor kept).
+    const view = { x: all.x0 - 12, y: -12, width: all.width + 24, height: Math.min(all.height + 24, (all.width + 24) * 0.75) };
+    const shown = <T extends { y: number } | { y1: number }>(r: T) => ('y' in r ? r.y : r.y1) < view.y + view.height;
+    const sequence = { ...all, rows: all.rows.filter(shown), bars: all.bars.filter(shown) };
+    return { boxes: [], frames: [], lines: [], view, sequence, count: model.participants.length, errors };
+  }
+  const count = model.elements.filter((e) => e.kind !== 'note').length;
   const positions = new Map(model.elements.flatMap((e) => (e.position ? [[e.id, e.position] as const] : [])));
   if (positions.size < model.elements.length) {
     const laid = await elkLayout(model);
@@ -137,6 +152,16 @@ export function usePreview(path: string, text: string | null, ref: RefObject<Ele
 
 export const Thumbnail = memo(function Thumbnail({ preview }: { preview: Preview | null | undefined }) {
   if (preview === undefined) return <div className="thumb" aria-hidden="true" />;
+  if (preview?.sequence?.columns.length) {
+    const { view, sequence } = preview;
+    return (
+      <div className="thumb" aria-hidden="true">
+        <svg viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} preserveAspectRatio="xMidYMin meet">
+          <SeqDrawing layout={sequence} t={cssTokens} part="all" />
+        </svg>
+      </div>
+    );
+  }
   if (!preview || !preview.boxes.length) {
     const why = !preview ? 'No preview' : preview.errors ? 'Fix the errors to see a preview' : 'Empty diagram';
     return <div className="thumb thumb-empty" aria-hidden="true">{why}</div>;

@@ -1,7 +1,7 @@
 // The library in the browser (src/LibraryPage.tsx over src/browserLibrary.ts): every test starts
 // with a fresh browser, whose library holds only the example diagrams.
 import type { Page } from '@playwright/test';
-import { center, expect, source, test } from './helpers';
+import { center, expect, openSample, source, test } from './helpers';
 
 const cards = (page: Page) => page.locator('.card-name');
 const EXAMPLES = ['Vertical farm', 'Visitor pattern', 'State pattern', 'Decorator pattern'];
@@ -34,6 +34,15 @@ test('a fresh library holds the examples, which open in the editor', async ({ pa
   await page.waitForFunction(() => window.__umlaut?.ready());
   await expect(page.locator('.doc-name')).toHaveText('Vertical farm.puml');
   await expect(page.getByText('No problems')).toBeVisible();
+});
+
+test('the card of a sequence diagram draws its participants and counts them', async ({ page }) => {
+  await openSample(page, '@startuml\nactor Alice\nAlice -> Bob : hello\nBob --> Alice : hi\n@enduml\n');
+  await page.getByRole('button', { name: 'Library' }).click();
+  const card = page.locator('.card', { hasText: 'Harbor' });
+  await expect(card.locator('.card-badge')).toHaveText('2 participants');
+  await expect(card.locator('.thumb [data-participant] text')).toHaveText(['Alice', 'Bob']);
+  await expect(card.locator('.thumb [data-message]')).toHaveCount(2);
 });
 
 test('new diagrams open in the editor and save themselves', async ({ page }) => {

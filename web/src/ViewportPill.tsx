@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, type ReactNode } from 'react';
 import { MiniMap, useReactFlow, useViewport, type Node } from '@xyflow/react';
 import { actionById, isEnabled, labelOf, type ActionContext } from './actions';
 import { useStored } from './stored';
@@ -21,19 +21,29 @@ export function Minimap() {
   return <MiniMap className="minimap" ariaLabel="Minimap" nodeClassName={minimapClass} nodeBorderRadius={3} style={MINIMAP_SIZE} pannable zoomable />;
 }
 
-/** Zoom, fit, layout and minimap controls at the bottom left of the canvas. */
+/** Zoom controls at the bottom left of the canvas, with the view's other controls after them. */
+export function ZoomPill({ zoom, onZoom, children }: { zoom: number; onZoom(to: 'in' | 'out' | 'reset'): void; children?: ReactNode }) {
+  const percent = `${Math.round(zoom * 100)}%`;
+  return (
+    <div className="viewport-pill" role="toolbar" aria-label="View" data-canvas-control>
+      <button aria-label="Zoom out" title="Zoom out" onClick={() => onZoom('out')}><ZoomOutIcon /></button>
+      <button className="zoom-level" aria-label={`Zoom ${percent}, reset to 100%`} title="Reset to 100%" onClick={() => onZoom('reset')}>
+        {percent}
+      </button>
+      <button aria-label="Zoom in" title="Zoom in" onClick={() => onZoom('in')}><ZoomInIcon /></button>
+      {children}
+    </div>
+  );
+}
+
+/** Zoom, fit, layout and minimap controls of the class canvas. */
 export function ViewportPill({ context }: { context: ActionContext }) {
   const { zoomIn, zoomOut, zoomTo } = useReactFlow();
   const { zoom } = useViewport();
   const fit = actionById('view.fit'), layout = actionById('diagram.autoLayout'), minimap = actionById('view.minimap');
-  const percent = `${Math.round(zoom * 100)}%`;
+  const onZoom = (to: 'in' | 'out' | 'reset') => (to === 'in' ? zoomIn({ duration: 150 }) : to === 'out' ? zoomOut({ duration: 150 }) : zoomTo(1, { duration: 150 }));
   return (
-    <div className="viewport-pill" role="toolbar" aria-label="View" data-canvas-control>
-      <button aria-label="Zoom out" title="Zoom out" onClick={() => zoomOut({ duration: 150 })}><ZoomOutIcon /></button>
-      <button className="zoom-level" aria-label={`Zoom ${percent}, reset to 100%`} title="Reset to 100%" onClick={() => zoomTo(1, { duration: 150 })}>
-        {percent}
-      </button>
-      <button aria-label="Zoom in" title="Zoom in" onClick={() => zoomIn({ duration: 150 })}><ZoomInIcon /></button>
+    <ZoomPill zoom={zoom} onZoom={onZoom}>
       <span className="pill-sep" />
       <button aria-label={labelOf(fit, context)} title={labelOf(fit, context)} onClick={() => fit.run(context)}><FitIcon /></button>
       <button
@@ -47,6 +57,6 @@ export function ViewportPill({ context }: { context: ActionContext }) {
       <button aria-label="Minimap" aria-pressed={minimap.checked!(context)} title={labelOf(minimap, context)} onClick={() => minimap.run(context)}>
         <MinimapIcon />
       </button>
-    </div>
+    </ZoomPill>
   );
 }

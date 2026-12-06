@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { test as base, expect as baseExpect, type Locator, type Page } from '@playwright/test';
-import type { Model } from '../src/model';
+import type { ClassModel, SequenceModel } from '../src/model';
 import type { computeRoutes } from '../src/routing';
 
 /** Playwright's expect, with `expect.poll` probing every 50 ms by default instead of backing off
@@ -36,7 +36,9 @@ interface Hook {
   setText(text: string): void;
   edit(start: number, end: number, insert: string): void;
   ready(): boolean;
-  model(): Model | null;
+  /** The class model: an empty one while the text is a sequence diagram. */
+  model(): ClassModel | null;
+  sequence(): SequenceModel | null;
   computeRoutes: typeof computeRoutes;
 }
 declare global {
@@ -47,6 +49,8 @@ declare global {
 
 /** The diagram most tests work on (fixtures/harbor.puml); `open` adds it to the library. */
 export const HARBOR = readFileSync(new URL('../../fixtures/harbor.puml', import.meta.url), 'utf8');
+/** A sequence diagram with every kind of participant and of row (fixtures/sequence/checkout.puml). */
+export const CHECKOUT = readFileSync(new URL('../../fixtures/sequence/checkout.puml', import.meta.url), 'utf8');
 export const SAMPLE_URL = '/#/edit/Harbor.puml';
 
 /** Adds `text` (the harbor diagram by default) to a fresh browser's library as Harbor.puml and

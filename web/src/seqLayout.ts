@@ -1,0 +1,458 @@
+// Layout of a sequence diagram: where every participant, message, note and frame is drawn. It is
+// a function of the model alone (text widths measured in the bundled fonts), so the canvas, the
+// export and the library's miniature draw the same picture. Participants are columns, spaced so
+// that every label between two of them fits; the body's items are rows, top to bottom.
+import { FONTS, GAP, ICON, LINE_H, NOTE_BAR, TITLE_PAD, stereoText, textWidth, type Rect } from './geometry';
+import type { Group, Message, Participant, ParticipantBox, Range, SeqEnd, SeqItem, SeqNote, SequenceModel } from './model';
+
+export const SEQ_FONTS = {
+  name: FONTS.title,
+  small: FONTS.stereo,
+  text: FONTS.note,
+  number: '600 12px "Inter Variable"',
+  tab: FONTS.tab,
+  raw: FONTS.label,
+};
+
+/** Space around the drawing. */
+const PAD = 24;
+/** A participant's box: sized like a class's title row (geometry.ts). */
+export const HEAD = { pad: TITLE_PAD, min: 84, height: 36, icon: ICON, gap: GAP, stereo: 13 };
+/** Between the head boxes of two neighbours. */
+const COL_GAP = 28;
+/** One line of a message label, and of a note. */
+export const LINE = 16;
+export const NOTE_LINE = LINE_H;
+/** Each side of a message label, between its ends. */
+const MSG_PAD = 12;
+/** An activation bar's width, and how far a nested bar is shifted to the right. */
+export const BAR = 8;
+const BAR_STEP = 4;
+/** A message to self: how far its loop goes right, and down. */
+export const SELF = { width: 28, height: 18 };
+/** How far a message to self reaches right of its lifeline, its label included. */
+const selfReach = (label: number) => SELF.width + 8 + label;
+/** An arrow that stops near its participant (`?->`) is at least this long. */
+const SHORT = 44;
+/** Between a note and the lifeline or arrow end it is beside; how far a note over participants goes past them. */
+const NOTE_GAP = 10;
+const NOTE_OVER = 18;
+export const NOTE_PAD = { x: 10, y: 6, bar: NOTE_BAR };
+export const GROUP = { pad: 12, head: 26, section: 24, margin: 5 };
+const BOX_TITLE = 24;
+/** Around a frame's tab and the label beside it. */
+const HEAD_SLACK = 52;
+
+export interface SeqColumn {
+  p: Participant;
+  /** The lifeline's x. */
+  x: number;
+  /** The label's lines, and the box around them. A created participant's box is in the body. */
+  lines: string[];
+  head: Rect;
+  created: boolean;
+  /** Where the lifeline ends; `destroyed` when an item ends it there. */
+  bottom: number;
+  destroyed: boolean;
+}
+
+export interface NoteBox {
+  note: SeqNote;
+  rect: Rect;
+  lines: string[];
+}
+
+interface RowBase {
+  key: string;
+  range: Range;
+  /** The band the row takes, across the whole drawing. */
+  y: number;
+  height: number;
+  /** How many frames it is in. */
+  depth: number;
+}
+
+export interface MessageRow extends RowBase {
+  type: 'message';
+  m: Message;
+  /** The arrow, from the sender's x to the receiver's, at `lineY`. A message to self leaves at
+   *  `x1`, loops to the right and comes back at `x2`, `SELF.height` lower. */
+  x1: number;
+  x2: number;
+  lineY: number;
+  self: boolean;
+  label: { lines: string[]; number: string | null; x: number; y: number; anchor: 'start' | 'middle' };
+  notes: NoteBox[];
+}
+
+export interface GroupRow extends RowBase {
+  type: 'group';
+  group: Group;
+  frame: Rect;
+  /** The tab's text, and the label beside it. */
+  tab: string;
+  label: string | null;
+  /** The `else` lines: their label and the y of their band (`GROUP.section` high). */
+  sections: { label: string | null; y: number }[];
+}
+
+export type SeqRow =
+  | MessageRow
+  | GroupRow
+  | (RowBase & { type: 'note'; box: NoteBox })
+  | (RowBase & { type: 'divider' | 'delay'; label: string | null })
+  | (RowBase & { type: 'space' })
+  | (RowBase & { type: 'ref'; rect: Rect; lines: string[] })
+  | (RowBase & { type: 'lifecycle'; op: string; x: number })
+  | (RowBase & { type: 'raw'; text: string; full: string });
+
+export interface SeqLayout {
+  /** The drawing spans `x0 .. x0 + width` and `0 .. height`. */
+  x0: number;
+  width: number;
+  height: number;
+  /** The strip at the top that holds the participants' boxes. */
+  headerHeight: number;
+  columns: SeqColumn[];
+  /** Participant boxes (`box "Title"`): a band behind their columns, top to bottom. */
+  bands: { box: ParticipantBox; x: number; width: number }[];
+  rows: SeqRow[];
+  /** Activation bars. */
+  bars: { x: number; y1: number; y2: number; color: string | null }[];
+  /** Vertical spans where time is skipped (`...`): lifelines are dotted there. */
+  delays: [number, number][];
+}
+
+/** The lines of a text as drawn: PlantUML breaks at a written `\n`. */
+const textLines = (text: string) => text.split(/\\n|\n/).map((l) => l.trim());
+
+const widest = (lines: string[], font: string) => Math.max(0, ...lines.map((l) => textWidth(l, font)));
+
+/** `text` cut to fit `max` px, with an ellipsis. */
+function fit(text: string, font: string, max: number): string {
+  let w = textWidth(text, font);
+  if (w <= max) return text;
+  let cut = text;
+  while (cut.length > 1 && w > max) {
+    cut = cut.slice(0, Math.max(1, Math.min(cut.length - 1, Math.floor((cut.length * max) / w))));
+    w = textWidth(`${cut}…`, font);
+  }
+  return `${cut}…`;
+}
+
+function messageLabel(m: Message) {
+  const lines = m.label ? textLines(m.label) : m.number ? [''] : [];
+  const number = m.number ? textWidth(m.number, SEQ_FONTS.number) + (lines[0] ? 5 : 0) : 0;
+  const width = Math.max(0, ...lines.map((l, i) => textWidth(l, SEQ_FONTS.text) + (i ? 0 : number)));
+  return { lines, width };
+}
+
+function noteSize(note: SeqNote) {
+  const lines = textLines(note.text);
+  return { lines, width: widest(lines, SEQ_FONTS.text) + 2 * NOTE_PAD.x + NOTE_PAD.bar, height: lines.length * NOTE_LINE + 2 * NOTE_PAD.y };
+}
+
+/** A frame's tab and the label beside it: `alt` and `[payment accepted]`. A `group` shows its own
+ *  label in the tab, and one written in brackets after it beside. */
+function groupHead(g: Group): { tab: string; label: string | null; width: number } {
+  const written = g.sections[0]?.label ?? null;
+  const m = g.kind === 'group' ? written?.match(/^(.*?)\s*\[(.*)\]$/) : null;
+  const tab = g.kind !== 'group' ? g.kind : m ? m[1] || 'group' : written ?? 'group';
+  const label = g.kind !== 'group' ? written : m ? m[2] : null;
+  return { tab, label, width: textWidth(tab, SEQ_FONTS.tab) + textWidth(bracketed(label), SEQ_FONTS.small) + HEAD_SLACK };
+}
+
+const bracketed = (label: string | null) => (label ? `[${label}]` : '');
+
+/** The innermost item whose text holds `offset`. */
+export function itemAt(items: SeqItem[], offset: number): SeqItem | undefined {
+  const it = items.find((i) => i.range.start <= offset && offset <= i.range.end);
+  if (it?.type !== 'group') return it;
+  for (const s of it.sections) {
+    const inner = itemAt(s.items, offset);
+    if (inner) return inner;
+  }
+  return it;
+}
+
+export function layoutSequence(model: SequenceModel): SeqLayout {
+  const ps = model.participants;
+  const n = ps.length;
+  // Columns 1..n are the participants; 0 and n + 1 are the diagram's edges.
+  const index = new Map(ps.map((p, i) => [p.id, i + 1]));
+  const at = (end: SeqEnd) => ('id' in end ? index.get(end.id) ?? 0 : end.edge === 'left' ? 0 : n + 1);
+  const isShort = (end: SeqEnd) => 'edge' in end && end.short;
+  const heads = ps.map((p) => {
+    const lines = textLines(p.label);
+    const text = Math.max(widest(lines, SEQ_FONTS.name), textWidth(stereoText(p), SEQ_FONTS.small) - HEAD.icon - HEAD.gap);
+    return { lines, width: Math.max(HEAD.min, Math.ceil(HEAD.icon + HEAD.gap + text + 2 * HEAD.pad)) };
+  });
+  const headHeight = HEAD.height
+    + (ps.some((p) => p.stereotypes.length) ? HEAD.stereo : 0)
+    + (Math.max(1, ...heads.map((h) => h.lines.length)) - 1) * LINE;
+  const half = (i: number) => (i >= 1 && i <= n ? heads[i - 1].width / 2 : 0);
+
+  // Each need: column `b` is at least `d` right of column `a`.
+  const needs: [number, number, number][] = [];
+  const need = (a: number, b: number, d: number) => {
+    if (a >= 0 && b <= n + 1 && a < b) needs.push([a, b, d]);
+  };
+  for (let i = 0; i <= n; i++) need(i, i + 1, half(i) + half(i + 1) + (i === 0 || i === n ? PAD : COL_GAP));
+  need(0, n + 1, 240);
+
+  /** The columns the items touch, first and last; all of them for nothing. */
+  const span = (items: SeqItem[]): [number, number] => {
+    let lo = Infinity, hi = -Infinity;
+    const add = (...cols: number[]) => {
+      lo = Math.min(lo, ...cols);
+      hi = Math.max(hi, ...cols);
+    };
+    for (const it of items) {
+      if (it.type === 'message') add(at(it.from), at(it.to));
+      else if (it.type === 'note' || it.type === 'ref') add(...it.over.map((id) => index.get(id)!));
+      else if (it.type === 'group') add(...span(it.sections.flatMap((s) => s.items)));
+    }
+    return lo > hi ? [Math.min(1, n), n] : [lo, hi];
+  };
+  /** The columns a note is beside or over; a bare `note left` is beside the first one. */
+  const noteColumns = (note: SeqNote): [number, number] | null => {
+    const cols = note.over.map((id) => index.get(id)!);
+    if (cols.length) return [Math.min(...cols), Math.max(...cols)];
+    if (note.placement === 'across' || !n) return null;
+    return note.placement === 'right' ? [n, n] : [1, 1];
+  };
+  /** Room for a box `width` wide over columns `a..b`, reaching `over` past them. */
+  const needOver = (a: number, b: number, width: number, over: number) => {
+    if (a === b) {
+      need(a - 1, a, width / 2 + NOTE_GAP);
+      need(a, a + 1, width / 2 + NOTE_GAP);
+    } else {
+      need(a, b, width - 2 * over);
+    }
+  };
+  const constrain = (items: SeqItem[]) => {
+    for (const it of items) {
+      if (it.type === 'message') {
+        const a = at(it.from), b = at(it.to), lo = Math.min(a, b), hi = Math.max(a, b);
+        const w = messageLabel(it).width;
+        const loop = a === b ? selfReach(w) : 0;
+        if (a === b) need(a, a + 1, loop + MSG_PAD);
+        else if (!isShort(it.from) && !isShort(it.to)) need(lo, hi, w + 2 * MSG_PAD + BAR + (it.create ? half(b) : 0));
+        for (const note of it.notes) {
+          const room = noteSize(note).width + 2 * NOTE_GAP;
+          if (note.placement === 'right') need(hi, hi + 1, room + loop);
+          else need(lo - 1, lo, room);
+        }
+      } else if (it.type === 'note') {
+        const cols = noteColumns(it);
+        const w = noteSize(it).width;
+        if (!cols) need(0, n + 1, w + PAD);
+        else if (it.placement === 'left') need(cols[0] - 1, cols[0], w + 2 * NOTE_GAP);
+        else if (it.placement === 'right') need(cols[1], cols[1] + 1, w + 2 * NOTE_GAP);
+        else needOver(cols[0], cols[1], w, NOTE_OVER);
+      } else if (it.type === 'ref') {
+        const [a, b] = span([it]);
+        needOver(a, b, widest(textLines(it.text), SEQ_FONTS.text) + 2 * NOTE_PAD.x, NOTE_OVER);
+      } else if (it.type === 'divider' || it.type === 'delay') {
+        need(0, n + 1, textWidth(it.label ?? '', SEQ_FONTS.tab) + 96);
+      } else if (it.type === 'group') {
+        const [a, b] = span([it]);
+        need(a, a === b ? b + 1 : b, groupHead(it).width - (a === b ? 1 : 2) * GROUP.pad);
+        it.sections.forEach((s) => constrain(s.items));
+      }
+    }
+  };
+  constrain(model.items);
+  const xs: number[] = new Array(n + 2).fill(0);
+  for (let b = 1; b <= n + 1; b++) xs[b] = Math.max(...needs.filter((c) => c[1] === b).map(([a, , d]) => xs[a] + d));
+
+  const headTop = model.boxes.length ? BOX_TITLE : 12;
+  const headerHeight = headTop + headHeight + 10;
+  const rows: SeqRow[] = [];
+  const delays: [number, number][] = [];
+  /** Where each item happens on the lifelines: an arrow's y, else the middle of its row. */
+  const eventY = new Map<string, number>();
+  const creates = new Map(ps.flatMap((p) => (p.created ? [[p.created, p.id] as const] : [])));
+  let y = headerHeight + 8;
+
+  /** Places `items` as rows from `y` down; returns the x span of what they draw. */
+  const place = (items: SeqItem[], depth: number): [number, number] => {
+    let lo = Infinity, hi = -Infinity;
+    const grow = (a: number, b: number) => {
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, b);
+    };
+    const growRect = (r: Rect) => grow(r.x, r.x + r.width);
+    /** The row above, when it is a note: a `/ note` goes beside it. */
+    let noteAbove: { y: number; bottom: number } | null = null;
+    for (const it of items) {
+      const base = { key: it.key, range: it.range, y, depth };
+      const row = (height: number, at = y + height / 2) => {
+        eventY.set(it.key, at);
+        y += height;
+        return { ...base, height };
+      };
+      let isNote = false;
+      if (it.type === 'message') {
+        const label = messageLabel(it);
+        const a = at(it.from), b = at(it.to), self = a === b;
+        const text = label.lines.length * LINE;
+        let x1 = xs[a], x2 = xs[b];
+        const reach = Math.max(SHORT, label.width + 2 * MSG_PAD);
+        if (isShort(it.from)) x1 = x2 + (a < b ? -reach : reach);
+        if (isShort(it.to)) x2 = x1 + (a < b ? reach : -reach);
+        const creating = creates.get(it.key) !== undefined && !self;
+        if (creating) x2 += x1 < x2 ? -half(b) : half(b);
+        const above = self ? 8 + Math.max(0, (text - SELF.height) / 2) : 6 + text + (text ? 3 : 4);
+        const lineY = y + (creating ? Math.max(above, headHeight / 2 + 4) : above);
+        const below = self ? SELF.height + 8 + Math.max(0, (text - SELF.height) / 2) : creating ? Math.max(10, headHeight / 2 + 4) : 10;
+        const loop = self ? selfReach(label.width) : 0;
+        const left = Math.min(x1, x2), right = Math.max(x1, x2) + loop;
+        // Notes on the message stack beside its ends.
+        const stacked = { left: y + 4, right: y + 4 };
+        const notes = it.notes.map((note): NoteBox => {
+          const size = noteSize(note);
+          const side = note.placement === 'right' ? 'right' : 'left';
+          const rect = { x: side === 'right' ? right + NOTE_GAP : left - NOTE_GAP - size.width, y: stacked[side], width: size.width, height: size.height };
+          stacked[side] += size.height + 4;
+          growRect(rect);
+          return { note, rect, lines: size.lines };
+        });
+        const height = Math.max(lineY - y + below, stacked.left - y, stacked.right - y);
+        const mid = (x1 + x2) / 2;
+        grow(Math.min(left, mid - label.width / 2), Math.max(right, mid + label.width / 2));
+        rows.push({
+          ...row(height, lineY), type: 'message', m: it, x1, x2, lineY, self, notes,
+          label: self
+            ? { lines: label.lines, number: it.number, x: x1 + selfReach(0), y: lineY + SELF.height / 2 - text / 2 + LINE / 2, anchor: 'start' }
+            : { lines: label.lines, number: it.number, x: mid, y: lineY - 3 - text + LINE / 2, anchor: 'middle' },
+        });
+      } else if (it.type === 'note') {
+        const size = noteSize(it);
+        const cols = noteColumns(it);
+        let x: number, width = size.width;
+        if (!cols) {
+          x = xs[0] + PAD / 2;
+          width = Math.max(width, xs[n + 1] - xs[0] - PAD);
+        } else if (it.placement === 'left') {
+          x = xs[cols[0]] - NOTE_GAP - width;
+        } else if (it.placement === 'right') {
+          x = xs[cols[1]] + NOTE_GAP;
+        } else {
+          width = Math.max(width, xs[cols[1]] - xs[cols[0]] + 2 * NOTE_OVER);
+          x = (xs[cols[0]] + xs[cols[1]]) / 2 - width / 2;
+        }
+        // `/ note`: level with the note above.
+        const top: number = it.aligned && noteAbove ? noteAbove.y : y;
+        const rect = { x, y: top + 4, width, height: size.height };
+        growRect(rect);
+        const bottom: number = Math.max(noteAbove && it.aligned ? noteAbove.bottom : 0, top + size.height + 8);
+        y = top;
+        rows.push({ ...row(bottom - top), y: top, type: 'note', box: { note: it, rect, lines: size.lines } });
+        noteAbove = { y: top, bottom };
+        isNote = true;
+      } else if (it.type === 'group') {
+        y += GROUP.margin;
+        const top = y;
+        const slot = rows.length;
+        rows.push(null!); // the frame's row comes before its content's
+        y += GROUP.head;
+        const sections: GroupRow['sections'] = [];
+        let glo = Infinity, ghi = -Infinity;
+        it.sections.forEach((s, i) => {
+          if (i > 0) {
+            sections.push({ label: s.label, y });
+            y += GROUP.section;
+          }
+          const before = y;
+          const [a, b] = place(s.items, depth + 1);
+          glo = Math.min(glo, a);
+          ghi = Math.max(ghi, b);
+          if (y === before) y += 12; // an empty section keeps some room
+        });
+        y += 6;
+        if (glo > ghi) {
+          const [a, b] = span([]);
+          [glo, ghi] = [xs[a] - half(a), xs[b] + half(b)];
+        }
+        const head = groupHead(it);
+        const labels = Math.max(head.width, ...sections.map((s) => textWidth(bracketed(s.label), SEQ_FONTS.small) + 24));
+        const frame = { x: glo - GROUP.pad, y: top, width: Math.max(ghi - glo + 2 * GROUP.pad, labels), height: y - top };
+        growRect(frame);
+        eventY.set(it.key, top + GROUP.head / 2);
+        rows[slot] = { ...base, y: top, height: GROUP.head, type: 'group', group: it, frame, tab: head.tab, label: head.label, sections };
+        y += GROUP.margin;
+      } else if (it.type === 'divider') {
+        rows.push({ ...row(32), type: 'divider', label: it.label });
+      } else if (it.type === 'delay') {
+        delays.push([y + 3, y + 31]);
+        rows.push({ ...row(34), type: 'delay', label: it.label });
+      } else if (it.type === 'space') {
+        rows.push({ ...row(Math.min(400, Math.max(8, it.px ?? 20))), type: 'space' });
+      } else if (it.type === 'ref') {
+        const lines = textLines(it.text);
+        const [a, b] = span([it]);
+        const width = Math.max(widest(lines, SEQ_FONTS.text) + 2 * NOTE_PAD.x, xs[b] - xs[a] + 2 * NOTE_OVER, 96);
+        const rect = { x: (xs[a] + xs[b]) / 2 - width / 2, y: y + 4, width, height: 20 + lines.length * NOTE_LINE + NOTE_PAD.y };
+        growRect(rect);
+        rows.push({ ...row(rect.height + 8), type: 'ref', rect, lines });
+      } else if (it.type === 'lifecycle') {
+        rows.push({ ...row(16), type: 'lifecycle', op: it.op, x: xs[index.get(it.id) ?? 0] });
+      } else {
+        const [first, ...more] = it.text.split('\n');
+        const room = xs[n + 1] - xs[0] - PAD - 2 * depth * GROUP.pad - 16;
+        rows.push({ ...row(26), type: 'raw', text: fit(more.length ? `${first} …` : first, SEQ_FONTS.raw, room), full: it.text });
+      }
+      if (!isNote) noteAbove = null;
+    }
+    return [lo, hi];
+  };
+  const [lo, hi] = place(model.items, 0);
+  const bottom = y + 14;
+
+  const columns = ps.map((p, i): SeqColumn => {
+    const x = xs[i + 1], { lines, width } = heads[i];
+    const createdAt = p.created ? eventY.get(p.created) : undefined;
+    const destroyedAt = p.destroyed ? eventY.get(p.destroyed) : undefined;
+    return {
+      p, x, lines,
+      head: { x: x - width / 2, y: createdAt === undefined ? headTop : createdAt - headHeight / 2, width, height: headHeight },
+      created: createdAt !== undefined,
+      bottom: destroyedAt ?? bottom - 8,
+      destroyed: destroyedAt !== undefined,
+    };
+  });
+  const bars = model.activations.flatMap((a) => {
+    const c = columns[(index.get(a.participant) ?? 0) - 1];
+    if (!c) return [];
+    const y1 = eventY.get(a.from) ?? headerHeight;
+    const y2 = Math.max(y1 + 6, (a.to && eventY.get(a.to)) || c.bottom);
+    return [{ id: a.participant, x: c.x - BAR / 2 + a.level * BAR_STEP, y1, y2, color: a.color }];
+  });
+  // Arrows end at the side of the bar they meet, not at the lifeline under it.
+  const side = (end: SeqEnd, at: number, toward: 1 | -1) => {
+    const level = 'id' in end ? bars.filter((b) => b.id === end.id && b.y1 <= at && at <= b.y2).length : 0;
+    return !level ? 0 : toward < 0 ? -BAR / 2 : BAR / 2 + (level - 1) * BAR_STEP;
+  };
+  for (const r of rows) {
+    if (r.type !== 'message') continue;
+    if (r.self) {
+      r.x2 = r.x1 + side(r.m.to, r.lineY + SELF.height, 1);
+      r.x1 += side(r.m.from, r.lineY, 1);
+      r.label.x = Math.max(r.x1, r.x2) + selfReach(0);
+    } else {
+      const right = r.x1 < r.x2 ? 1 : -1;
+      r.x1 += side(r.m.from, r.lineY, right);
+      if (!creates.has(r.key)) r.x2 += side(r.m.to, r.lineY, right < 0 ? 1 : -1);
+    }
+  }
+  const bands = model.boxes.flatMap((box, i) => {
+    const inside = columns.filter((c) => c.p.box === i);
+    if (!inside.length) return [];
+    const x = Math.min(...inside.map((c) => c.head.x)) - 8;
+    return [{ box, x, width: Math.max(...inside.map((c) => c.head.x + c.head.width)) + 8 - x }];
+  });
+  const x0 = Math.min(0, lo - 8, ...bands.map((b) => b.x - 8));
+  const right = Math.max(xs[n + 1], hi + 8, ...bands.map((b) => b.x + b.width + 8));
+  return { x0, width: Math.ceil(right - x0), height: Math.ceil(bottom), headerHeight, columns, bands, rows, bars, delays };
+}

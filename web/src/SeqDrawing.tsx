@@ -1,0 +1,319 @@
+// A laid-out sequence diagram as SVG shapes, the same for the canvas, the export and the
+// library's miniature. Colours come from the theme tokens through `t`: CSS variables on the page,
+// their values in an exported file.
+import type { ReactNode } from 'react';
+import { DASH } from './edges';
+import { stereoText, textWidth } from './geometry';
+import { PARTICIPANT_COLORS, PARTICIPANT_GLYPHS, PARTICIPANT_LABELS } from './icons';
+import type { SeqHead } from './model';
+import {
+  BAR, GROUP, HEAD, LINE, NOTE_LINE, NOTE_PAD, SELF, SEQ_FONTS,
+  type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow,
+} from './seqLayout';
+import { FRAME_FILLS, baseline, fill, sansFont, stroke, type Tokens } from './svgPaint';
+
+interface Props {
+  layout: SeqLayout;
+  t: Tokens;
+  /** The canvas draws the participants' strip and the body as two pictures (the strip stays in
+   *  view), with the bands that take clicks: one per item, under what is drawn. The export and
+   *  the miniature draw everything as one picture. */
+  part: 'all' | 'header' | 'body';
+  /** What is selected on the canvas: an item of the body (by key) or a participant (by id). */
+  pickedItem?: string | null;
+  pickedParticipant?: string | null;
+}
+
+/** A colour as PlantUML writes it (`#red`, `#FF8800`), for SVG; null when it is not a plain one. */
+function cssColor(c: string | null): string | null {
+  if (!c) return null;
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(c)) return c;
+  return /^#[a-z]+$/i.test(c) ? c.slice(1) : null;
+}
+
+/** The head at one end of an arrow: its tip at `x`, pointing along `dir` (1: to the right). */
+function arrowHead(kind: SeqHead, x: number, y: number, dir: number, color: string): ReactNode {
+  const back = x - dir * 9;
+  const line = { fill: 'none', stroke: color, strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+  const solid = { ...line, fill: color };
+  switch (kind) {
+    case 'none': return null;
+    case 'filled': return <path d={`M${x},${y}L${back},${y - 4}V${y + 4}z`} {...solid} />;
+    case 'open': return <path d={`M${back},${y - 4.5}L${x},${y}L${back},${y + 4.5}`} {...line} />;
+    case 'half_up': return <path d={`M${x},${y}L${back},${y - 4.5}V${y}z`} {...solid} />;
+    case 'half_down': return <path d={`M${x},${y}L${back},${y + 4.5}V${y}z`} {...solid} />;
+    case 'open_half_up': return <path d={`M${back},${y - 4.5}L${x},${y}`} {...line} />;
+    case 'open_half_down': return <path d={`M${back},${y + 4.5}L${x},${y}`} {...line} />;
+    case 'cross': return <path d={`M${x - dir * 3 - 4},${y - 4}l8,8m0,-8l-8,8`} {...line} strokeWidth={1.5} />;
+  }
+}
+
+export function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null }: Props) {
+  const { x0, width, height } = layout;
+  const interactive = part !== 'all';
+  const sans = sansFont(t);
+  /** Text drawn over lifelines keeps a rim in the canvas colour, so the lines do not cross it. */
+  const rim = { stroke: t('bg-canvas'), strokeWidth: 3, strokeLinejoin: 'round', paintOrder: 'stroke' } as const;
+
+  /** A small label pill, as on package frames: its left edge at `x`, centred on `y`. */
+  const tab = (text: string, x: number, y: number) => {
+    const w = textWidth(text, SEQ_FONTS.tab) + 14;
+    return (
+      <>
+        <rect x={x + 0.5} y={y - 8.5} width={w - 1} height={17} rx={5} {...fill(t('package-tab'))} {...stroke(t('package-border'))} />
+        <text x={x + 7} y={baseline(y, 11.5)} {...sans(11.5, 600)} fill={t('text-primary')}>{text}</text>
+      </>
+    );
+  };
+
+  const head = (c: SeqColumn) => {
+    const { p, head: r } = c;
+    const color = cssColor(p.color) ?? t(`kind-${PARTICIPANT_COLORS[p.kind]}-fg`);
+    const selected = pickedParticipant === p.id;
+    const stereo = stereoText(p);
+    const mid = r.y + r.height / 2 + 1.5 + (stereo ? HEAD.stereo / 2 : 0);
+    const text = Math.max(...c.lines.map((l) => textWidth(l, SEQ_FONTS.name)));
+    const left = c.x - (HEAD.icon + HEAD.gap + text) / 2;
+    return (
+      <g key={p.id} data-participant={p.id} aria-selected={interactive ? selected : undefined}>
+        <title>{`${PARTICIPANT_LABELS[p.kind]} ${p.id}${p.declared ? '' : ' (not declared)'}`}</title>
+        <rect
+          x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('surface-node'))}
+          {...stroke(t(selected ? 'accent' : 'border-node'))} strokeWidth={selected ? 1.5 : 1} strokeDasharray={p.declared ? undefined : '4 3'}
+        />
+        <path d={`M${r.x + 9},${r.y + 2.5}H${r.x + r.width - 9}`} stroke={color} strokeWidth={2.5} strokeLinecap="round" />
+        {stereo && <text x={c.x} y={baseline(r.y + 5 + HEAD.stereo / 2, 11)} textAnchor="middle" {...sans(11)} fill={t('text-secondary')}>{stereo}</text>}
+        <rect x={left + 0.5} y={mid - HEAD.icon / 2 + 0.5} width={HEAD.icon - 1} height={HEAD.icon - 1} rx={4.5} {...fill(color, 0.14)} {...stroke(color, 0.32)} />
+        <svg x={left + (HEAD.icon - 13) / 2} y={mid - 13 / 2} width={13} height={13} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+          {PARTICIPANT_GLYPHS[p.kind]}
+        </svg>
+        <text {...sans(13, 600)} fill={t('text-primary')}>
+          {c.lines.map((l, i) => (
+            <tspan key={i} x={left + HEAD.icon + HEAD.gap} y={baseline(mid + (i - (c.lines.length - 1) / 2) * LINE, 13)}>{l}</tspan>
+          ))}
+        </text>
+      </g>
+    );
+  };
+
+  const band = (b: SeqLayout['bands'][number], i: number) => {
+    const color = cssColor(b.box.color);
+    return (
+      <g key={i} data-box={b.box.title ?? ''}>
+        <rect x={b.x + 0.5} y={0.5} width={b.width - 1} height={height - 1} rx={10} {...fill(color ?? t('package-fill-1'), color ? 0.16 : 1)} {...stroke(t('package-border'))} />
+        {b.box.title && <text x={b.x + b.width / 2} y={baseline(12, 11.5)} textAnchor="middle" {...sans(11.5, 600)} fill={t('text-secondary')}>{b.box.title}</text>}
+      </g>
+    );
+  };
+
+  /** A column's lifeline, dotted where time is skipped, and the cross where it is destroyed. */
+  const lifeline = (c: SeqColumn) => {
+    const parts: ReactNode[] = [];
+    let y = c.head.y + c.head.height;
+    const segment = (to: number, dotted: boolean) => {
+      if (to > y) parts.push(<line key={y} x1={c.x} x2={c.x} y1={y} y2={to} {...stroke(t('border-strong'))} strokeDasharray={dotted ? '1 5' : DASH} strokeLinecap={dotted ? 'round' : undefined} strokeWidth={dotted ? 1.5 : 1} />);
+      y = Math.max(y, to);
+    };
+    for (const [a, b] of layout.delays) {
+      segment(Math.min(a, c.bottom), false);
+      segment(Math.min(b, c.bottom), true);
+    }
+    segment(c.bottom, false);
+    return (
+      <g key={c.p.id}>
+        {parts}
+        {c.destroyed && <path d={`M${c.x - 5},${c.bottom - 5}l10,10m0,-10l-10,10`} fill="none" stroke={t('danger')} strokeWidth={1.75} strokeLinecap="round" />}
+      </g>
+    );
+  };
+
+  const noteBox = ({ note, rect: r, lines }: NoteBox) => {
+    const accent = cssColor(note.color) ?? t('note-accent');
+    const box = { ...fill(t('note-bg')), ...stroke(t('note-border')) };
+    return (
+      <g key={note.key} data-note={note.key}>
+        {note.shape === 'hnote' ? (
+          <path d={`M${r.x + 7},${r.y + 0.5}H${r.x + r.width - 7}l6.5,${r.height / 2 - 0.5}l-6.5,${r.height / 2 - 0.5}H${r.x + 7}l-6.5,${-(r.height / 2 - 0.5)}z`} {...box} />
+        ) : (
+          <>
+            <rect x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={note.shape === 'rnote' ? 0 : 3} {...box} />
+            <rect x={r.x} y={r.y} width={NOTE_PAD.bar} height={r.height} rx={note.shape === 'rnote' ? 0 : 1.5} fill={accent} />
+          </>
+        )}
+        <text {...sans(12)} fill={t('text-primary')} style={{ whiteSpace: 'pre' }}>
+          {lines.map((l, i) => (
+            <tspan key={i} x={r.x + NOTE_PAD.bar + NOTE_PAD.x} y={baseline(r.y + NOTE_PAD.y + i * NOTE_LINE + NOTE_LINE / 2, 12)}>{l}</tspan>
+          ))}
+        </text>
+      </g>
+    );
+  };
+
+  const message = (r: MessageRow) => {
+    const { m, x1, x2, lineY: y } = r;
+    const color = cssColor(m.color) ?? t('edge');
+    const line = { fill: 'none', stroke: color, strokeWidth: 1.25, strokeDasharray: m.dashed ? DASH : undefined, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+    const circle = (x: number, cy: number) => <circle cx={x} cy={cy} r={3.5} {...fill(t('bg-canvas'))} stroke={color} strokeWidth={1.25} />;
+    // A circle sits at the lifeline; the head then points at the circle.
+    const inset = (on: boolean) => (on ? 7.5 : 0);
+    let shapes: ReactNode;
+    if (r.self) {
+      const right = Math.max(x1, x2) + SELF.width, y2 = y + SELF.height;
+      const tip = x2 + inset(m.headCircle);
+      shapes = (
+        <>
+          <path d={`M${x1 + inset(m.tailCircle)},${y}H${right - 5}a5,5 0 0 1 5,5V${y2 - 5}a5,5 0 0 1 -5,5H${tip + (m.head === 'none' ? 0 : 5)}`} {...line} />
+          {m.tailCircle && circle(x1 + 3.5, y)}
+          {m.headCircle && circle(x2 + 3.5, y2)}
+          {arrowHead(m.head, tip, y2, -1, color)}
+        </>
+      );
+    } else {
+      const dir = x1 < x2 ? 1 : -1;
+      const tip = x2 - dir * inset(m.headCircle), tail = x1 + dir * inset(m.tailCircle);
+      // The line stops inside a head, so its end does not show past the tip.
+      const short = (h: SeqHead) => (h === 'none' || h === 'cross' ? 0 : 5);
+      shapes = (
+        <>
+          <line x1={tail + dir * short(m.tail)} x2={tip - dir * short(m.head)} y1={y} y2={y} {...line} />
+          {m.tailCircle && circle(x1 + dir * 3.5, y)}
+          {m.headCircle && circle(x2 - dir * 3.5, y)}
+          {arrowHead(m.tail, tail, y, -dir, color)}
+          {arrowHead(m.head, tip, y, dir, color)}
+        </>
+      );
+    }
+    return (
+      <g key={r.key} data-message={r.key}>
+        {shapes}
+        {r.label.lines.length > 0 && (
+          <text textAnchor={r.label.anchor} {...sans(12)} fill={t('text-primary')} {...rim} style={{ whiteSpace: 'pre' }}>
+            {r.label.lines.map((l, i) => (
+              <tspan key={i} x={r.label.x} y={baseline(r.label.y + i * LINE, 12)}>
+                {i === 0 && r.label.number && <tspan fontWeight={600} fill={t('text-secondary')}>{r.label.number}{l ? ' ' : ''}</tspan>}
+                {l}
+              </tspan>
+            ))}
+          </text>
+        )}
+        {r.notes.map(noteBox)}
+      </g>
+    );
+  };
+
+  /** A frame's box and the lines between its sections: under the lifelines. */
+  const frame = (r: GroupRow) => {
+    const f = r.frame;
+    return (
+      <g key={r.key} data-group={r.key}>
+        <rect
+          x={f.x + 0.5} y={f.y + 0.5} width={f.width - 1} height={f.height - 1} rx={8}
+          {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(r.key === pickedItem ? 'accent' : 'package-border'))}
+        />
+        {r.sections.map((s, i) => (
+          <line key={i} x1={f.x + 1} x2={f.x + f.width - 1} y1={s.y + 0.5} y2={s.y + 0.5} {...stroke(t('package-border'))} strokeDasharray={DASH} />
+        ))}
+      </g>
+    );
+  };
+  /** A frame's tab and labels: over the lifelines and bars they cross. */
+  const frameLabels = (r: GroupRow) => {
+    const f = r.frame;
+    const label = (text: string, x: number, y: number) => (
+      <text x={x} y={baseline(y, 11)} {...sans(11)} fill={t('text-secondary')} {...rim}>[{text}]</text>
+    );
+    return (
+      <g key={r.key}>
+        {tab(r.tab, f.x + 6, f.y + GROUP.head / 2)}
+        {r.label && label(r.label, f.x + 6 + textWidth(r.tab, SEQ_FONTS.tab) + 22, f.y + GROUP.head / 2)}
+        {r.sections.map((s, i) => s.label && <g key={i}>{label(s.label, f.x + 12, s.y + GROUP.section / 2 + 1)}</g>)}
+      </g>
+    );
+  };
+
+  const centre = x0 + width / 2;
+  const row = (r: SeqRow) => {
+    const mid = r.y + r.height / 2;
+    switch (r.type) {
+      case 'message': return message(r);
+      case 'group': return frameLabels(r);
+      case 'note': return noteBox(r.box);
+      case 'divider': {
+        const w = r.label ? textWidth(r.label, SEQ_FONTS.tab) + 22 : 0;
+        return (
+          <g key={r.key} data-divider={r.key}>
+            <path d={`M${x0 + 8},${mid - 1.5}H${x0 + width - 8}M${x0 + 8},${mid + 1.5}H${x0 + width - 8}`} {...stroke(t('border-strong'))} />
+            {r.label && (
+              <>
+                <rect x={centre - w / 2 + 0.5} y={mid - 10.5} width={w - 1} height={21} rx={10.5} {...fill(t('surface-node'))} {...stroke(t('border-strong'))} />
+                <text x={centre} y={baseline(mid, 11.5)} textAnchor="middle" {...sans(11.5, 600)} fill={t('text-primary')}>{r.label}</text>
+              </>
+            )}
+          </g>
+        );
+      }
+      case 'delay':
+        return r.label && (
+          <text key={r.key} x={centre} y={baseline(mid, 11.5)} textAnchor="middle" {...sans(11.5, undefined, true)} fill={t('text-secondary')} {...rim}>{r.label}</text>
+        );
+      case 'space': return null;
+      case 'ref': {
+        const b = r.rect;
+        return (
+          <g key={r.key} data-ref={r.key}>
+            <rect x={b.x + 0.5} y={b.y + 0.5} width={b.width - 1} height={b.height - 1} rx={6} {...fill(t('surface-header'))} {...stroke(t('border-node'))} />
+            {tab('ref', b.x + 5, b.y + 13)}
+            <text textAnchor="middle" {...sans(12)} fill={t('text-primary')}>
+              {r.lines.map((l, i) => <tspan key={i} x={b.x + b.width / 2} y={baseline(b.y + 22 + i * NOTE_LINE + NOTE_LINE / 2, 12)}>{l}</tspan>)}
+            </text>
+          </g>
+        );
+      }
+      case 'lifecycle':
+        return <text key={r.key} x={r.x + BAR + 6} y={baseline(mid, 10)} {...sans(10)} fill={t('text-tertiary')} {...rim}>{r.op}</text>;
+      case 'raw': {
+        const inset = 8 + r.depth * GROUP.pad;
+        return (
+          <g key={r.key} data-raw={r.key}>
+            <title>{r.full}</title>
+            <rect x={x0 + inset + 0.5} y={r.y + 3.5} width={width - 2 * inset - 1} height={r.height - 7} rx={5} {...fill(t('surface-sunken'))} {...stroke(t('border-node'))} strokeDasharray="3 3" />
+            <text x={x0 + inset + 8} y={baseline(mid, 11)} fontFamily={t('mono')} fontSize={11} fill={t('text-secondary')} style={{ whiteSpace: 'pre' }}>{r.text}</text>
+          </g>
+        );
+      }
+    }
+  };
+
+  /** The bands that take clicks: an item's row; a frame's head line and its `else` lines. */
+  const hit = (r: SeqRow) => {
+    const one = (y: number, h: number, section?: number) => (
+      <rect
+        key={`${r.key}:${section ?? 0}`} className="seq-row" data-seq-item={r.key} data-type={r.type} data-section={section}
+        aria-selected={r.key === pickedItem} x={x0} y={y} width={width} height={h}
+      />
+    );
+    return r.type === 'group' ? [one(r.y, r.height), ...r.sections.map((s, i) => one(s.y, GROUP.section, i + 1))] : one(r.y, r.height);
+  };
+
+  const frames = layout.rows.filter((r): r is GroupRow => r.type === 'group');
+  const heads = layout.columns.filter((c) => part === 'all' || c.created === (part === 'body'));
+  return (
+    <g>
+      {layout.bands.map(band)}
+      {part !== 'header' && (
+        <>
+          {interactive && layout.rows.map(hit)}
+          <g className="seq-shapes">
+            {frames.map(frame)}
+            {layout.columns.map(lifeline)}
+            {layout.bars.map((b, i) => (
+              <rect key={i} data-bar x={b.x + 0.5} y={b.y1} width={BAR - 1} height={b.y2 - b.y1} rx={2} {...fill(cssColor(b.color) ?? t('surface-node'))} {...stroke(t('border-strong'))} />
+            ))}
+            {layout.rows.map(row)}
+          </g>
+        </>
+      )}
+      {heads.map(head)}
+    </g>
+  );
+}

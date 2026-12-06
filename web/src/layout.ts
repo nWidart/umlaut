@@ -1,5 +1,5 @@
 import type { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
-import type { Head, Model, Relation } from './model';
+import type { Head, ClassModel, Relation } from './model';
 import { EMPTY_PKG, elementSize, PKG_PAD, PKG_TAB, placeholderKey, type Size } from './geometry';
 
 // ELK is ~1.5 MB; load it on first layout.
@@ -84,7 +84,7 @@ async function arrange(id: string, blocks: Block[], relations: Relation[]): Prom
 
 // One package at a time from the innermost out: each package's contents are laid out alone, then
 // its frame is placed among its siblings. Suits large diagrams, whose packages stay compact.
-async function byPackage(model: Model): Promise<Block> {
+async function byPackage(model: ClassModel): Promise<Block> {
   const known = new Set(model.packages.map((p) => p.id));
   const subpackages = new Map<string | null, string[]>();
   for (const p of model.packages) {
@@ -123,7 +123,7 @@ async function byPackage(model: Model): Promise<Block> {
 
 // The whole diagram in one layered pass, packages included. Suits small, well-connected diagrams:
 // a package's classes can share rows with their neighbours in other packages.
-async function whole(model: Model): Promise<Block> {
+async function whole(model: ClassModel): Promise<Block> {
   const root: ElkNode = {
     id: '__root',
     children: [],
@@ -178,7 +178,7 @@ async function whole(model: Model): Promise<Block> {
 // Layout of the model: the whole diagram at once or package by package, whichever fits a view
 // better. Returns absolute top-left positions of elements, and of the placeholders of empty
 // packages (keyed `pkg:<id>`).
-export async function elkLayout(model: Model): Promise<Map<string, [number, number]>> {
+export async function elkLayout(model: ClassModel): Promise<Map<string, [number, number]>> {
   const [a, b] = await Promise.all([whole(model), byPackage(model)]);
   const { at } = spread(b) < spread(a) ? b : a;
   return new Map([...at].map(([key, [x, y]]) => [key, [Math.round(x), Math.round(y)]]));
