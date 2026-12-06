@@ -13,7 +13,8 @@ use std::ops::Range as Span;
 use serde::{Deserialize, Serialize};
 
 use super::edit::{
-    Broken, Ctx, Entry, err, labelled_entry, listed, node_of, read, same, shape, statement, verdict,
+    Broken, Ctx, Entry, err, labelled_entry, lead, listed, node_of, read, same, shape, statement,
+    verdict,
 };
 use super::messages::{self, MessageSpec};
 use super::model::{Item, Participant, StatementRef, band_label};
@@ -149,6 +150,35 @@ pub(super) fn holder<'m>(items: &'m [Item], r: &StatementRef) -> Option<(&'m [It
     })
 }
 
+/// How an editor addresses `item`.
+pub(super) fn reference(item: &Item) -> StatementRef {
+    StatementRef {
+        at: item.range().start,
+        kind: item.kind().into(),
+    }
+}
+
+/// The slot right below the block of the statement `r`, in the list that holds it.
+pub(super) fn slot_below(items: &[Item], r: &StatementRef) -> Option<Slot> {
+    fn find(items: &[Item], r: &StatementRef, last: Slot) -> Option<Slot> {
+        if let Some(i) = index(items, r) {
+            let next = items.get(block_end(items, i) + 1);
+            return Some(next.map_or(last, |n| Slot::Before {
+                before: reference(n),
+            }));
+        }
+        items.iter().find_map(|it| {
+            let Item::Group(g) = it else { return None };
+            let end_of = reference(it);
+            g.sections.iter().enumerate().find_map(|(section, s)| {
+                let end_of = end_of.clone();
+                find(&s.items, r, Slot::EndOf { end_of, section })
+            })
+        })
+    }
+    find(items, r, Slot::End { end: true })
+}
+
 /// Whether `item` is a `/ note`, beside the note above it.
 pub(super) fn aligned(item: Option<&Item>) -> bool {
     matches!(item, Some(Item::Note(n)) if n.aligned)
@@ -273,30 +303,45 @@ pub(super) fn checked(
 /// Writes the statement `spec` into `slot`, with the blanks of the statement beside it (in a
 /// group that holds nothing yet: one level more than the group).
 pub fn add_item(src: &str, slot: &Slot, spec: &ItemSpec) -> Result<ItemEdit, EditError> {
-    let ctx = read(src)?;
+    write_item(&read(src)?, slot, spec)
+}
+
+/// `add_item` on the diagram `ctx` read.
+pub(super) fn write_item(ctx: &Ctx, slot: &Slot, spec: &ItemSpec) -> Result<ItemEdit, EditError> {
     // Its lines (no blanks before them), and its lines in the outline.
     let (lines, new) = match spec {
         ItemSpec::Message(spec) => {
-            let (line, entry) = messages::message_line(&ctx, spec)?;
+            let (line, entry) = messages::message_line(ctx, spec)?;
             (line, vec![entry])
         }
         ItemSpec::Divider { label } => Band::Divider.written(label.as_deref())?,
         ItemSpec::Delay { label } => Band::Delay.written(label.as_deref())?,
     };
-    let outline = shape(&ctx.model, &same, None);
-    let place = place(&ctx, &outline, slot)?;
+    write_lines(ctx, slot, &lines, new)
+}
 
-    let mut text = String::new();
-    if place.apart || (place.at > 0 && !src[..place.at].ends_with('\n')) {
-        text.push('\n');
-    }
+/// Writes `lines` (no blanks before them), which the outline reads as `new`, into `slot`.
+pub(super) fn write_lines(
+    ctx: &Ctx,
+    slot: &Slot,
+    lines: &str,
+    new: Vec<String>,
+) -> Result<ItemEdit, EditError> {
+    let outline = shape(&ctx.model, &same, None);
+    let place = place(ctx, &outline, slot)?;
+
+    let mut text = String::from(if place.apart {
+        "\n"
+    } else {
+        lead(ctx.src, place.at)
+    });
     for line in lines.lines() {
         text.push_str(&format!("{}{line}\n", place.indent));
     }
     let mut expect = outline;
     let added = new.into_iter().map(|text| Entry { at: u32::MAX, text });
     expect.splice(place.entry..place.entry, added);
-    let (edits, outline) = checked(&ctx, vec![TextEdit::insert(place.at, text)], &expect)?;
+    let (edits, outline) = checked(ctx, vec![TextEdit::insert(place.at, text)], &expect)?;
     Ok(ItemEdit {
         edits,
         at: outline[place.entry].at,
@@ -334,6 +379,8 @@ pub fn set_item_label(src: &str, r: &StatementRef, label: &str) -> Result<ItemEd
             head: m.head,
             dashed: m.dashed,
             label: Some(label.to_string()),
+            activate: None,
+            deactivate: None,
         };
         return messages::update_message(src, r, &spec);
     }

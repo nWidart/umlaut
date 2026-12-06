@@ -502,6 +502,22 @@ export function ActionButton({ action: a, context, label = labelOf(a, context), 
   );
 }
 
+/** A check box (or a switch, `toggle`) running a registry action that has a state: checked while
+ *  it holds, disabled with the reason as its tooltip where it cannot run, its key beside it. */
+export function ActionCheck({ action: a, context, label = labelOf(a, context), toggle }: { action: Action; context: ActionContext; label?: string; toggle?: boolean }) {
+  const hint = hintOf(a);
+  const input = <input type="checkbox" role={toggle ? 'switch' : undefined} checked={!!a.checked?.(context)} disabled={!isEnabled(a, context)} onChange={() => a.run(context)} />;
+  // A switch after its label, a check box before it.
+  return (
+    <label className={toggle ? 'switch' : 'check'} title={a.blocked?.(context) ?? undefined}>
+      {!toggle && input}
+      {label}
+      {toggle && input}
+      {hint && <kbd aria-hidden>{hint}</kbd>}
+    </label>
+  );
+}
+
 /** Buttons for registry actions, by id. */
 export function ActionButtons({ ids, context }: { ids: string[]; context: ActionContext }) {
   return (

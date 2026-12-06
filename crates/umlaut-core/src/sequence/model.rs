@@ -159,6 +159,9 @@ pub struct Message {
     pub deactivate: bool,
     pub create: bool,
     pub destroy: bool,
+    /// Where the `autoactivate on` in effect starts: the message activates its receiver
+    /// whatever it says.
+    pub autoactivated: Option<u32>,
     /// Bare `note left` / `note right` lines right after it.
     pub notes: Vec<Note>,
 }
@@ -326,6 +329,14 @@ impl Item {
         match self {
             Item::Message(m) => {
                 conv(&mut m.range);
+                if let Some(at) = &mut m.autoactivated {
+                    let mut r = Range {
+                        start: *at,
+                        end: *at,
+                    };
+                    conv(&mut r);
+                    *at = r.start;
+                }
                 m.notes.iter_mut().for_each(|n| conv(&mut n.range));
             }
             Item::Note(n) => conv(&mut n.range),
@@ -369,6 +380,7 @@ pub struct StatementRef {
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct SequenceModel {
     /// In display order.
     pub participants: Vec<Participant>,
@@ -378,6 +390,9 @@ pub struct SequenceModel {
     pub activations: Vec<Activation>,
     /// Whether an `autonumber` statement numbers messages.
     pub autonumber: bool,
+    /// The first `autonumber` that says more than `autonumber` (a start, a step, a format,
+    /// `stop`, `resume`, `inc`): the numbering is then the source's to change.
+    pub custom_autonumber: Option<Range>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -413,6 +428,7 @@ impl SequenceModel {
             .iter_mut()
             .for_each(|p| conv(&mut p.range));
         self.boxes.iter_mut().for_each(|b| conv(&mut b.range));
+        self.custom_autonumber.iter_mut().for_each(conv);
         self.items.iter_mut().for_each(|i| i.convert(&conv));
         self.diagnostics.iter_mut().for_each(|d| conv(&mut d.range));
         self
@@ -427,7 +443,7 @@ pub fn build(src: &str, parse: &SeqParse) -> SequenceModel {
         current_box: None,
         counter: None,
         paused: None,
-        autoactivate: false,
+        autoactivate: None,
         open: HashMap::new(),
         activating: Vec::new(),
         last_message: None,
@@ -532,7 +548,8 @@ struct Builder {
     counter: Option<Counter>,
     /// The counter `autonumber stop` set aside for `autonumber resume`.
     paused: Option<Counter>,
-    autoactivate: bool,
+    /// Where the `autoactivate on` in effect starts.
+    autoactivate: Option<u32>,
     /// Each participant's open bars, as indexes into `model.activations`.
     open: HashMap<String, Vec<usize>>,
     /// PlantUML's activation stack: the messages that activated something and were not
@@ -758,8 +775,8 @@ impl Builder {
                     ) {
                         (AUTONUMBER, _) => self.autonumber(&text(&n), range),
                         (OTHER, Some("autoactivate")) => {
-                            self.autoactivate =
-                                words.next().is_some_and(|w| w.eq_ignore_ascii_case("on"));
+                            let on = words.next().is_some_and(|w| w.eq_ignore_ascii_case("on"));
+                            self.autoactivate = on.then_some(range.start);
                         }
                         _ => {}
                     }
@@ -947,6 +964,7 @@ impl Builder {
             deactivate: suffix.contains("--"),
             create: suffix.contains("**"),
             destroy: suffix.contains("!!"),
+            autoactivated: self.autoactivate,
             notes: Vec::new(),
         };
         let sent = Sent {
@@ -971,7 +989,7 @@ impl Builder {
                 let p = &mut self.model.participants[self.index[id]];
                 p.created.get_or_insert_with(|| m.key.clone());
             }
-            m.activate |= self.autoactivate;
+            m.activate |= self.autoactivate.is_some();
             if m.activate {
                 self.activate(id, &m.key, life_color);
                 self.activating.push(sent.clone());
@@ -1017,6 +1035,7 @@ impl Builder {
             deactivate: active.is_some(),
             create: false,
             destroy: false,
+            autoactivated: None,
             notes: Vec::new(),
         };
         if active.is_some() {
@@ -1182,6 +1201,9 @@ impl Builder {
     /// `autonumber`, `autonumber 10 5 "<b>[000]"`, `autonumber 1.1.1`, `autonumber stop`,
     /// `autonumber resume`, `autonumber inc A`.
     fn autonumber(&mut self, args: &str, range: Range) {
+        if !args.trim().is_empty() {
+            self.model.custom_autonumber.get_or_insert(range);
+        }
         let (plain, format) = match args.split_once('"') {
             Some((before, rest)) => (before, rest.rsplit_once('"').map(|(f, _)| f.to_string())),
             None => (args, None),

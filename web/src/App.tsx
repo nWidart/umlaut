@@ -206,7 +206,7 @@ function withDraft(s: SequenceModel, d: Draft): SequenceModel {
     type: 'message', key: DRAFT, range: { start: 0, end: 0 }, from: { id: d.from }, to: { id: d.to }, reversed: false,
     arrow: d.reply ? '-->' : '->', head: 'filled', tail: 'none', headCircle: false, tailCircle: false, dashed: d.reply, color: null,
     // A blank label: room for the field it is typed in, no width (the columns stay while it is typed).
-    label: ' ', number: null, isReturn: false, activate: false, deactivate: false, create: false, destroy: false, notes: [],
+    label: ' ', number: null, isReturn: false, activate: false, deactivate: false, create: false, destroy: false, autoactivated: null, notes: [],
   };
   return { ...s, participants, items: insertItem(s.items, liveSlot(s, d.at), m) };
 }
@@ -1170,6 +1170,25 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     if (runEdit(core.messageUpdate(ref, m, change, (a) => { at = a; }))) pickStatement(at);
   }, [messageOf, seqIds, runEdit, pickStatement]);
 
+  /** Writes the row `add` writes with a label (none at first), selects it and opens its label
+   *  field; the label typed is written with it, as one undo step. */
+  const addLabelled = useCallback((add: (text: string, label: string | null) => core.ItemEdit) => {
+    setMenu(null);
+    setDraft(null);
+    const before = getText();
+    let made = -1;
+    const create = (label: string | null): Step[] => [withAt((t) => add(t, label), (a) => { made = a; })];
+    if (runEdit(create(null))) labelFresh(before, create, () => made);
+  }, [getText, runEdit, labelFresh]);
+
+  /** Writes the reply to message `key` right below it, with its label typed over it. */
+  const replyTo = useCallback((key: string) => {
+    const m = messageOf(key);
+    if (!m) return;
+    const ref = seqIds.ref(m);
+    addLabelled((t, label) => core.addReply(t, ref, label));
+  }, [messageOf, seqIds, addLabelled]);
+
   const deleteRow = useCallback((key: string) => {
     const item = itemOf(key);
     if (item && runEdit((t) => core.deleteItem(t, seqIds.ref(item)))) setSeqPick(null);
@@ -1215,14 +1234,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const insertRow = useCallback((type: BandType, slot: SlotAt) => {
     const s = seqRef.current;
     if (!s) return;
-    setMenu(null);
-    setDraft(null);
     const at = slotRef(s, liveSlot(s, slot));
-    const before = getText();
-    let made = -1;
-    const create = (label: string | null): Step[] => [withAt((t) => core.addItem(t, at, { type, label }), (a) => { made = a; })];
-    if (runEdit(create(null))) labelFresh(before, create, () => made);
-  }, [slotRef, getText, runEdit, labelFresh]);
+    addLabelled((t, label) => core.addItem(t, at, { type, label }));
+  }, [slotRef, addLabelled]);
 
   /** Moves rows `first` to `last` (side by side in one section) into gap `slot` (one undo step),
    *  keeping them selected: a `/ note` goes with the note before it. Nothing for their own gaps. */
@@ -1950,7 +1964,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     goToward, walkRelations, focusElement, selectAll, copy, duplicate,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
-    newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editLabel, updateMessage, deleteRow,
+    newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editLabel, updateMessage, replyTo, deleteRow,
     insertRow: (type, slot) => seq && insertRow(type, slot ?? slotBelow(seq, seqPicked.rows?.at(-1) ?? null)),
     stepRow: (by) => {
       const rows = seqLayout?.rows ?? [], picked = seqPicked.rows ?? [];
@@ -2118,7 +2132,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     : message
       ? message.isReturn
         ? `↵ label · ⌫ delete · ${more}`
-        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · drag an end to another lifeline · ⌫ delete`
+        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · X activate · R reply · drag an end to another lifeline · ⌫ delete`
     : isBand(seqItem)
       ? `↵ label · drag or ${ALT}+↑/↓ move · M message · D divider · . delay below · ⌫ delete`
     : participant

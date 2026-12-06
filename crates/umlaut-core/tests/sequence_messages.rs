@@ -4,7 +4,7 @@
 
 use umlaut_core::sequence::{
     self, End, Item, ItemEdit, ItemSpec, MessageSpec, SeqHead, Slot, StatementRef, add_item,
-    delete_item, update_message,
+    add_reply, delete_item, set_autonumber, update_message,
 };
 use umlaut_core::{Cause, EditError, apply};
 
@@ -41,6 +41,8 @@ fn spec(from: &str, to: &str, head: SeqHead, dashed: bool, label: Option<&str>) 
         head,
         dashed,
         label: label.map(str::to_string),
+        activate: None,
+        deactivate: None,
     }
 }
 
@@ -79,20 +81,26 @@ fn find(src: &str, label: &str) -> StatementRef {
     at(items(src).iter().find(|i| named(i)).expect(label))
 }
 
-/// The message labelled `label` as a spec, to change one thing of.
-fn said(src: &str, label: &str) -> MessageSpec {
-    let all = items(src);
-    let found = all.iter().find_map(|i| match i {
+/// The message labelled `label` in `src`.
+fn message(src: &str, label: &str) -> sequence::Message {
+    let found = items(src).into_iter().find_map(|i| match i {
         Item::Message(m) if m.label.as_deref() == Some(label) => Some(m),
         _ => None,
     });
-    let m = found.expect(label);
+    found.expect(label)
+}
+
+/// The message labelled `label` as a spec, to change one thing of.
+fn said(src: &str, label: &str) -> MessageSpec {
+    let m = message(src, label);
     MessageSpec {
         from: m.from.clone(),
         to: m.to.clone(),
         head: m.head,
         dashed: m.dashed,
         label: m.label.clone(),
+        activate: None,
+        deactivate: None,
     }
 }
 
@@ -586,4 +594,230 @@ fn a_slot_is_a_place_between_statements_that_are_still_there() {
             Slot::End { .. }
         ]
     ));
+}
+
+/// `src` with the message `label` told to activate its receiver and deactivate its sender as
+/// given (None: as it does).
+fn toggled(src: &str, label: &str, activate: Option<bool>, deactivate: Option<bool>) -> String {
+    let spec = MessageSpec {
+        activate,
+        deactivate,
+        ..said(src, label)
+    };
+    apply(
+        src,
+        &update_message(src, &find(src, label), &spec).unwrap().edits,
+    )
+}
+
+#[test]
+fn activation_toggles_write_the_suffix_in_front_of_the_colour_and_the_label() {
+    let on = |src: &str, label: &str| updated(src, label, |s| s.activate = Some(true));
+    let off = |src: &str, label: &str| updated(src, label, |s| s.activate = Some(false));
+    assert_eq!(off(SHOP, "order"), "Alice -> Bob : order");
+    // The receiver of an arrow written backwards is on the left; the suffix goes last anyway.
+    assert_eq!(on(SHOP, "again"), "Bob <-[#red]- Alice ++ : again");
+    assert_eq!(on(SHOP, "done"), "Bob --> Alice --++ : done");
+    let ends = |src: &str, label: &str, d| updated(src, label, |s| s.deactivate = Some(d));
+    assert_eq!(ends(SHOP, "done", false), "Bob --> Alice : done");
+    assert_eq!(ends(SHOP, "order", true), "Alice -> Bob --++ : order");
+    let colour = "@startuml\nA -> B #red : x\n@enduml\n";
+    assert_eq!(on(colour, "x"), "A -> B ++ #red : x");
+    let both = "@startuml\nA -> B --++ : x\n@enduml\n";
+    assert_eq!(off(both, "x"), "A -> B -- : x");
+    let m = message(&toggled(both, "x", Some(false), Some(false)), "x");
+    assert!(!m.activate && !m.deactivate);
+    // Without a label, with the label changed in the same edit.
+    let bare = "@startuml\nA -> B\nB -> A : y\n@enduml\n";
+    let r = StatementRef {
+        at: 10,
+        kind: "message".into(),
+    };
+    let spec = MessageSpec {
+        activate: Some(true),
+        ..spec("A", "B", SeqHead::Filled, false, Some("x"))
+    };
+    let text = apply(bare, &update_message(bare, &r, &spec).unwrap().edits);
+    assert!(text.contains("\nA -> B ++ : x\n"), "{text}");
+    let m = message(&text, "x");
+    assert!(m.activate && !m.deactivate);
+}
+
+#[test]
+fn activation_toggles_edit_the_activate_lines_a_message_has() {
+    let src = "\
+@startuml
+A -> B : call
+' B works
+activate B
+B -> C : next
+deactivate B
+A -> D ** : make
+@enduml
+";
+    let off = toggled(src, "call", Some(false), None);
+    assert_eq!(changed(src, &off), (vec![], vec!["activate B".to_string()]));
+    assert!(!message(&off, "call").activate);
+    // A line where the text has lines: the sender's above the receiver's, as `--++` reads.
+    let both = toggled(src, "call", None, Some(true));
+    assert!(
+        both.contains("A -> B : call\ndeactivate A\n' B works\nactivate B\n"),
+        "{both}"
+    );
+    let m = message(&both, "call");
+    assert!(m.activate && m.deactivate);
+    // `**` takes no other suffix: a line then.
+    let made = toggled(src, "make", Some(true), None);
+    assert!(
+        made.ends_with("A -> D ** : make\nactivate D\n@enduml\n"),
+        "{made}"
+    );
+    assert!(message(&made, "make").activate);
+    // Back: the line goes, the rest stays.
+    assert_eq!(toggled(&made, "make", Some(false), None), src);
+}
+
+#[test]
+fn activation_toggles_leave_autoactivate_and_returns_to_the_source() {
+    let src = "\
+@startuml
+A -> B : before
+autoactivate on
+A -> B : call
+B -> C : next
+autoactivate off
+A -> C : after
+@enduml
+";
+    let at = src.find("autoactivate on").unwrap() as u32;
+    let call = message(src, "call");
+    assert!(call.activate && call.autoactivated == Some(at));
+    assert!(message(src, "before").autoactivated.is_none());
+    assert!(message(src, "after").autoactivated.is_none());
+    let r = find(src, "call");
+    let off = MessageSpec {
+        activate: Some(false),
+        ..said(src, "call")
+    };
+    let refused = update_message(src, &r, &off);
+    assert_eq!(cause(refused.clone()), Some(Cause::Source { at }));
+    assert_eq!(
+        refusal(refused),
+        "`autoactivate on` activates the receiver of every message: change it in the source"
+    );
+    // Its sender's bar is the text's still, and so are messages where autoactivate is off.
+    assert!(message(&toggled(src, "call", None, Some(true)), "call").deactivate);
+    assert!(message(&toggled(src, "after", Some(true), None), "after").activate);
+
+    let answered = "@startuml\nA -> B ++ : call\nreturn done\n@enduml\n";
+    let spec = MessageSpec {
+        deactivate: Some(false),
+        ..said(answered, "done")
+    };
+    let at = answered.find("return").unwrap() as u32;
+    let refused = update_message(answered, &find(answered, "done"), &spec);
+    assert_eq!(cause(refused), Some(Cause::Source { at }));
+}
+
+#[test]
+fn a_reply_goes_right_below_the_message_and_ends_the_bar_only_it_would_end() {
+    // The reply to `order` goes below its note; `done` ends Bob's bar already.
+    let reply = |src: &str, label: &str, text: Option<&str>| {
+        let edit = add_reply(src, &find(src, label), text).unwrap();
+        let after = apply(src, &edit.edits);
+        let line = after[edit.at as usize..]
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        (after, line)
+    };
+    let (after, line) = reply(SHOP, "order", None);
+    assert_eq!(line, "Bob --> Alice");
+    assert!(
+        after.contains("note right: checks it\nBob --> Alice\nBob <-[#red]- Alice"),
+        "{after}"
+    );
+    // In a group, last in its section, with the blanks of the message.
+    let (after, line) = reply(SHOP, "Paid", Some("ok"));
+    assert_eq!(line, "Carol --> Bob : ok");
+    assert!(
+        after.contains("  Bob ->> Carol : Paid\n  Carol --> Bob : ok\nelse declined"),
+        "{after}"
+    );
+
+    let src = "\
+@startuml
+A -> B ++ : call
+B -> C : next
+A -> B : plain
+autoactivate on
+A -> D : auto
+@enduml
+";
+    let (after, line) = reply(src, "call", Some("result"));
+    assert_eq!(line, "B --> A -- : result");
+    assert!(
+        after.contains("A -> B ++ : call\nB --> A -- : result\nB -> C : next"),
+        "{after}"
+    );
+    let bars = sequence::analyze(&after).activations;
+    assert!(
+        bars.iter().all(|a| a.to.is_some() || a.participant == "D"),
+        "{bars:?}"
+    );
+    assert_eq!(reply(src, "plain", None).1, "B --> A");
+    assert_eq!(reply(src, "auto", None).1, "D --> A");
+
+    let edge = "@startuml\n[-> A : in\n@enduml\n";
+    let at = edge.find("[->").unwrap() as u32;
+    assert_eq!(
+        cause(add_reply(edge, &find(edge, "in"), None)),
+        Some(Cause::Source { at })
+    );
+}
+
+#[test]
+fn autonumber_toggles_a_plain_autonumber_and_leaves_any_other_to_the_source() {
+    let on = apply(SHOP, &set_autonumber(SHOP, true).unwrap());
+    assert!(
+        on.contains("participant Bob\n\nautonumber\nAlice -> Bob ++ : order\n"),
+        "{on}"
+    );
+    assert!(sequence::analyze(&on).autonumber);
+    assert!(set_autonumber(&on, true).unwrap().is_empty());
+    assert_eq!(apply(&on, &set_autonumber(&on, false).unwrap()), SHOP);
+
+    let twice =
+        "@startuml\n' numbered\nautonumber\nA -> B : one\nautonumber\nA -> B : two\n@enduml\n";
+    let off = apply(twice, &set_autonumber(twice, false).unwrap());
+    assert_eq!(
+        off,
+        "@startuml\n' numbered\nA -> B : one\nA -> B : two\n@enduml\n"
+    );
+    assert!(!sequence::analyze(&off).autonumber);
+
+    for variant in [
+        "autonumber 10 5",
+        "autonumber stop",
+        "autonumber \"<b>[000]\"",
+    ] {
+        let src =
+            format!("@startuml\nautonumber\nA -> B : one\n{variant}\nA -> B : two\n@enduml\n");
+        let at = src.find(variant).unwrap() as u32;
+        assert!(
+            sequence::analyze(&src)
+                .custom_autonumber
+                .is_some_and(|r| r.start == at)
+        );
+        for on in [true, false] {
+            let refused = set_autonumber(&src, on);
+            assert_eq!(cause(refused.clone()), Some(Cause::Source { at }));
+            assert_eq!(
+                refusal(refused),
+                format!("`{variant}` numbers the messages its own way: change it in the source")
+            );
+        }
+    }
+    assert!(sequence::analyze(SHOP).custom_autonumber.is_none());
 }

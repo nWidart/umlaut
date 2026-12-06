@@ -1,9 +1,9 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MESSAGE_STYLES, fixedArrow, fixedEnds, hintOf, type ActionContext } from './actions';
+import { MESSAGE_BARS, MESSAGE_STYLES, actionById, fixedArrow, fixedEnds, hintOf, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
-import { ActionButtons, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
+import { ActionButtons, ActionCheck, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
 import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, PARTICIPANT_KINDS, PARTICIPANT_LABELS, SwapIcon } from './icons';
 import { ArrowGlyph } from './MessageBar';
 import {
@@ -97,7 +97,7 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
     title = 'Message';
     body = <MessageFields context={context} m={message} participants={sequence.participants} statementRef={statementRef} />;
   } else if (sequence) {
-    body = <SequenceFields sequence={sequence} />;
+    body = <SequenceFields sequence={sequence} context={context} />;
   } else if (relation) {
     title = 'Relation';
     body = <RelationFields {...props} rel={relation} relationRef={relationRef} />;
@@ -518,6 +518,9 @@ function MessageFields({ m, participants, context, statementRef }: { m: Message;
     );
   };
   const style = MESSAGE_STYLES.find((s) => s.head === m.head && s.dashed === m.dashed);
+  const bars = MESSAGE_BARS.map((b) => actionById(`message.${b.id}`));
+  /** Why a bar cannot change here, when one cannot. */
+  const fixedBars = bars.map((a) => a.blocked?.(context)).find(Boolean);
   return (
     <>
       {end('from', 'From')}
@@ -560,22 +563,42 @@ function MessageFields({ m, participants, context, statementRef }: { m: Message;
           </div>
         </>
       )}
+      {!m.isReturn && (
+        <div className="field">
+          <span className="label" id={`${id}-bars`}>Activation</span>
+          <div className="checks" role="group" aria-labelledby={`${id}-bars`}>
+            {bars.map((a) => <ActionCheck key={a.id} action={a} context={context} />)}
+          </div>
+          {fixedBars && <p className="muted">{fixedBars}</p>}
+        </div>
+      )}
       {message}
       {m.isReturn && <p className="muted">A <code>return</code> goes back along the message it answers: its ends and its arrow are that message's.</p>}
-      <ActionButtons ids={['message.swap', 'message.showInSource', 'message.delete']} context={context} />
+      <ActionButtons ids={['message.reply', 'message.swap', 'message.showInSource', 'message.delete']} context={context} />
     </>
   );
 }
 
-function SequenceFields({ sequence }: { sequence: SequenceModel }) {
+function SequenceFields({ sequence, context }: { sequence: SequenceModel; context: ActionContext }) {
   const messages = (items: SeqItem[]): number =>
     items.reduce((n, it) => n + (it.type === 'message' ? 1 : it.type === 'group' ? it.sections.reduce((m, s) => m + messages(s.items), 0) : 0), 0);
+  const numbering = actionById('sequence.autonumber');
+  const custom = sequence.customAutonumber;
   return (
     <>
       <dl className="diagram-stats">
         <div><dt>Participants</dt><dd>{sequence.participants.length}</dd></div>
         <div><dt>Messages</dt><dd>{messages(sequence.items)}</dd></div>
       </dl>
+      <div className="field">
+        <ActionCheck action={numbering} context={context} label="Autonumber" toggle />
+        {custom && (
+          <>
+            <p className="muted">{numbering.blocked?.(context)}</p>
+            <div className="inspector-actions"><button onClick={() => context.app.showInSource(custom)}>Show in source</button></div>
+          </>
+        )}
+      </div>
       <p className="muted">
         Select a participant or a message to edit it here. Double-click a name or a label to edit it on the canvas. Drag from a lifeline to another to add a message.
       </p>

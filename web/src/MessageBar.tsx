@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { MESSAGE_STYLES, actionById, hintOf, type ActionContext } from './actions';
+import { MESSAGE_BARS, MESSAGE_STYLES, actionById, hintOf, type ActionContext } from './actions';
 import { ActionButton } from './fields';
 import { SwapIcon } from './icons';
 import type { SeqHead } from './model';
@@ -15,21 +15,39 @@ export function ArrowGlyph({ head, dashed }: { head: SeqHead; dashed: boolean })
   );
 }
 
+/** A message beside an activation bar: going into the bar it starts on its receiver, or out of
+ *  the bar it ends on its sender. */
+export function BarGlyph({ end }: { end: 'from' | 'to' }) {
+  const into = end === 'to';
+  return (
+    <svg className="arrow-glyph" width={22} height={12} viewBox="0 0 22 12" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x={into ? 16 : 1} y={1} width={5} height={into ? 10 : 6} rx={1} fill="currentColor" fillOpacity={0.25} />
+      <path d={into ? 'M1.5,6H11.5' : 'M8,6H18'} />
+      <path d={into ? 'M15,6L10.5,3.4V8.6z' : 'M21.5,6L17,3.4V8.6z'} fill="currentColor" />
+    </svg>
+  );
+}
+
 /** Actions on the selected message, floating over it: each button runs an action from the
  *  registry, so it does what the same key or menu item does. */
 export function MessageBar({ context }: { context: ActionContext }) {
   const button = (id: string, label: string, content?: ReactNode) => (
     <ActionButton key={id} action={actionById(id)} context={context} label={label}>{content}</ActionButton>
   );
-  /** A style of arrow: its glyph, its name and its key. */
-  const style = (id: string, label: string, glyph: { head: SeqHead; dashed: boolean }) =>
-    button(id, label, <><ArrowGlyph {...glyph} />{label}<kbd aria-hidden>{hintOf(actionById(id))}</kbd></>);
+  /** A button with a glyph, a name and its key. */
+  const keyed = (id: string, label: string, glyph: ReactNode, name = label) =>
+    button(id, label, <>{glyph}{name}<kbd aria-hidden>{hintOf(actionById(id))}</kbd></>);
+  const style = (id: string, label: string, glyph: { head: SeqHead; dashed: boolean }) => keyed(id, label, <ArrowGlyph {...glyph} />);
   return (
     <div className="class-bar seq-bar" role="toolbar" aria-label="Message actions">
       {MESSAGE_STYLES.map((s) => style(`message.style.${s.id}`, s.label, s))}
       <span className="bar-sep" />
       {style('message.dashed', 'Dashed', { head: 'none', dashed: true })}
       {button('message.swap', 'Swap ends', <SwapIcon />)}
+      <span className="bar-sep" />
+      {MESSAGE_BARS.map((b) => keyed(`message.${b.id}`, b.label, <BarGlyph end={b.end} />, ''))}
+      {keyed('message.reply', 'Add reply', <span className="glyph-back"><ArrowGlyph head="filled" dashed /></span>, '')}
+      <span className="bar-sep" />
       {button('message.editLabel', 'Label')}
       {button('message.delete', 'Delete')}
     </div>
