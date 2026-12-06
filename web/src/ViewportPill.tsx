@@ -1,3 +1,4 @@
+import { Toolbar } from '@base-ui/react/toolbar';
 import { useCallback, type ReactNode } from 'react';
 import { MiniMap, useReactFlow, useViewport, type Node } from '@xyflow/react';
 import { actionById, hintOf, isEnabled, labelOf, type ActionContext } from './actions';
@@ -22,20 +23,22 @@ export function Minimap() {
   return <MiniMap className="minimap" ariaLabel="Minimap" nodeClassName={minimapClass} nodeBorderRadius={3} style={MINIMAP_SIZE} pannable zoomable />;
 }
 
-/** Zoom controls at the bottom left of the canvas, with the view's other controls after them. */
+/** Zoom controls at the bottom left of the canvas, with the view's other controls (`Toolbar.Button`s)
+ *  after them, past a separator. */
 export function ZoomPill({ zoom, onZoom, children }: { zoom: number; onZoom(to: 'in' | 'out' | 'reset'): void; children?: ReactNode }) {
   const percent = `${Math.round(zoom * 100)}%`;
   return (
-    <div className="viewport-pill" role="toolbar" aria-label="View" data-canvas-control>
-      <Tip label="Zoom out" side="top"><button aria-label="Zoom out" onClick={() => onZoom('out')}><ZoomOutIcon /></button></Tip>
+    <Toolbar.Root className="viewport-pill" aria-label="View" data-canvas-control>
+      <Tip label="Zoom out" side="top"><Toolbar.Button aria-label="Zoom out" onClick={() => onZoom('out')}><ZoomOutIcon /></Toolbar.Button></Tip>
       <Tip label="Reset to 100%" side="top">
-        <button className="zoom-level" aria-label={`Zoom ${percent}, reset to 100%`} onClick={() => onZoom('reset')}>
+        <Toolbar.Button className="zoom-level" aria-label={`Zoom ${percent}, reset to 100%`} onClick={() => onZoom('reset')}>
           {percent}
-        </button>
+        </Toolbar.Button>
       </Tip>
-      <Tip label="Zoom in" side="top"><button aria-label="Zoom in" onClick={() => onZoom('in')}><ZoomInIcon /></button></Tip>
+      <Tip label="Zoom in" side="top"><Toolbar.Button aria-label="Zoom in" onClick={() => onZoom('in')}><ZoomInIcon /></Toolbar.Button></Tip>
+      {children && <Toolbar.Separator className="pill-sep" />}
       {children}
-    </div>
+    </Toolbar.Root>
   );
 }
 
@@ -47,19 +50,18 @@ export function ViewportPill({ context }: { context: ActionContext }) {
   const onZoom = (to: 'in' | 'out' | 'reset') => (to === 'in' ? zoomIn({ duration: 150 }) : to === 'out' ? zoomOut({ duration: 150 }) : zoomTo(1, { duration: 150 }));
   return (
     <ZoomPill zoom={zoom} onZoom={onZoom}>
-      <span className="pill-sep" />
       <Tip label={labelOf(fit, context)} hint={hintOf(fit)} side="top">
-        <button aria-label={labelOf(fit, context)} onClick={() => fit.run(context)}><FitIcon /></button>
+        <Toolbar.Button aria-label={labelOf(fit, context)} onClick={() => fit.run(context)}><FitIcon /></Toolbar.Button>
       </Tip>
       <Tip label={labelOf(layout, context)} hint={hintOf(layout)} side="top">
-        <button aria-label={labelOf(layout, context)} disabled={!isEnabled(layout, context)} onClick={() => layout.run(context)}>
+        <Toolbar.Button aria-label={labelOf(layout, context)} disabled={!isEnabled(layout, context)} onClick={() => layout.run(context)}>
           <LayoutIcon />
-        </button>
+        </Toolbar.Button>
       </Tip>
       <Tip label={labelOf(minimap, context)} hint={hintOf(minimap)} side="top">
-        <button aria-label="Minimap" aria-pressed={minimap.checked!(context)} onClick={() => minimap.run(context)}>
+        <Toolbar.Button aria-label="Minimap" aria-pressed={minimap.checked!(context)} onClick={() => minimap.run(context)}>
           <MinimapIcon />
-        </button>
+        </Toolbar.Button>
       </Tip>
     </ZoomPill>
   );

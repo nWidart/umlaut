@@ -1,4 +1,4 @@
-import { emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, header, node, open, P, source, test, HARBOR } from './helpers';
+import { dock, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, expectToolbarKeys, header, node, open, P, source, test, HARBOR } from './helpers';
 
 test('class menu changes the kind through a submenu', async ({ page }) => {
   await open(page);
@@ -11,7 +11,7 @@ test('class menu changes the kind through a submenu', async ({ page }) => {
   await expectSource(page, '            interface Vessel\n');
 });
 
-test('menus work from the keyboard; ArrowRight only opens submenus; a menu keeps its keys and Escape gives the focus back to its button', async ({ page }) => {
+test('menus work from the keyboard; ArrowRight only opens submenus; a menu keeps its keys and Escape gives the focus back to its button; each toolbar of the class canvas is one tab stop whose buttons the arrows go through', async ({ page }) => {
   await open(page);
   const h = await header(page, `${P}.entity.Vessel`);
   await page.mouse.click(h.x, h.y, { button: 'right' });
@@ -21,7 +21,7 @@ test('menus work from the keyboard; ArrowRight only opens submenus; a menu keeps
   await expect(page.locator('.ctx-menu')).toHaveCount(1);
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown'); // Edit in inspector, Add member, Kind ›
   await page.keyboard.press('ArrowRight');
-  await expect(page.locator('.ctx-menu')).toHaveCount(2);
+  await expect(page.locator('.ctx-menu').nth(1).locator(':focus')).toHaveCount(1); // the submenu, focused
   await page.keyboard.press('ArrowLeft');
   await expect(page.locator('.ctx-menu')).toHaveCount(1);
   await page.keyboard.press('Escape');
@@ -38,6 +38,9 @@ test('menus work from the keyboard; ArrowRight only opens submenus; a menu keeps
   await expect(page.locator('.ctx-menu')).toHaveCount(0);
   await expect(exportButton).toBeFocused();
   await expectSource(page, 'entity Vessel\n');
+
+  await page.mouse.click(h.x, h.y); // the class bar shows on the selected class
+  for (const bar of [dock(page), page.getByRole('toolbar', { name: 'View' }), page.getByRole('toolbar', { name: 'Vessel actions' })]) await expectToolbarKeys(page, bar);
 });
 
 async function moveViaMenu(page: import('@playwright/test').Page, id: string, target: string) {

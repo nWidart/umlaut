@@ -231,6 +231,22 @@ export const starters = (page: Page) => page.getByRole('region', { name: 'Start 
 export const dock = (page: Page) => page.getByRole('toolbar', { name: 'Create' });
 export const dockButton = (page: Page, name: string) => dock(page).getByRole('button', { name, exact: true });
 
+/** Checks that `toolbar` is one tab stop whose buttons the arrow keys go through, disabled ones
+ *  too: Right from the first reaches each in turn and wraps to the first, Left wraps back to the
+ *  last, and Tab leaves the toolbar. */
+export async function expectToolbarKeys(page: Page, toolbar: Locator) {
+  const buttons = await toolbar.getByRole('button').all();
+  await buttons[0].focus();
+  for (const b of [...buttons.slice(1), buttons[0]]) {
+    await page.keyboard.press('ArrowRight');
+    await expect(b).toBeFocused();
+  }
+  await page.keyboard.press('ArrowLeft');
+  await expect(buttons.at(-1)!).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(toolbar.locator(':focus')).toHaveCount(0);
+}
+
 /** The name field on a node just created. */
 export const nameField = (page: Page) => page.locator('.uml-name-input');
 

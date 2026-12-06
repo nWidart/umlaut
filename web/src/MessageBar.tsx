@@ -1,3 +1,4 @@
+import { Toolbar } from '@base-ui/react/toolbar';
 import type { ReactNode } from 'react';
 import { MESSAGE_BARS, MESSAGE_STYLES, actionById, hintOf, type ActionContext } from './actions';
 import { ActionButton } from './fields';
@@ -32,24 +33,24 @@ export function BarGlyph({ end }: { end: 'from' | 'to' }) {
  *  registry, so it does what the same key or menu item does. */
 export function MessageBar({ context }: { context: ActionContext }) {
   const button = (id: string, label: string, content?: ReactNode) => (
-    <ActionButton key={id} action={actionById(id)} context={context} label={label}>{content}</ActionButton>
+    <ActionButton key={id} action={actionById(id)} context={context} label={label} toolbar>{content}</ActionButton>
   );
   /** A button with a glyph, a name and its key. */
   const keyed = (id: string, label: string, glyph: ReactNode, name = label) =>
     button(id, label, <>{glyph}{name}<kbd aria-hidden>{hintOf(actionById(id))}</kbd></>);
   const style = (id: string, label: string, glyph: { head: SeqHead; dashed: boolean }) => keyed(id, label, <ArrowGlyph {...glyph} />);
   return (
-    <div className="class-bar seq-bar" role="toolbar" aria-label="Message actions">
+    <Toolbar.Root className="class-bar seq-bar" aria-label="Message actions">
       {MESSAGE_STYLES.map((s) => style(`message.style.${s.id}`, s.label, s))}
-      <span className="bar-sep" />
+      <Toolbar.Separator className="bar-sep" />
       {style('message.dashed', 'Dashed', { head: 'none', dashed: true })}
       {button('message.swap', 'Swap ends', <SwapIcon />)}
-      <span className="bar-sep" />
+      <Toolbar.Separator className="bar-sep" />
       {MESSAGE_BARS.map((b) => keyed(`message.${b.id}`, b.label, <BarGlyph end={b.end} />, ''))}
       {keyed('message.reply', 'Add reply', <span className="glyph-back"><ArrowGlyph head="filled" dashed /></span>, '')}
-      <span className="bar-sep" />
+      <Toolbar.Separator className="bar-sep" />
       {button('message.editLabel', 'Label')}
       {button('message.delete', 'Delete')}
-    </div>
+    </Toolbar.Root>
   );
 }
