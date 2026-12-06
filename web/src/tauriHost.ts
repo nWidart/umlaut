@@ -6,12 +6,15 @@ import { listen } from '@tauri-apps/api/event';
 import { message, open, save } from '@tauri-apps/plugin-dialog';
 import { patched, taskQueue, type Host, type HostDocument, type HostWorkspace } from './host';
 import { BLANK, EXTENSIONS, extensionOf, type Library, type Listing, type Version } from './library';
+import type { DiagramKind } from './model';
 
-/** A file as the Rust side hands it over (text with LF line endings). */
+/** A file as the Rust side hands it over (text with LF line endings), with the type kept for it
+ *  when it is a library diagram. */
 interface Loaded {
   path: string;
   name: string;
   text: string;
+  diagram?: DiagramKind;
 }
 
 const FILTERS = [{ name: 'PlantUML', extensions: EXTENSIONS }];
@@ -21,7 +24,7 @@ const library: Library = {
   trash: true,
   list: () => invoke<Listing>('library_list'),
   createFolder: (path) => invoke('library_create_folder', { path }),
-  createDiagram: (folder, name, text) => invoke<string>('library_create_diagram', { folder, name, text }),
+  createDiagram: (folder, name, text, diagram) => invoke<string>('library_create_diagram', { folder, name, text, diagram }),
   rename: (from, to) => invoke('library_rename', { from, to }),
   remove: (path) => invoke('library_trash', { path }),
   setStarred: (path, starred) => invoke('library_set_starred', { path, starred }),
@@ -41,6 +44,8 @@ export async function createTauriHost(): Promise<Host> {
   /** The text as last loaded or saved: the editor is dirty when its text differs. */
   let saved = BLANK;
   let dirty = false;
+  /** The type the open document is shown as, once known (see Host.diagramChanged). */
+  let shown: DiagramKind | undefined;
   let workspace: HostWorkspace | null = null;
   const subscribers = new Set<() => void>();
 
@@ -65,10 +70,16 @@ export async function createTauriHost(): Promise<Host> {
 
   const load = (file: Loaded | null, focus?: string) => {
     path = file?.path ?? null;
+    shown = file?.diagram;
     saved = file?.text ?? BLANK;
-    doc = { id: ++docId, text: saved, name: file?.name ?? 'Untitled', save: 'saved', renamable: !!file, focus };
+    doc = { id: ++docId, text: saved, name: file?.name ?? 'Untitled', save: 'saved', renamable: !!file, focus, diagram: file?.diagram };
     dirty = false; // the Rust side resets it with the file
     notify();
+  };
+
+  /** Has the Rust side keep the type shown, for a library diagram; a file elsewhere keeps none. */
+  const keepDiagram = () => {
+    if (path && shown) invoke('library_set_diagram', { path, diagram: shown }).catch((e) => console.warn('Could not keep the diagram type:', e));
   };
 
   const showError = (e: unknown) => message(String(e), { title: 'umlaut', kind: 'error' });
@@ -91,7 +102,9 @@ export async function createTauriHost(): Promise<Host> {
     const current = text();
     try {
       const file = await invoke<Loaded>('save_file', { path: target, text: current });
+      const moved = file.path !== path;
       path = file.path;
+      if (moved) keepDiagram(); // a new file saved into the library keeps its type there
       saved = current;
       update({ name: file.name, renamable: true });
       setDirty(text() !== saved); // typing may have gone on while saving
@@ -161,7 +174,7 @@ export async function createTauriHost(): Promise<Host> {
     }
     saved = disk;
     if (workspace) workspace.replaceText(disk);
-    else load({ path: path!, name: doc.name, text: disk });
+    else load({ path: path!, name: doc.name, text: disk, diagram: shown });
     setDirty(text() !== saved);
   };
 
@@ -199,6 +212,10 @@ export async function createTauriHost(): Promise<Host> {
       return () => { if (workspace === w) workspace = null; };
     },
     textChanged: (t) => setDirty(t !== saved),
+    diagramChanged: (diagram) => {
+      shown = diagram;
+      keepDiagram();
+    },
     // The versions of the open file; the Rust side knows which file that is.
     versions: {
       list: () => invoke<Version[]>('versions_list'),

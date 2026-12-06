@@ -4,6 +4,7 @@ import verticalFarm from '../../fixtures/demos/vertical-farm.puml?raw';
 import visitor from '../../fixtures/demos/visitor.puml?raw';
 import state from '../../fixtures/demos/state.puml?raw';
 import decorator from '../../fixtures/demos/decorator.puml?raw';
+import type { DiagramKind } from './model';
 import { checkDetails, freeName, isInside, pathError, parentOf, versionId, type Library, type LibraryEntry, type Listing, type Version, type VersionDetails } from './library';
 
 const EXAMPLES_FOLDER = 'Examples';
@@ -184,6 +185,16 @@ export class BrowserLibrary implements Library {
     await done(tx);
   }
 
+  /** Keeps the type the diagram `path` is shown as (see LibraryEntry.diagram); does nothing if it
+   *  is gone. Not an edit: the diagram keeps its last modified time. */
+  async setDiagram(path: string, diagram: DiagramKind): Promise<void> {
+    const tx = this.db.transaction(ENTRIES, 'readwrite');
+    const store = tx.objectStore(ENTRIES);
+    const e: LibraryEntry | undefined = await request(store.get(path));
+    if (e && e.diagram !== diagram) store.put({ ...e, diagram });
+    await done(tx);
+  }
+
   /** Checks that `path` can be created: a valid name in an existing folder, not taken. */
   private async checkNew(store: IDBObjectStore, path: string) {
     const err = pathError(path);
@@ -204,14 +215,14 @@ export class BrowserLibrary implements Library {
   }
 
   /** Keeps LF line endings, as the editor expects (the desktop app converts when it loads a file). */
-  async createDiagram(folder: string, name: string, text: string): Promise<string> {
+  async createDiagram(folder: string, name: string, text: string, diagram?: DiagramKind): Promise<string> {
     const tx = this.db.transaction(ENTRIES, 'readwrite');
     const store = tx.objectStore(ENTRIES);
     // A free name, so checkNew only checks the name and that the folder exists.
     const path = freeName((await request(store.getAllKeys())) as string[], folder, name, '.puml');
     await this.checkNew(store, path);
     const now = Date.now();
-    store.put({ path, kind: 'diagram', modified: now, created: now, text: text.replace(/\r\n/g, '\n') } satisfies LibraryEntry);
+    store.put({ path, kind: 'diagram', modified: now, created: now, text: text.replace(/\r\n/g, '\n'), diagram } satisfies LibraryEntry);
     await done(tx);
     return path;
   }

@@ -14,7 +14,7 @@ import { PARTICIPANT_KINDS, PARTICIPANT_LABELS, type KindRef } from './icons';
 import type { Interaction } from './interaction';
 import {
   EDITABLE_KINDS,
-  type ClassModel, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
+  type ClassModel, type DiagramKind, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
   type SequenceModel,
 } from './model';
 import type { Step } from './textEdits';
@@ -93,7 +93,8 @@ export interface AppCommands extends Interaction {
    *  version (by id) compared with the one before it. */
   compareVersions(pin?: string): void;
   /** Declares a participant of a sequence diagram right before participant `before` in the order
-   *  (by default last), and opens the name field on its head. */
+   *  (by default last), and opens the name field on its head. On a diagram of no known type, the
+   *  first participant makes it a sequence diagram. */
   newParticipant(kind: ParticipantKind, before?: string | null): void;
   /** Selects a participant of the sequence canvas, and its text in the source. */
   selectParticipant(id: string): void;
@@ -165,6 +166,9 @@ export interface ActionContext {
   model: ClassModel | null;
   /** The sequence diagram, when the text is one. */
   sequence: SequenceModel | null;
+  /** The type the diagram is shown as; null while neither its text nor its document gave one
+   *  (a new, empty file), when the first class or participant decides it. */
+  diagram: DiagramKind | null;
   /** Whether something is selected on the sequence canvas. */
   sequenceSelected: boolean;
   /** The participant selected on the sequence canvas (or right-clicked), and what deleting it
@@ -356,7 +360,7 @@ const newParticipantActions = PARTICIPANT_KINDS.map((kind): Action => ({
   label: `New ${PARTICIPANT_LABELS[kind].toLowerCase()}`,
   icon: { participant: kind },
   keys: PARTICIPANT_KEYS[kind] ? [PARTICIPANT_KEYS[kind]] : undefined,
-  enabled: (c) => !!c.sequence,
+  enabled: (c) => c.diagram !== 'class',
   run: (c) => c.app.newParticipant(kind),
 }));
 

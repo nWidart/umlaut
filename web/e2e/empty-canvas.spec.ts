@@ -12,16 +12,18 @@ async function openText(page: Page, source: string) {
   await expect.poll(() => page.evaluate(() => window.__umlaut.model()?.elements.length)).toBe(0);
 }
 
-test('an empty diagram shows the start prompt', async ({ page }) => {
-  await openText(page, EMPTY);
-  await expect(overlay(page)).toBeVisible();
-  await expect(overlay(page).getByRole('heading')).toHaveText('Start your diagram');
-  await expect(overlay(page).locator('kbd')).toHaveText(['C', 'I', 'E', /^(⌘K|Ctrl\+K)$/]);
-  await expect(overlay(page).locator('.empty-canvas-hint')).toContainText('Double-click anywhere to place a class · press C, I, E or ');
+test('an empty diagram shows the start prompt: of no known type, with the first elements of both types; of a class diagram, with classes', async ({ page }) => {
+  // A file the library keeps no type for (an import, an older diagram) offers both.
+  await openSample(page, EMPTY);
+  const group = (name: string) => overlay(page).getByRole('group', { name });
+  await expect(group('Class diagram').getByRole('button')).toHaveText(['Class', 'Interface', 'Package']);
+  await expect(group('Sequence diagram').getByRole('button')).toHaveText(['Participant', 'Actor']);
+  await expect(overlay(page).locator('kbd')).toHaveText(['C', 'I', 'E', 'P', 'A', /^(⌘K|Ctrl\+K)$/]);
+  await expect(overlay(page).locator('.empty-canvas-hint')).toContainText('The first class or participant decides the diagram type · press C, I, E, P, A or ');
   // It clears the dock and the viewport pill at any width.
   for (const width of [1400, 700]) {
     await page.setViewportSize({ width, height: 800 });
-    const o = (await overlay(page).locator('.empty-canvas-buttons').boundingBox())!;
+    const o = (await overlay(page).locator('.empty-canvas-tracks').boundingBox())!;
     const hint = (await overlay(page).locator('.empty-canvas-hint').boundingBox())!;
     for (const other of ['Create', 'View']) {
       const b = (await page.getByRole('toolbar', { name: other }).boundingBox())!;
@@ -31,6 +33,45 @@ test('an empty diagram shows the start prompt', async ({ page }) => {
       }
     }
   }
+
+  // Once a class diagram, emptied, it offers classes only.
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass A\n@enduml\n'));
+  await expect(overlay(page)).toHaveCount(0);
+  await page.evaluate((s) => window.__umlaut.setText(s), EMPTY);
+  await expect(overlay(page).getByRole('heading')).toHaveText('Start your diagram');
+  await expect(overlay(page).getByRole('group')).toHaveCount(0);
+  await expect(overlay(page).getByRole('button')).toHaveText(['Class', 'Interface', 'Package']);
+  await expect(overlay(page).locator('kbd')).toHaveText(['C', 'I', 'E', /^(⌘K|Ctrl\+K)$/]);
+  await expect(overlay(page).locator('.empty-canvas-hint')).toContainText('Double-click anywhere to place a class · press C, I, E or ');
+});
+
+/** Reloads once the text is saved (a frame after a change, the toolbar says it is saving). */
+async function reload(page: Page) {
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  await expect(page.locator('.doc-save')).toHaveText('Saved');
+  await page.reload();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+}
+
+test('on a file of no known type, the first participant makes a sequence diagram, which it stays once undone and after a reload, until its text makes a class diagram', async ({ page }) => {
+  await openSample(page, EMPTY);
+  await overlay(page).getByRole('group', { name: 'Sequence diagram' }).getByRole('button', { name: 'Participant' }).click();
+  await nameNew(page, 'Alice');
+  await expect(page.locator('.seq-canvas [data-participant] text')).toHaveText(['Alice']);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(() => page.evaluate(() => window.__umlaut.getText())).toBe(EMPTY);
+  for (const again of [false, true]) {
+    if (again) await reload(page);
+    await expect(page.locator('.seq-canvas')).toBeVisible();
+    await expect(overlay(page).getByRole('button')).toHaveText(['Participant', 'Actor']);
+  }
+
+  // The text decides over the kept type, which follows it.
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass A\n@enduml\n'));
+  await expect(page.locator('.seq-canvas')).toHaveCount(0);
+  await page.evaluate((s) => window.__umlaut.setText(s), EMPTY);
+  await reload(page);
+  await expect(overlay(page).getByRole('button')).toHaveText(['Class', 'Interface', 'Package']);
 });
 
 for (const [name, keyword] of [['Class', 'class'], ['Interface', 'interface'], ['Package', 'package']]) {

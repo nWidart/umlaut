@@ -2,7 +2,7 @@
 // with a fresh browser, whose library holds only the example diagrams.
 import type { Page } from '@playwright/test';
 import { BLANK, TEMPLATES } from '../src/library';
-import { center, expect, openSample, source, test } from './helpers';
+import { center, expect, openSample, source, starters, test } from './helpers';
 
 const cards = (page: Page) => page.locator('.card-name');
 const EXAMPLES = ['Vertical farm', 'Visitor pattern', 'State pattern', 'Decorator pattern'];
@@ -201,7 +201,7 @@ test('rename, move and delete', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'This folder is empty' })).toBeVisible();
 });
 
-test('a new diagram starts from a template of the chosen diagram type, class at first and then the type chosen last; a sequence template opens on the sequence canvas', async ({ page }) => {
+test('a new diagram starts from a template of the chosen diagram type, class at first and then the type chosen last; a sequence template opens on the sequence canvas, a blank one too, also after a reload', async ({ page }) => {
   await openLibrary(page);
   await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
   const type = (name: string) => page.getByRole('radiogroup', { name: 'Diagram type' }).getByRole('radio', { name });
@@ -228,7 +228,7 @@ test('a new diagram starts from a template of the chosen diagram type, class at 
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await expect(page.getByText('No problems')).toBeVisible();
 
-  // Every template's text makes the diagram type it is listed under; the blank one makes none.
+  // Every template's text makes the diagram type it is listed under; the blank ones make none.
   const texts = TEMPLATES.map((t) => t.text);
   expect(await page.evaluate((all) => all.map((t) => window.__umlaut.detect(t)), texts))
     .toEqual(TEMPLATES.map((t) => (t.text === BLANK ? null : t.diagram)));
@@ -238,9 +238,24 @@ test('a new diagram starts from a template of the chosen diagram type, class at 
   await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
   await type('Class diagram').press('ArrowRight');
   await expect(type('Sequence diagram')).toBeChecked();
-  await expect(templates.locator('.template-name')).toHaveText(['Starter', 'Request and reply', 'Login with alt']);
-  await expect(page.getByRole('radio', { name: /^Starter/ })).toBeChecked();
-  await expect(templates.locator('.template', { hasText: 'Starter' }).locator('[data-participant] text')).toHaveText(['Alice', 'Bob']);
+  await expect(templates.locator('.template-name')).toHaveText(['Blank', 'Request and reply', 'Login with alt']);
+  await expect(page.getByRole('radio', { name: /^Blank/ })).toBeChecked();
+  // A blank sequence diagram is one: its text decides no type, the library keeps it, through a reload.
+  await page.getByRole('textbox', { name: 'Name' }).fill('Flow');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  for (const reload of [false, true]) {
+    if (reload) {
+      await page.reload();
+      await page.waitForFunction(() => window.__umlaut?.ready());
+    }
+    await expect.poll(() => source(page)).toBe(BLANK);
+    await expect(page.locator('.seq-canvas')).toBeVisible();
+    await expect(starters(page).getByRole('button')).toHaveText(['Participant', 'Actor']);
+  }
+
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
   await page.getByRole('textbox', { name: 'Name' }).fill('Checkout');
   await page.getByRole('radio', { name: /^Request and reply/ }).check();
   await page.getByRole('button', { name: 'Create' }).click();
@@ -253,7 +268,7 @@ test('a new diagram starts from a template of the chosen diagram type, class at 
   await page.getByRole('button', { name: 'Library' }).click();
   await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
   await expect(type('Sequence diagram')).toBeChecked();
-  await expect(page.getByRole('radio', { name: /^Starter/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^Blank/ })).toBeChecked();
 });
 
 test('the Import button copies a PlantUML file into the library with LF line endings and opens it', async ({ page }) => {

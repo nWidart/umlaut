@@ -13,6 +13,10 @@ export interface LibraryEntry {
   text: string | null;
   /** Diagrams with versions only: how many, and the newest one's tag. */
   versions?: { count: number; latest: string };
+  /** Diagrams in the browser only (the desktop app keeps it in its library config): the type
+   *  the diagram was last shown as, which a text that decides no type (an empty one) opens as.
+   *  Never written into the text. */
+  diagram?: DiagramKind;
 }
 
 /** A released version of a diagram: a snapshot of its text, which never changes, and details
@@ -67,8 +71,9 @@ export interface Listing {
 export interface Library {
   list(): Promise<Listing>;
   createFolder(path: string): Promise<void>;
-  /** Creates a diagram holding `text`, named after `name` (numbered if taken); returns its path. */
-  createDiagram(folder: string, name: string, text: string): Promise<string>;
+  /** Creates a diagram holding `text`, named after `name` (numbered if taken); returns its path.
+   *  `diagram`: the type a text that decides none (a blank one) opens as. */
+  createDiagram(folder: string, name: string, text: string, diagram?: DiagramKind): Promise<string>;
   /** Renames or moves; never replaces an existing entry. */
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
@@ -170,22 +175,9 @@ Order --> OrderStatus
 @enduml
 `,
   },
-  // A sequence diagram cannot start blank: an empty text has no type. These are written as the
-  // canvas writes: declared participants, `++`/`--` for bars, replies as explicit arrows.
-  {
-    diagram: 'sequence',
-    name: 'Starter',
-    description: 'Two participants and one message',
-    text: `@startuml
-
-participant Alice
-participant Bob
-
-Alice -> Bob : Hello
-
-@enduml
-`,
-  },
+  // Written as the canvas writes: declared participants, `++`/`--` for bars, replies as explicit
+  // arrows. A blank text decides no type: the library keeps the type it was created as.
+  { diagram: 'sequence', name: 'Blank', description: 'An empty diagram', text: BLANK },
   {
     diagram: 'sequence',
     name: 'Request and reply',
