@@ -1,0 +1,51 @@
+@startuml
+' A shop checkout: every kind of participant, a box, numbering, bars, groups and notes.
+title Checkout
+autonumber
+
+actor Customer
+boundary "Web shop" as Shop
+box "Order service" #LightBlue
+  control Checkout
+  entity Order
+  database Orders as "Order store"
+end box
+queue Events
+collections Workers
+participant Courier order 10
+
+Customer -> Shop ++ : Place order
+Shop -> Checkout ++ : submit(cart)
+note right: Validates the cart first
+
+Checkout -> Order ** : new
+Checkout -> Orders ++ : save(order)
+return saved
+
+alt payment accepted
+  Checkout ->> Events : OrderPlaced
+  loop for each parcel
+    Events -> Workers : pack
+    Workers --> Events : packed
+  end
+else payment declined
+  Checkout -> Order !! : discard
+  Checkout --> Shop : declined
+end
+
+Checkout --> Shop -- : confirmation
+Shop --> Customer -- : Thank you
+
+== Delivery ==
+
+ref over Workers, Courier : Hand over parcels
+...two days later...
+Courier ->] : deliver
+[<- Courier : signature
+note over Customer, Shop
+  The customer can track
+  the parcel in the shop.
+end note
+|||
+Customer <- Shop : Delivered
+@enduml

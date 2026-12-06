@@ -1,0 +1,43 @@
+@startuml
+' Activation bars from statements and from shortcuts, nested bars, return, create and destroy.
+participant User
+participant Api
+participant Db
+participant Cache
+
+User -> Api : request
+activate Api
+Api -> Db : query
+activate Db #gold
+Db -> Db : plan
+activate Db
+Db --> Db : done
+deactivate Db
+Db --> Api : rows
+deactivate Db
+Api --> User : response
+deactivate Api
+
+User -> Api ++ : again
+Api -> Cache --++ : hand over
+return cached
+
+User -> Api ++ : third
+Api -> Db ++ : load
+return loaded
+return finished
+
+autoactivate on
+User -> Api : automatic
+Api -> Db : nested
+return from Db
+return from Api
+autoactivate off
+
+create Cache2
+Api -> Cache2 : new
+Api -> Cache2 : warm up
+destroy Cache2
+User -> Api : last
+activate User
+@enduml

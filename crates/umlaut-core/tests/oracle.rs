@@ -1,9 +1,10 @@
 //! Differential test against the reference PlantUML jar (`.tools/plantuml.jar`).
 //!
-//! PlantUML's SVG output carries `data-qualified-name` on entities and `data-entity-1/2` on
-//! links. The test compares those with our model for every fixture, and for fixtures after
-//! applying `add_relation` edits. Skipped (with a message) when java or the jar is missing,
-//! unless `UMLAUT_REQUIRE_ORACLE` is set (CI sets it, so there a missing oracle fails).
+//! PlantUML's SVG output carries the diagram type on its root, `data-qualified-name` on entities
+//! and `data-entity-1/2` on links and messages. The test compares those with our model for every
+//! fixture, and for fixtures after applying `add_relation` edits. Skipped (with a message) when
+//! java or the jar is missing, unless `UMLAUT_REQUIRE_ORACLE` is set (CI sets it, so there a
+//! missing oracle fails).
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -11,7 +12,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use umlaut_core::model::ElementKind;
-use umlaut_core::{RelationKind, analyze, apply};
+use umlaut_core::sequence::{End, Item};
+use umlaut_core::{Diagram, RelationKind, analyze, apply, read};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
@@ -123,16 +125,42 @@ fn ours(src: &str) -> (Vec<String>, Vec<(String, String)>) {
     (names, links)
 }
 
-fn check(label: &str, src: &str) -> bool {
+/// PlantUML's drawing of `src`, or `None` when the oracle is not available (which fails where
+/// it is required).
+fn rendered(label: &str, src: &str) -> Option<String> {
     let Some(svg) = render_svg(src) else {
         // CI sets this so a missing jar or java fails instead of skipping silently.
         assert!(
             std::env::var_os("UMLAUT_REQUIRE_ORACLE").is_none(),
             "UMLAUT_REQUIRE_ORACLE is set but .tools/plantuml.jar or java is not available"
         );
-        return false;
+        return None;
     };
     assert!(svg.contains("<svg"), "{label}: PlantUML produced no SVG");
+    Some(svg)
+}
+
+/// Whether PlantUML read the text it drew as `svg` as a sequence diagram.
+fn drawn_as_sequence(svg: &str) -> bool {
+    let root = svg.find("<svg").map_or("", |at| &svg[at..]);
+    attr(
+        &root[..root.find('>').unwrap_or(root.len())],
+        "data-diagram-type",
+    ) == Some("SEQUENCE")
+}
+
+fn read_as_sequence(src: &str) -> bool {
+    matches!(read(src), Diagram::Sequence(_))
+}
+
+fn check(label: &str, src: &str) -> bool {
+    let Some(svg) = rendered(label, src) else {
+        return false;
+    };
+    assert!(
+        !drawn_as_sequence(&svg) && !read_as_sequence(src),
+        "{label}: a class diagram for PlantUML and for us"
+    );
     let (o, u) = (oracle(&svg), ours(src));
     assert_eq!(
         u.0, o.0,
@@ -161,6 +189,186 @@ fn fixtures_match_plantuml() {
     }
     if !ran {
         eprintln!("skipped: .tools/plantuml.jar or java not available");
+    }
+}
+
+/// A sequence diagram's participants in display order and its messages as (0-based line, sender,
+/// receiver, drawn texts: the number, then the label's lines).
+type Sequence = (Vec<String>, Vec<(usize, String, String, Vec<String>)>);
+
+fn oracle_sequence(svg: &str) -> Sequence {
+    // Each `<g ...>` up to its `</g>` (from the space on, as `attr` wants), and its opening tag.
+    let groups: Vec<&str> = svg
+        .split("<g")
+        .skip(1)
+        .filter(|g| g.starts_with(' '))
+        .map(|g| &g[..g.find("</g>").unwrap_or(g.len())])
+        .collect();
+    let head = |g: &str| g[..g.find('>').unwrap_or(g.len())].to_string();
+    let lifelines: Vec<String> = groups
+        .iter()
+        .map(|g| head(g))
+        .filter(|t| attr(t, "class") == Some("participant-lifeline"))
+        .collect();
+    let name = |uid: &str| {
+        let of = lifelines
+            .iter()
+            .find(|t| attr(t, "data-entity-uid") == Some(uid));
+        of.and_then(|t| attr(t, "data-qualified-name"))
+            .unwrap_or(uid)
+            .to_string()
+    };
+    let participants = lifelines
+        .iter()
+        .filter_map(|t| attr(t, "data-qualified-name").map(str::to_string))
+        .collect();
+    let messages = groups
+        .iter()
+        .filter(|g| attr(&head(g), "class") == Some("message"))
+        .map(|g| {
+            let t = head(g);
+            let texts = g
+                .split("<text ")
+                .skip(1)
+                .filter_map(|x| Some(x[x.find('>')? + 1..x.find("</text>")?].to_string()))
+                .filter(|x| !x.replace('\u{a0}', " ").trim().is_empty())
+                .collect();
+            (
+                attr(&t, "data-source-line").unwrap().parse().unwrap(),
+                name(attr(&t, "data-entity-1").unwrap()),
+                name(attr(&t, "data-entity-2").unwrap()),
+                texts,
+            )
+        })
+        .collect();
+    (participants, messages)
+}
+
+fn our_sequence(src: &str) -> Sequence {
+    let Diagram::Sequence(m) = read(src) else {
+        panic!("not read as a sequence diagram");
+    };
+    fn messages(src: &str, items: &[Item], out: &mut Vec<(usize, String, String, Vec<String>)>) {
+        for item in items {
+            match item {
+                Item::Message(m) => {
+                    // A message from or to the diagram's edge has its participant at both ends.
+                    let id = |end: &End, other: &End| end.id().or(other.id()).unwrap().to_string();
+                    let label = m.label.as_deref().unwrap_or_default();
+                    let texts = m
+                        .number
+                        .iter()
+                        .map(String::as_str)
+                        .chain(label.split("\\n"));
+                    out.push((
+                        src[..m.range.start as usize].matches('\n').count(),
+                        id(&m.from, &m.to),
+                        id(&m.to, &m.from),
+                        texts
+                            .filter(|t| !t.trim().is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                    ));
+                }
+                Item::Group(g) => g.sections.iter().for_each(|s| messages(src, &s.items, out)),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    messages(src, &m.items, &mut out);
+    (m.participants.into_iter().map(|p| p.id).collect(), out)
+}
+
+#[test]
+fn sequence_fixtures_match_plantuml() {
+    for entry in std::fs::read_dir(Path::new(ROOT).join("fixtures/sequence")).unwrap() {
+        let path = entry.unwrap().path();
+        let label = path.display().to_string();
+        let src = std::fs::read_to_string(&path).unwrap();
+        let Some(svg) = rendered(&label, &src) else {
+            eprintln!("skipped: .tools/plantuml.jar or java not available");
+            return;
+        };
+        assert!(
+            drawn_as_sequence(&svg),
+            "{label}: a sequence diagram for PlantUML"
+        );
+        let (o, u) = (oracle_sequence(&svg), our_sequence(&src));
+        assert!(
+            !o.1.is_empty(),
+            "{label}: no message found in PlantUML's drawing"
+        );
+        assert_eq!(
+            u.0, o.0,
+            "{label}: participants differ (left = ours, right = PlantUML)"
+        );
+        assert_eq!(
+            u.1, o.1,
+            "{label}: messages differ (left = ours, right = PlantUML)"
+        );
+    }
+}
+
+/// The diagram type is PlantUML's choice: each text is read as a sequence diagram exactly when
+/// PlantUML draws it as one.
+#[test]
+fn diagram_type_matches_plantuml() {
+    let cases = [
+        // A message is enough, also where a class diagram would read the line as a relation.
+        "A -> B",
+        "A --> B",
+        "A --> B : uses",
+        "A <-- B",
+        "A <-> B",
+        "A x-- B",
+        "A -->o B",
+        "A -[#red]> B",
+        "[-> A",
+        "participant A",
+        "actor A",
+        "entity Order\nOrder --> Stock",
+        "title Checkout\nA -> B",
+        "A -> B\nnote left: on the message",
+        "A -> B\nnote left of A\nA -- B\nend note",
+        "A -> B\nskinparam sequence {\nArrowColor red\n}",
+        "A -> B\nhide circle",
+        // One line that needs the class grammar makes a class diagram.
+        "class A",
+        "A -> B\nclass C",
+        "entity Order {\n}",
+        "interface A",
+        "A <|-- B",
+        "A *-- B",
+        "A o-- B",
+        "A --o B",
+        "A -- B",
+        "A .. B",
+        "A ..> B",
+        "A -> B\nB --> A\nA ..> B",
+        "A --|> B",
+        "A -left-> B",
+        "A \"1\" --> \"*\" B",
+        "A -> B\npackage shop {\n}",
+        "A -> B\nnote top of A: on top",
+        "note \"floating\" as N",
+        "A -> B\nleft to right direction",
+        "A -> B\ntogether {\n}",
+        // Nothing decides: PlantUML falls back to a class diagram, and so do we.
+        "title Checkout",
+        "skinparam shadowing false",
+    ];
+    for case in cases {
+        let src = format!("@startuml\n{case}\n@enduml\n");
+        let Some(svg) = rendered(case, &src) else {
+            eprintln!("skipped: .tools/plantuml.jar or java not available");
+            return;
+        };
+        assert_eq!(
+            read_as_sequence(&src),
+            drawn_as_sequence(&svg),
+            "`{case}`: read as a sequence diagram (left = by us, right = by PlantUML)"
+        );
     }
 }
 

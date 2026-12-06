@@ -1,0 +1,65 @@
+@startuml
+' Notes in every place and shape, nested groups of every kind, references, blocks of settings.
+title
+  Notes and groups
+end title
+skinparam sequence {
+  ArrowColor DeepSkyBlue
+}
+hide footbox
+legend right
+  Not drawn on the canvas
+end legend
+
+participant Alice
+participant Bob
+participant Carol
+
+note left of Alice : left of Alice
+note right of Carol #aqua : right of Carol
+note over Bob : over Bob
+/ note over Carol : aligned with it
+hnote over Alice : idle
+rnote over Bob, Carol
+  several lines
+  over two
+endrnote
+note across : across everyone
+
+Alice -> Bob : hello
+note left : on the message
+note right
+  two notes
+  on one message
+end note
+
+alt first case
+  Alice -> Bob : one
+  opt maybe
+    Bob -> Carol : two
+    par at once
+      Carol -> Alice : three
+    else and
+      Carol -> Bob : four
+    end
+  end
+else #Pink second case
+  critical must not fail
+    Alice -> Carol : five
+  end
+  break stop here
+    Carol --> Alice : six
+  end
+else
+  group My own label [second label]
+    Alice -> Alice : seven
+  end
+end
+
+ref over Alice
+  several lines
+  of reference
+end ref
+loop 3 times
+end
+@enduml

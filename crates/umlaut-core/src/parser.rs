@@ -29,12 +29,7 @@ pub struct ParseError {
 }
 
 pub fn parse(src: &str) -> Parse {
-    let mut p = Parser {
-        src,
-        pos: 0,
-        b: GreenNodeBuilder::new(),
-        errors: Vec::new(),
-    };
+    let mut p = Parser::new(src);
     p.b.start_node(ROOT.into());
     p.items(false);
     p.b.finish_node();
@@ -44,7 +39,7 @@ pub fn parse(src: &str) -> Parse {
     }
 }
 
-const CLASS_KEYWORDS: &[&str] = &[
+pub(crate) const CLASS_KEYWORDS: &[&str] = &[
     "abstract",
     "class",
     "interface",
@@ -68,44 +63,55 @@ const DIRECTIONS: &[&str] = &[
     "left", "right", "down", "up", "le", "ri", "do", "l", "r", "u", "d",
 ];
 
-struct Parser<'a> {
-    src: &'a str,
-    pos: usize,
-    b: GreenNodeBuilder<'static>,
-    errors: Vec<ParseError>,
+/// Token-level state and helpers, shared by the class grammar below and the sequence grammar
+/// (sequence/parser.rs).
+pub(crate) struct Parser<'a> {
+    pub(crate) src: &'a str,
+    pub(crate) pos: usize,
+    pub(crate) b: GreenNodeBuilder<'static>,
+    pub(crate) errors: Vec<ParseError>,
 }
 
-impl Parser<'_> {
-    fn rest(&self) -> &str {
+impl<'a> Parser<'a> {
+    pub(crate) fn new(src: &'a str) -> Self {
+        Parser {
+            src,
+            pos: 0,
+            b: GreenNodeBuilder::new(),
+            errors: Vec::new(),
+        }
+    }
+
+    fn rest(&self) -> &'a str {
         &self.src[self.pos..]
     }
 
-    fn at_eof(&self) -> bool {
+    pub(crate) fn at_eof(&self) -> bool {
         self.pos >= self.src.len()
     }
 
-    fn at_newline(&self) -> bool {
+    pub(crate) fn at_newline(&self) -> bool {
         self.rest().starts_with('\n') || self.rest().starts_with("\r\n")
     }
 
-    fn line_end(&self) -> usize {
+    pub(crate) fn line_end(&self) -> usize {
         line_end(self.src, self.pos)
     }
 
-    fn tok_to(&mut self, kind: SyntaxKind, end: usize) {
+    pub(crate) fn tok_to(&mut self, kind: SyntaxKind, end: usize) {
         debug_assert!(end > self.pos, "empty token {kind:?}");
         self.b.token(kind.into(), &self.src[self.pos..end]);
         self.pos = end;
     }
 
-    fn ws(&mut self) {
+    pub(crate) fn ws(&mut self) {
         let end = skip_ws(self.src, self.pos, self.src.len());
         if end > self.pos {
             self.tok_to(WHITESPACE, end);
         }
     }
 
-    fn newline(&mut self) -> bool {
+    pub(crate) fn newline(&mut self) -> bool {
         let len = if self.rest().starts_with("\r\n") {
             2
         } else if self.rest().starts_with('\n') {
@@ -118,7 +124,7 @@ impl Parser<'_> {
     }
 
     /// Rest of the line as one token of `kind`, trailing blanks as whitespace.
-    fn text_to_eol(&mut self, kind: SyntaxKind) {
+    pub(crate) fn text_to_eol(&mut self, kind: SyntaxKind) {
         let eol = self.line_end();
         let end = self.pos + self.src[self.pos..eol].trim_end_matches([' ', '\t']).len();
         if end > self.pos {
@@ -135,19 +141,23 @@ impl Parser<'_> {
         });
     }
 
-    fn error_rest(&mut self, message: &str) {
+    /// The rest of the line as an `ERROR` node, with `message`.
+    pub(crate) fn error_rest(&mut self, message: &str) {
         let start = self.pos;
         self.b.start_node(ERROR.into());
         self.text_to_eol(TEXT);
         self.b.finish_node();
-        let range = TextRange::new((start as u32).into(), (self.pos as u32).into());
+        self.error_at(start..self.pos, message);
+    }
+
+    pub(crate) fn error_at(&mut self, at: std::ops::Range<usize>, message: impl Into<String>) {
         self.errors.push(ParseError {
             message: message.into(),
-            range,
+            range: byte_range(at.start, at.end),
         });
     }
 
-    fn leading_word(&self) -> &str {
+    fn leading_word(&self) -> &'a str {
         let rest = self.rest();
         let len = rest
             .find(|c: char| !c.is_ascii_alphabetic())
@@ -156,11 +166,11 @@ impl Parser<'_> {
     }
 
     /// True when the leading word is `word` followed by a blank.
-    fn at_keyword(&self, word: &str) -> bool {
+    pub(crate) fn at_keyword(&self, word: &str) -> bool {
         self.leading_word() == word && self.rest()[word.len()..].starts_with([' ', '\t'])
     }
 
-    fn keyword(&mut self) {
+    pub(crate) fn keyword(&mut self) {
         let len = self.leading_word().len();
         self.tok_to(WORD, self.pos + len);
     }
@@ -199,7 +209,7 @@ impl Parser<'_> {
         }
     }
 
-    fn block_comment(&mut self) {
+    pub(crate) fn block_comment(&mut self) {
         match self.src[self.pos + 2..].find("'/") {
             Some(i) => self.tok_to(BLOCK_COMMENT, self.pos + 2 + i + 2),
             None => {
@@ -222,7 +232,7 @@ impl Parser<'_> {
         }
     }
 
-    fn class_follows(&self, kw_len: usize) -> bool {
+    pub(crate) fn class_follows(&self, kw_len: usize) -> bool {
         let after = self.pos + kw_len;
         let j = skip_ws(self.src, after, self.src.len());
         j > after && self.src[j..].starts_with(|c: char| is_word_char(c) || c == '"')
@@ -355,7 +365,7 @@ impl Parser<'_> {
             .filter(|&k| k > 0 && line[k + 1..].trim().is_empty())
         {
             let text_end = self.pos + line[..close].trim_end_matches([' ', '\t']).len();
-            let range = TextRange::new((self.pos as u32).into(), (text_end as u32).into());
+            let range = byte_range(self.pos, text_end);
             let message =
                 "PlantUML rejects members on the `{` line; put each member on its own line";
             self.errors.push(ParseError {
@@ -451,18 +461,23 @@ impl Parser<'_> {
 
     /// Multi-line note body up to and including `end note`.
     fn note_lines(&mut self) {
+        self.lines_until(
+            |line| line.eq_ignore_ascii_case("end note") || line.eq_ignore_ascii_case("endnote"),
+            "missing `end note`",
+        );
+    }
+
+    /// The rest of this line and the lines after it as text, up to and including the first
+    /// line `is_end` accepts (given trimmed), which becomes a `WORD`.
+    pub(crate) fn lines_until(&mut self, is_end: impl Fn(&str) -> bool, missing: &str) {
         loop {
             self.ws();
             if self.at_eof() {
-                self.error_here("missing `end note`");
+                self.error_here(missing);
                 return;
             }
             if self.newline() {
-                let line = &self.src[self.pos..self.line_end()];
-                let trimmed = line.trim();
-                if trimmed.eq_ignore_ascii_case("end note")
-                    || trimmed.eq_ignore_ascii_case("endnote")
-                {
+                if is_end(self.src[self.pos..self.line_end()].trim()) {
                     self.ws();
                     self.text_to_eol(WORD);
                     return;
@@ -526,7 +541,7 @@ impl Parser<'_> {
     }
 }
 
-struct RelationShape {
+pub(crate) struct RelationShape {
     left: (usize, SyntaxKind),
     left_card: Option<usize>,
     arrow_end: usize,
@@ -535,7 +550,7 @@ struct RelationShape {
     label: bool,
 }
 
-fn scan_relation(s: &str, i: usize, eol: usize) -> Option<RelationShape> {
+pub(crate) fn scan_relation(s: &str, i: usize, eol: usize) -> Option<RelationShape> {
     let left = scan_name(s, i, eol)?;
     let mut j = skip_ws(s, left.0, eol);
     let left_card = match scan_string(s, j, eol) {
@@ -568,6 +583,10 @@ fn scan_relation(s: &str, i: usize, eol: usize) -> Option<RelationShape> {
     })
 }
 
+pub(crate) fn byte_range(start: usize, end: usize) -> TextRange {
+    TextRange::new((start as u32).into(), (end as u32).into())
+}
+
 pub(crate) fn line_end(s: &str, i: usize) -> usize {
     match s[i..].find('\n') {
         Some(n) if n > 0 && s.as_bytes()[i + n - 1] == b'\r' => i + n - 1,
@@ -576,7 +595,7 @@ pub(crate) fn line_end(s: &str, i: usize) -> usize {
     }
 }
 
-fn skip_ws(s: &str, i: usize, eol: usize) -> usize {
+pub(crate) fn skip_ws(s: &str, i: usize, eol: usize) -> usize {
     i + s[i..eol].len() - s[i..eol].trim_start_matches([' ', '\t']).len()
 }
 
@@ -600,7 +619,7 @@ fn scan_word(s: &str, i: usize, eol: usize) -> Option<usize> {
     (end > 0).then_some(i + end)
 }
 
-fn scan_string(s: &str, i: usize, eol: usize) -> Option<usize> {
+pub(crate) fn scan_string(s: &str, i: usize, eol: usize) -> Option<usize> {
     let text = &s[i..eol];
     if !text.starts_with('"') {
         return None;
@@ -614,7 +633,7 @@ fn scan_name(s: &str, i: usize, eol: usize) -> Option<(usize, SyntaxKind)> {
         .or_else(|| scan_word(s, i, eol).map(|e| (e, WORD)))
 }
 
-fn scan_stereotype(s: &str, i: usize, eol: usize) -> Option<usize> {
+pub(crate) fn scan_stereotype(s: &str, i: usize, eol: usize) -> Option<usize> {
     let text = &s[i..eol];
     if !text.starts_with("<<") {
         return None;

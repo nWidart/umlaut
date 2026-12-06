@@ -1,0 +1,36 @@
+@startuml
+' Message numbers: start, step, format, stop and resume, levels.
+participant A
+participant B
+A -> B : unnumbered
+autonumber
+A -> B : one
+B --> A : two
+autonumber 10 5
+A -> B : ten
+A -> B : fifteen
+autonumber stop
+A -> B : stopped
+autonumber resume
+A -> B : twenty
+autonumber "<b>[000]"
+A -> B : formatted
+autonumber 40 10 "<b>Step 0"
+A -> B : formatted with a start
+autonumber stop
+A -> B : stopped again
+autonumber resume 2
+A -> B : resumed with a step
+A -> B : next
+autonumber 1.1.1
+A -> B : levels
+A -> B : last level counts
+autonumber inc A
+A -> B : first level
+autonumber inc B
+A -> B : second level
+autonumber 7
+A -> B : first line\nsecond line
+A -> B
+return
+@enduml
