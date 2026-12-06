@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::model::{
-    self, End, Item, Message, Participant, ParticipantKind, SequenceModel, StatementRef, naming,
-    order_tokens,
+    self, End, Item, Message, Note, Participant, ParticipantKind, SequenceModel, StatementRef,
+    naming, order_tokens,
 };
 use super::parser::{self, is_name_char};
 use crate::diagram::DiagramKind;
@@ -290,12 +290,19 @@ pub(super) fn message_entry(m: &Message, rename: &dyn Fn(&str) -> String) -> Str
     let drawn = (m.head, m.tail, m.dashed, &m.color, m.reversed);
     let activates = m.activate && m.autoactivated.is_none();
     let does = (activates, m.deactivate, m.create, m.destroy);
-    let (from, to, notes) = (end(&m.from), end(&m.to), m.notes.len());
+    let (from, to) = (end(&m.from), end(&m.to));
+    let notes: Vec<_> = m.notes.iter().map(|n| note_entry(n, "")).collect();
     let kind = if m.is_return { "return" } else { "message" };
     format!(
-        "{kind} {from}>{to} {:?} {notes} {drawn:?} {does:?}",
+        "{kind} {from}>{to} {:?} {notes:?} {drawn:?} {does:?}",
         m.label
     )
+}
+
+/// A note's line in the outline, `over` naming the participants it is beside or over.
+pub(super) fn note_entry(n: &Note, over: &str) -> String {
+    let drawn = (n.placement, n.shape, &n.color, n.aligned);
+    format!("note {over} {drawn:?} {:?}", n.text)
 }
 
 /// A divider's or a delay's line in the outline.
@@ -333,7 +340,7 @@ pub(super) fn shape(
                     }
                 }
                 Item::Note(n) if !only_dropped(&n.over) => {
-                    push(format!("note {} {}", names(&n.over), n.text));
+                    push(note_entry(n, &names(&n.over)));
                 }
                 Item::Ref { over, text, .. } if !only_dropped(over) => {
                     push(format!("ref {} {text}", names(over)));
@@ -1040,16 +1047,21 @@ pub fn declare_participant(src: &str, id: &str) -> Result<Vec<TextEdit>, EditErr
     ctx.settled(edits, id, &ctx.all(), |p| p.declared, &refused)
 }
 
+/// The colour `color` names (`LightBlue`, `#99FF99`), as written after a `#`; None when blank.
+pub(super) fn color_of(color: &str) -> Result<Option<String>, EditError> {
+    let name = color.trim().trim_start_matches('#');
+    if !name.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return err("a colour is a name or a hex code, like `LightBlue` or `99FF99`");
+    }
+    Ok((!name.is_empty()).then(|| format!("#{name}")))
+}
+
 /// Sets a participant's colour (`LightBlue`, `#99FF99`) in its declaration, replacing only the
 /// colour that is there; an empty `color` removes it. One that only messages name is declared.
 pub fn set_participant_color(src: &str, id: &str, color: &str) -> Result<Vec<TextEdit>, EditError> {
     let ctx = read(src)?;
     let p = ctx.participant(id)?;
-    let name = color.trim().trim_start_matches('#');
-    if !name.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return err("a colour is a name or a hex code, like `LightBlue` or `99FF99`");
-    }
-    let color = (!name.is_empty()).then(|| format!("#{name}"));
+    let color = color_of(color)?;
     let heads = ctx.heads(id);
     let colors = heads.iter().filter_map(|h| h.color.as_ref());
     let written: Vec<_> = colors.map(|t| (ctx.part(t, t), t)).collect();

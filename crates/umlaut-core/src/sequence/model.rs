@@ -166,7 +166,7 @@ pub struct Message {
     pub notes: Vec<Note>,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Placement {
     Left,
@@ -175,7 +175,7 @@ pub enum Placement {
     Across,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteShape {
     Note,
@@ -418,6 +418,25 @@ impl SequenceModel {
             })
         }
         find(&self.items, r)
+    }
+
+    /// The note that starts at `at`: a statement of the body, or a note on a message (then with
+    /// that message).
+    pub fn note_at(&self, at: u32) -> Option<(&Note, Option<&Message>)> {
+        fn find(items: &[Item], at: u32) -> Option<(&Note, Option<&Message>)> {
+            items.iter().find_map(|item| match item {
+                Item::Note(n) if n.range.start == at => Some((n, None)),
+                Item::Message(m) => {
+                    let on = m.notes.iter().find(|n| n.range.start == at);
+                    on.map(|n| (n, Some(m)))
+                }
+                Item::Group(g) if g.range.start < at && at < g.range.end => {
+                    g.sections.iter().find_map(|s| find(&s.items, at))
+                }
+                _ => None,
+            })
+        }
+        find(&self.items, at)
     }
 
     /// Converts every range from UTF-8 byte offsets to UTF-16 offsets.

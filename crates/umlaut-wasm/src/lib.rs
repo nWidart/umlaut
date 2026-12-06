@@ -536,8 +536,9 @@ fn slot_arg(src: &str, slot: &str) -> Result<umlaut_core::sequence::Slot, Refusa
 }
 
 /// Writes a statement into a gap `slot` (as in `slot_arg`) of a sequence diagram's body. `spec`:
-/// JSON `{ type: 'message', from, to, head, dashed, label, activate?, deactivate? }`, `{ type: 'divider', label }` or
-/// `{ type: 'delay', label }`. Returns `{ edits, at }`.
+/// JSON `{ type: 'message', from, to, head, dashed, label, activate?, deactivate? }`,
+/// `{ type: 'divider', label }`, `{ type: 'delay', label }` or
+/// `{ type: 'note', placement, over, shape, text, color }`. Returns `{ edits, at }`.
 #[wasm_bindgen]
 pub fn add_item(src: &str, slot: &str, spec: &str) -> Result<String, Refusal> {
     let slot = slot_arg(src, slot)?;
@@ -566,6 +567,24 @@ pub fn add_reply(src: &str, message: &str, label: Option<String>) -> Result<Stri
 #[wasm_bindgen]
 pub fn set_autonumber(src: &str, on: bool) -> Result<String, Refusal> {
     edits(src, umlaut_core::sequence::set_autonumber(src, on))
+}
+
+/// Writes a note on message `message` (`spec`: JSON `{ placement: 'left' | 'right', over: [],
+/// shape, text, color }`) after the lines of its block. Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn add_message_note(src: &str, message: &str, spec: &str) -> Result<String, Refusal> {
+    let r = statement_ref(src, message)?;
+    let spec: umlaut_core::sequence::NoteSpec = serde_json::from_str(spec)?;
+    item_edit_json(src, umlaut_core::sequence::add_message_note(src, &r, &spec))
+}
+
+/// Makes note `note` say `spec` (as in `add_message_note`), rewriting only what differs.
+/// Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn update_sequence_note(src: &str, note: &str, spec: &str) -> Result<String, Refusal> {
+    let r = statement_ref(src, note)?;
+    let spec: umlaut_core::sequence::NoteSpec = serde_json::from_str(spec)?;
+    item_edit_json(src, umlaut_core::sequence::update_note(src, &r, &spec))
 }
 
 /// Deletes statement `item` with the lines that depend on it.
