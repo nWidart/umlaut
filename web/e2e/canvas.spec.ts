@@ -313,8 +313,14 @@ test('dropping a connection on empty canvas names a new element; Enter or Create
 
   // Dropped by the bottom-right corner: on screen with the error line shown and after a resize.
   await page.setViewportSize({ width: 1100, height: 700 });
-  const corner = await page.evaluate(() => {
-    const b = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
+  const corner = await page.evaluate(async () => {
+    // The source pane narrows with the window a render later, moving the canvas: wait for it.
+    const pane = document.querySelector('.react-flow__pane')!;
+    for (let left = NaN; left !== pane.getBoundingClientRect().left;) {
+      left = pane.getBoundingClientRect().left;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+    const b = pane.getBoundingClientRect();
     // Just past xyflow's auto-pan margin (40px), so the view holds still under the drag.
     for (let d = 48; d < 400; d += 8) {
       if (document.elementFromPoint(b.right - d, b.bottom - d)?.classList.contains('react-flow__pane')) return { x: b.right - d, y: b.bottom - d };
