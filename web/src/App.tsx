@@ -1115,6 +1115,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       ready: () => ready && modelRef.current !== null,
       model: () => modelRef.current,
       sequence: () => seqRef.current,
+      detect: core.detect,
       // The router itself, to time it in the page.
       computeRoutes,
     };

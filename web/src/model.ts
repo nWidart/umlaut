@@ -203,6 +203,7 @@ export interface SequenceModel {
 
 /** What the core reads a text as: the text alone decides the diagram type. */
 export type Model = ClassModel | SequenceModel;
+export type DiagramKind = Model['diagram'];
 
 // Non-overlapping, sorted, relative to the text passed in.
 export interface TextEdit {

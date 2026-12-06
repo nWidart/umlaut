@@ -39,6 +39,8 @@ interface Hook {
   /** The class model: an empty one while the text is a sequence diagram. */
   model(): ClassModel | null;
   sequence(): SequenceModel | null;
+  /** The diagram type a text asks for; null when undecided. */
+  detect(text: string): 'class' | 'sequence' | null;
   computeRoutes: typeof computeRoutes;
 }
 declare global {

@@ -1,6 +1,7 @@
 // The library in the browser (src/LibraryPage.tsx over src/browserLibrary.ts): every test starts
 // with a fresh browser, whose library holds only the example diagrams.
 import type { Page } from '@playwright/test';
+import { BLANK, TEMPLATES } from '../src/library';
 import { center, expect, openSample, source, test } from './helpers';
 
 const cards = (page: Page) => page.locator('.card-name');
@@ -200,11 +201,13 @@ test('rename, move and delete', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'This folder is empty' })).toBeVisible();
 });
 
-test('a new diagram starts from a template', async ({ page }) => {
+test('a new diagram starts from a template of the chosen diagram type, class at first and then the type chosen last; a sequence template opens on the sequence canvas', async ({ page }) => {
   await openLibrary(page);
   await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
-  const templates = page.getByRole('group', { name: 'Start from' }).getByRole('radio');
-  await expect(templates).toHaveCount(3);
+  const type = (name: string) => page.getByRole('radiogroup', { name: 'Diagram type' }).getByRole('radio', { name });
+  const templates = page.getByRole('group', { name: 'Start from' });
+  await expect(type('Class diagram')).toBeChecked();
+  await expect(templates.locator('.template-name')).toHaveText(['Blank', 'Layered service', 'Domain model']);
   await expect(page.getByRole('radio', { name: /^Blank/ })).toBeChecked();
   await page.getByRole('textbox', { name: 'Name' }).fill('Shop');
   await page.getByRole('radio', { name: /^Domain model/ }).check();
@@ -224,6 +227,33 @@ test('a new diagram starts from a template', async ({ page }) => {
   await expect(page.locator('.uml-package-tab')).toHaveText(['api', 'service', 'repository']);
   await expect(page.locator('.react-flow__edge')).toHaveCount(3);
   await expect(page.getByText('No problems')).toBeVisible();
+
+  // Every template's text makes the diagram type it is listed under; the blank one makes none.
+  const texts = TEMPLATES.map((t) => t.text);
+  expect(await page.evaluate((all) => all.map((t) => window.__umlaut.detect(t)), texts))
+    .toEqual(TEMPLATES.map((t) => (t.text === BLANK ? null : t.diagram)));
+
+  // The arrow keys switch the type; its templates replace the others, the first one chosen.
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
+  await type('Class diagram').press('ArrowRight');
+  await expect(type('Sequence diagram')).toBeChecked();
+  await expect(templates.locator('.template-name')).toHaveText(['Starter', 'Request and reply', 'Login with alt']);
+  await expect(page.getByRole('radio', { name: /^Starter/ })).toBeChecked();
+  await expect(templates.locator('.template', { hasText: 'Starter' }).locator('[data-participant] text')).toHaveText(['Alice', 'Bob']);
+  await page.getByRole('textbox', { name: 'Name' }).fill('Checkout');
+  await page.getByRole('radio', { name: /^Request and reply/ }).check();
+  await page.getByRole('button', { name: 'Create' }).click();
+  await page.waitForFunction(() => window.__umlaut?.ready());
+  await expect(page.locator('.seq-canvas [data-participant] text')).toHaveText(['User', 'API', 'Database']);
+  await expect(page.locator('.seq-canvas [data-type="message"]')).toHaveCount(4);
+  await expect(page.getByText('No problems')).toBeVisible();
+
+  // The dialog opens on the type chosen last.
+  await page.getByRole('button', { name: 'Library' }).click();
+  await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
+  await expect(type('Sequence diagram')).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^Starter/ })).toBeChecked();
 });
 
 test('the Import button copies a PlantUML file into the library with LF line endings and opens it', async ({ page }) => {

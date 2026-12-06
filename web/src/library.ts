@@ -1,6 +1,7 @@
 // The diagram library: folders and diagrams, addressed by paths relative to the library with `/`
 // between names. The desktop app keeps it in a folder on disk (desktop/src-tauri/src/library.rs);
 // the browser keeps it in IndexedDB (browserLibrary.ts). Both behave the same as seen from here.
+import type { DiagramKind } from './model';
 
 export interface LibraryEntry {
   path: string;
@@ -39,14 +40,17 @@ export const BLANK = '@startuml\n\n@enduml\n';
 
 /** What a new diagram can start from. */
 export interface Template {
+  /** The diagram type the template's text makes; the new-diagram dialog groups templates by it. */
+  diagram: DiagramKind;
   name: string;
   description: string;
   text: string;
 }
 
 export const TEMPLATES: Template[] = [
-  { name: 'Blank', description: 'An empty diagram', text: BLANK },
+  { diagram: 'class', name: 'Blank', description: 'An empty diagram', text: BLANK },
   {
+    diagram: 'class',
     name: 'Layered service',
     description: 'Controller, service and repository packages',
     text: `@startuml
@@ -80,6 +84,7 @@ DefaultOrderService --> OrderRepository
 `,
   },
   {
+    diagram: 'class',
     name: 'Domain model',
     description: 'Entities, a value object and an enum',
     text: `@startuml
@@ -118,6 +123,68 @@ Customer "1" -- "*" Order : places
 Order "1" *-- "1..*" OrderLine : contains
 OrderLine "*" --> "1" Product
 Order --> OrderStatus
+
+@enduml
+`,
+  },
+  // A sequence diagram cannot start blank: an empty text has no type. These are written as the
+  // canvas writes: declared participants, `++`/`--` for bars, replies as explicit arrows.
+  {
+    diagram: 'sequence',
+    name: 'Starter',
+    description: 'Two participants and one message',
+    text: `@startuml
+
+participant Alice
+participant Bob
+
+Alice -> Bob : Hello
+
+@enduml
+`,
+  },
+  {
+    diagram: 'sequence',
+    name: 'Request and reply',
+    description: 'A user, an API and a database, with activations',
+    text: `@startuml
+
+actor User
+participant API
+database Database
+
+User -> API ++ : GET /orders/42
+API -> Database ++ : find order 42
+Database --> API -- : order
+API --> User -- : 200 OK
+
+@enduml
+`,
+  },
+  {
+    diagram: 'sequence',
+    name: 'Login with alt',
+    description: 'A divider, a loop, a note and alternatives',
+    text: `@startuml
+
+actor User
+participant "Web app" as App
+participant "Auth service" as Auth
+
+== Sign in ==
+
+User -> App : Enter email and password
+loop up to 3 attempts
+    App -> Auth : verify(email, password)
+    note right: Compares the password hash
+    alt valid
+        Auth --> App : session token
+        App --> User : Show the dashboard
+    else invalid
+        Auth --> App : rejected
+        App --> User : Ask again
+    end
+end
 
 @enduml
 `,
