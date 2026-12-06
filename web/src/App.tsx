@@ -8,6 +8,7 @@ import { CanvasDock, SequenceDock } from './CanvasDock';
 import { ClassBar } from './ClassBar';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, DropdownMenu, type MenuState } from './ui/Menu';
+import { Tip } from './ui/Tooltip';
 import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -2246,50 +2247,62 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   return (
     <div className={narrow ? 'app narrow' : 'app'}>
       <header className="toolbar">
-        <button className="back" onClick={() => host.showLibrary()} title="Back to the library">
-          <BackIcon />
-          <span className="label">Library</span>
-        </button>
+        <Tip label="Back to the library">
+          <button className="back" onClick={() => host.showLibrary()}>
+            <BackIcon />
+            <span className="label">Library</span>
+          </button>
+        </Tip>
         <DocName host={host} locked={!!comparing} />
         <span className="toolbar-sep" />
         {narrow ? (
           <ViewTabs shown={view} onSelect={setTab} />
         ) : (
-          <button className={sourceShown ? 'on' : ''} onClick={togglePane} title={`Show or hide the source (${hintOf('view.toggleSource')})`}>
-            Source
-          </button>
+          <Tip label="Show or hide the source" hint={hintOf('view.toggleSource')}>
+            <button className={sourceShown ? 'on' : ''} onClick={togglePane}>
+              Source
+            </button>
+          </Tip>
         )}
-        <button className={inspector.mode === 'rail' || comparing ? '' : 'on'} disabled={!!comparing} onClick={inspector.toggle} title={`Show or hide the inspector (${hintOf('view.toggleInspector')})`}>
-          <span className="label">Inspector</span>
-        </button>
+        <Tip label="Show or hide the inspector" hint={hintOf('view.toggleInspector')}>
+          <button className={inspector.mode === 'rail' || comparing ? '' : 'on'} disabled={!!comparing} onClick={inspector.toggle}>
+            <span className="label">Inspector</span>
+          </button>
+        </Tip>
         <span className="toolbar-sep" />
-        <button className="icon" onClick={commands.undo} disabled={!history.undo || !!comparing} aria-label="Undo" title={`Undo (${hintOf('edit.undo')})`}><UndoIcon /></button>
-        <button className="icon" onClick={commands.redo} disabled={!history.redo || !!comparing} aria-label="Redo" title={`Redo (${hintOf('edit.redo')})`}><RedoIcon /></button>
+        <Tip label="Undo" hint={hintOf('edit.undo')}>
+          <button className="icon" onClick={commands.undo} disabled={!history.undo || !!comparing} aria-label="Undo"><UndoIcon /></button>
+        </Tip>
+        <Tip label="Redo" hint={hintOf('edit.redo')}>
+          <button className="icon" onClick={commands.redo} disabled={!history.redo || !!comparing} aria-label="Redo"><RedoIcon /></button>
+        </Tip>
         <span className="toolbar-sep" />
-        <button className="search-btn" onClick={commands.openPalette} disabled={!!comparing} title="All actions"><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
+        <Tip label="All actions">
+          <button className="search-btn" onClick={commands.openPalette} disabled={!!comparing}><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
+        </Tip>
         <span className="spacer" />
-        <button
-          className={versionsShown ? 'on' : ''}
-          aria-haspopup="dialog"
-          title="Release a version of the diagram, or go back to one"
-          onClick={() => commands.showVersions(true)}
-        >
-          Versions
-        </button>
-        <button
-          ref={compareButton}
-          className={comparing ? 'on' : ''}
-          aria-pressed={!!comparing}
-          title="Compare versions on the canvas, from a timeline"
-          onClick={() => (comparing ? endCompare() : commands.compareVersions())}
-        >
-          Compare
-        </button>
+        <Tip label="Release a version of the diagram, or go back to one">
+          <button className={versionsShown ? 'on' : ''} aria-haspopup="dialog" onClick={() => commands.showVersions(true)}>
+            Versions
+          </button>
+        </Tip>
+        <Tip label="Compare versions on the canvas, from a timeline">
+          <button
+            ref={compareButton}
+            className={comparing ? 'on' : ''}
+            aria-pressed={!!comparing}
+            onClick={() => (comparing ? endCompare() : commands.compareVersions())}
+          >
+            Compare
+          </button>
+        </Tip>
         <DropdownMenu
           trigger={
-            <button className="export-btn" disabled={!!comparing} title="Copy or download the diagram">
-              Export<Chevron open />
-            </button>
+            <Tip label="Copy or download the diagram">
+              <button className="export-btn" disabled={!!comparing}>
+                Export<Chevron open />
+              </button>
+            </Tip>
           }
           content={() => {
             const c = contextFor.current();
@@ -2298,9 +2311,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           }}
         />
         {diagnostics.length ? (
-          <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane} title="Show diagnostics">
-            {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
-          </button>
+          <Tip label="Show diagnostics">
+            <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane}>
+              {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
+            </button>
+          </Tip>
         ) : (
           <span className="muted">No problems</span>
         )}
@@ -2327,9 +2342,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
               <div className="diag-list">
                 {parseError && <div className="diag error">Parse failed: {parseError}</div>}
                 {diagnostics.map((d, i) => (
-                  <button key={i} className={`diag ${d.severity}`} onClick={() => { select(d.range); editor.current?.focus(); }} title={`Go to line ${diagLines[i]}`}>
-                    <span className="diag-line">L{diagLines[i]}</span>{d.severity}: {d.message}
-                  </button>
+                  <Tip key={i} label={`Go to line ${diagLines[i]}`}>
+                    <button className={`diag ${d.severity}`} onClick={() => { select(d.range); editor.current?.focus(); }}>
+                      <span className="diag-line">L{diagLines[i]}</span>{d.severity}: {d.message}
+                    </button>
+                  </Tip>
                 ))}
               </div>
             </details>
@@ -2447,16 +2464,13 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
               {barFor && <ClassBar el={barFor} context={context} inline={inline} />}
               {selectedIds.length > 0 && !barFor && (
                 <NodeToolbar nodeId={selectedIds} isVisible position={Position.Top} offset={8} className="selection-toolbar">
-                  <button
-                    className={focused ? 'active' : undefined}
-                    aria-pressed={!!focused}
-                    title={`${labelOf(focusAction, context)} (${hintOf(focusAction)})`}
-                    onClick={() => focusAction.run(context)}
-                  >
-                    <FocusIcon size={14} />
-                    Focus
-                    {focused && <span className="count-badge" aria-label={`${focus} step${focus === 1 ? '' : 's'}`}>{focus}</span>}
-                  </button>
+                  <Tip label={labelOf(focusAction, context)} hint={hintOf(focusAction)}>
+                    <button className={focused ? 'active' : undefined} aria-pressed={!!focused} onClick={() => focusAction.run(context)}>
+                      <FocusIcon size={14} />
+                      Focus
+                      {focused && <span className="count-badge" aria-label={`${focus} step${focus === 1 ? '' : 's'}`}>{focus}</span>}
+                    </button>
+                  </Tip>
                 </NodeToolbar>
               )}
             </ReactFlow>

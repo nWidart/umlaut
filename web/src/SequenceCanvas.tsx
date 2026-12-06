@@ -23,6 +23,7 @@ import { SeqDrawing, arrowHead } from './SeqDrawing';
 import { DRAFT, GROUP, NEW_PARTICIPANT, SELF, answers, hasLabel, isBand, type BandType, type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
 import { TextInput } from './TextInput';
 import { cssTokens } from './svgPaint';
+import { Tip } from './ui/Tooltip';
 import { ZoomPill } from './ViewportPill';
 
 /** What is picked on the canvas: an item of the body (by key) or a participant (by id). */
@@ -929,7 +930,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     <div className="canvas-chrome">
       <ZoomPill zoom={zoom} onZoom={(to) => zoomTo(to === 'reset' ? 1 : Math.round(zoom * (to === 'in' ? 125 : 80)) / 100)}>
         <span className="pill-sep" />
-        <button aria-label="Fit view" title="Fit view" onClick={() => fit()}><FitIcon /></button>
+        <Tip label="Fit view" side="top"><button aria-label="Fit view" onClick={() => fit()}><FitIcon /></button></Tip>
       </ZoomPill>
     </div>
     </>

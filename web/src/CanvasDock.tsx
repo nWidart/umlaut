@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { MenuPopup } from './ui/Menu';
+import { Tip } from './ui/Tooltip';
 import { COMMON_KINDS, COMMON_PARTICIPANTS, MORE_KINDS, MORE_PARTICIPANTS, actionById, actionsFor, hintOf, isEnabled, labelOf, type Action, type ActionContext } from './actions';
 import { ELEMENT_KINDS } from './names';
 import { ChevronUpIcon, KindIcon, PARTICIPANT_LABELS, type KindRef } from './icons';
@@ -26,18 +27,19 @@ interface ButtonProps {
 function DockButton({ icon, label, name, action, context, className, badge }: ButtonProps) {
   const key = action.keys?.[0];
   return (
-    <button
-      className={`dock-btn${className ? ` ${className}` : ''}`}
-      aria-label={name}
-      aria-keyshortcuts={key}
-      title={key ? `${name} (${key})` : name}
-      disabled={!isEnabled(action, context)}
-      onClick={() => action.run(context)}
-    >
-      {icon}
-      <span className="dock-label">{label}</span>
-      {badge}
-    </button>
+    <Tip label={name} hint={key} side="top">
+      <button
+        className={`dock-btn${className ? ` ${className}` : ''}`}
+        aria-label={name}
+        aria-keyshortcuts={key}
+        disabled={!isEnabled(action, context)}
+        onClick={() => action.run(context)}
+      >
+        {icon}
+        <span className="dock-label">{label}</span>
+        {badge}
+      </button>
+    </Tip>
   );
 }
 
@@ -64,14 +66,15 @@ function MoreKinds<K extends string>({ label, hint, kinds, context, onPick }: { 
   };
   return (
     <Menu.Root modal={false}>
-      <Menu.Trigger
-        className="dock-btn dock-more-btn"
-        aria-label={label}
-        title={label}
-        disabled={kinds.every((k) => !isEnabled(k.action, context))}
-      >
-        <ChevronUpIcon />
-      </Menu.Trigger>
+      <Tip label={label} side="top">
+        <Menu.Trigger
+          className="dock-btn dock-more-btn"
+          aria-label={label}
+          disabled={kinds.every((k) => !isEnabled(k.action, context))}
+        >
+          <ChevronUpIcon />
+        </Menu.Trigger>
+      </Tip>
       <MenuPopup className="dock-popover" side="top" sideOffset={10} onKeyDown={onGridKey}>
         <div className="dock-popover-grid">
           {kinds.map(({ kind, name, icon, action }) => (

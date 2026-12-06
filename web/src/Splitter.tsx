@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type Dispatch, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react';
 import { hintOf } from './actions';
 import { ChevronRightIcon } from './icons';
+import { Tip } from './ui/Tooltip';
 
 export interface PaneState {
   width: number;
@@ -130,17 +131,18 @@ export function layout(stored: { pane: PaneState; inspector: number }, win: numb
  *  carry the ids `source-panel` and `canvas-panel`. */
 export function ViewTabs({ shown, onSelect }: { shown: View; onSelect(view: View): void }) {
   const tab = (view: View, label: string) => (
-    <button
-      role="tab"
-      id={`${view}-tab`}
-      aria-selected={shown === view}
-      aria-controls={`${view}-panel`}
-      tabIndex={shown === view ? 0 : -1}
-      title={`${label} (${hintOf('view.toggleSource')} switches)`}
-      onClick={() => onSelect(view)}
-    >
-      {label}
-    </button>
+    <Tip label="Switch view" hint={hintOf('view.toggleSource')}>
+      <button
+        role="tab"
+        id={`${view}-tab`}
+        aria-selected={shown === view}
+        aria-controls={`${view}-panel`}
+        tabIndex={shown === view ? 0 : -1}
+        onClick={() => onSelect(view)}
+      >
+        {label}
+      </button>
+    </Tip>
   );
   return (
     <div
@@ -181,7 +183,7 @@ function ResizeHandle({ className, label, controls, width, min, max, grows, tabS
   max: number;
   grows: 'left' | 'right';
   tabStop?: boolean;
-  title: string;
+  title?: string;
   onResize(width: number): void;
   onDoubleClick(): void;
   children?: ReactNode;
@@ -248,7 +250,8 @@ export function Splitter({ pane, max, setPane, toggle }: { pane: PaneState; max:
       min={MIN}
       max={max}
       grows="right"
-      title={`Drag to resize · double-click to hide (${hintOf('view.toggleSource')})`}
+      // Collapsed, it is the rail around the button that shows the source.
+      title={pane.collapsed ? undefined : `Drag to resize · double-click to hide (${hintOf('view.toggleSource')})`}
       onDoubleClick={toggle}
       onResize={(w) => setPane((p) =>
         w < SNAP
@@ -257,9 +260,11 @@ export function Splitter({ pane, max, setPane, toggle }: { pane: PaneState; max:
       )}
     >
       {pane.collapsed && (
-        <button className="splitter-open" onClick={toggle} title={`Show source (${hintOf('view.toggleSource')})`} aria-label="Show source">
-          <ChevronRightIcon />
-        </button>
+        <Tip label="Show source" hint={hintOf('view.toggleSource')} side="right">
+          <button className="splitter-open" onClick={toggle} aria-label="Show source">
+            <ChevronRightIcon />
+          </button>
+        </Tip>
       )}
     </ResizeHandle>
   );

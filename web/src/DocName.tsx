@@ -4,6 +4,7 @@ import { useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { Host, SaveState } from './host';
 import { displayName, extensionOf, nameError } from './library';
 import { TextInput } from './TextInput';
+import { Tip } from './ui/Tooltip';
 
 const SAVE_LABELS: Record<SaveState, [string, string]> = {
   saved: ['Saved', 'All changes are saved'],
@@ -29,9 +30,11 @@ export function DocName({ host, locked = false }: { host: Host; locked?: boolean
     return (
       <>
         {doc.renamable ? (
-          <button className="doc-name" disabled={locked} title={`${doc.name}: click to rename`} onClick={() => { open.current = true; setValue(name); setError(null); }}>
-            {name}<span className="doc-ext">{ext}</span>
-          </button>
+          <Tip label={`${doc.name}: click to rename`}>
+            <button className="doc-name" disabled={locked} onClick={() => { open.current = true; setValue(name); setError(null); }}>
+              {name}<span className="doc-ext">{ext}</span>
+            </button>
+          </Tip>
         ) : (
           <strong className="doc-name" title="Save the diagram to name it">{doc.name}</strong>
         )}

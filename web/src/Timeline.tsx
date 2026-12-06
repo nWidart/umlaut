@@ -17,6 +17,7 @@ import { GROUP } from './seqLayout';
 import { cssTokens, type Tokens } from './svgPaint';
 import { errorMessage } from './textEdits';
 import { useTheme } from './theme';
+import { Tip } from './ui/Tooltip';
 import { Changes } from './VersionsPanel';
 
 interface Props {
@@ -258,9 +259,13 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
       <span className="compare-actions">
         {comparison?.marked && !error && (
           <span className="compare-steps" role="group" aria-label="Changes on the canvas">
-            <button type="button" aria-label="Previous change" title="Previous change (Shift+N)" disabled={!changes.length} onClick={() => goBy(-1)}>↑</button>
+            <Tip label="Previous change" hint="Shift+N">
+              <button type="button" aria-label="Previous change" disabled={!changes.length} onClick={() => goBy(-1)}>↑</button>
+            </Tip>
             <span className="compare-count">{at === null ? '–' : at + 1} / {changes.length}</span>
-            <button type="button" aria-label="Next change" title="Next change (N)" disabled={!changes.length} onClick={() => goBy(1)}>↓</button>
+            <Tip label="Next change" hint="N">
+              <button type="button" aria-label="Next change" disabled={!changes.length} onClick={() => goBy(1)}>↓</button>
+            </Tip>
           </span>
         )}
         {pinnedComparison?.marked && (
@@ -270,14 +275,15 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
           </span>
         )}
         {after?.version && (
-          <button
-            type="button" title={`Replace the current text with ${after.tag} (undoable)`}
-            onClick={() => void cmp.text(after).then((t) => onRestore(after.version!, t), (e) => setError(errorMessage(e)))}
-          >
-            Restore {after.tag}
-          </button>
+          <Tip label={`Replace the current text with ${after.tag} (undoable)`}>
+            <button type="button" onClick={() => void cmp.text(after).then((t) => onRestore(after.version!, t), (e) => setError(errorMessage(e)))}>
+              Restore {after.tag}
+            </button>
+          </Tip>
         )}
-        <button type="button" className="primary" title="Leave compare mode (Esc)" onClick={onClose}>Done</button>
+        <Tip label="Leave compare mode" hint="Esc">
+          <button type="button" className="primary" onClick={onClose}>Done</button>
+        </Tip>
       </span>
     </div>
   );

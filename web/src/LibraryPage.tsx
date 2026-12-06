@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { isTyping } from './actions';
 import { ContextMenu, createMenuHandle, MenuTrigger, SharedMenu, type MenuContent, type MenuItem, type MenuState } from './ui/Menu';
+import { Tip } from './ui/Tooltip';
 import type { Host } from './host';
 import type { DiagramKind } from './model';
 import { Chevron, DiagramIcon, FolderIcon, GridIcon, ImportIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, SequenceIcon, StarIcon } from './icons';
@@ -364,9 +365,11 @@ export function LibraryPage({ host }: { host: Host }) {
         </ul>
         <div className="nav-head">
           <span>Folders</span>
-          <button className="icon-btn" aria-label="New folder" title="New folder" onClick={() => setDialog({ kind: 'new-folder', parent: newIn })}>
-            <PlusIcon />
-          </button>
+          <Tip label="New folder">
+            <button className="icon-btn" aria-label="New folder" onClick={() => setDialog({ kind: 'new-folder', parent: newIn })}>
+              <PlusIcon />
+            </button>
+          </Tip>
         </div>
         <ul className="nav-list nav-tree" role="tree" aria-label="Folders">
           <li role="treeitem" aria-selected={folder === ''}>
@@ -416,7 +419,9 @@ export function LibraryPage({ host }: { host: Host }) {
             </p>
           </div>
           <div className="lib-actions">
-            <button className="btn" title="Import PlantUML files into this folder" onClick={() => fileInput.current?.click()}><ImportIcon />Import…</button>
+            <Tip label="Import PlantUML files into this folder">
+              <button className="btn" onClick={() => fileInput.current?.click()}><ImportIcon />Import…</button>
+            </Tip>
             <input
               ref={fileInput}
               type="file"
@@ -453,8 +458,8 @@ export function LibraryPage({ host }: { host: Host }) {
             </select>
           </label>
           <div className="view-toggle" role="group" aria-label="View">
-            <button aria-pressed={view === 'grid'} aria-label="Grid" title="Grid" onClick={() => setView('grid')}><GridIcon /></button>
-            <button aria-pressed={view === 'list'} aria-label="List" title="List" onClick={() => setView('list')}><ListIcon /></button>
+            <Tip label="Grid"><button aria-pressed={view === 'grid'} aria-label="Grid" onClick={() => setView('grid')}><GridIcon /></button></Tip>
+            <Tip label="List"><button aria-pressed={view === 'list'} aria-label="List" onClick={() => setView('list')}><ListIcon /></button></Tip>
           </div>
         </div>
 
@@ -630,7 +635,9 @@ function Matched({ name, symbols, onOpenAt }: { name: string; symbols: string[];
       matches {symbols.map((m, i) => (
         <span key={m}>
           {i > 0 && ', '}
-          <button className="match-link" aria-label={`Open ${name} at ${m}`} title={`Open at ${m}`} onClick={() => onOpenAt(m)}><code>{m}</code></button>
+          <Tip label={`Open at ${m}`}>
+            <button className="match-link" aria-label={`Open ${name} at ${m}`} onClick={() => onOpenAt(m)}><code>{m}</code></button>
+          </Tip>
         </span>
       ))}
     </span>
@@ -706,9 +713,11 @@ function VersionBadge({ entry }: { entry: LibraryEntry }) {
 
 function StarButton({ name, starred, onClick }: { name: string; starred: boolean; onClick(): void }) {
   return (
-    <button className={`icon-btn star${starred ? ' on' : ''}`} aria-pressed={starred} aria-label={`Star ${name}`} title={starred ? 'Remove star' : 'Star'} onClick={onClick}>
-      <StarIcon filled={starred} />
-    </button>
+    <Tip label={starred ? 'Remove star' : 'Star'}>
+      <button className={`icon-btn star${starred ? ' on' : ''}`} aria-pressed={starred} aria-label={`Star ${name}`} onClick={onClick}>
+        <StarIcon filled={starred} />
+      </button>
+    </Tip>
   );
 }
 

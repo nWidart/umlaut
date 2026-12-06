@@ -668,7 +668,8 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   for (const name of ['Sync', 'Async', 'Swap ends']) {
     const button = bar.getByRole('button', { name, exact: true });
     await expect(button).toBeDisabled();
-    await expect(button).toHaveAttribute('title', fixed);
+    await button.hover();
+    await expect(page.locator('.tip')).toHaveText(fixed);
   }
   await expect(fields.getByLabel('From')).toHaveAttribute('title', fixed);
   // Deleting the message it answers would leave it answering another: the toast names it and
@@ -1020,7 +1021,8 @@ test('X and Shift+X, the bar, the menu and the inspector start a bar on a messag
   await page.evaluate((t) => window.__umlaut.setText(t), '@startuml\nautoactivate on\nAlice -> Bob : call\n@enduml\n');
   await (await rowOf(page, 'call')).click();
   const auto = '`autoactivate on` activates the receiver of every message: change it in the source';
-  await expect(bar.getByRole('button', { name: 'Activate target' })).toHaveAttribute('title', auto);
+  await bar.getByRole('button', { name: 'Activate target' }).hover();
+  await expect(page.locator('.tip')).toHaveText(auto);
   await expect(fields.getByRole('checkbox', { name: 'Activate target' })).toBeDisabled();
   await expect(fields.getByText(auto)).toBeVisible();
   await page.keyboard.press('x');

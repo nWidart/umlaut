@@ -13,6 +13,7 @@ import { TextArea, TextInput } from './TextInput';
 import type { Diff } from './model';
 import { Thumbnail, usePreview, useSeen } from './Thumbnail';
 import { useToast } from './toast';
+import { Tip } from './ui/Tooltip';
 
 interface Props {
   versions: Versions;
@@ -82,7 +83,7 @@ export function VersionsPanel({ versions, text, release, onRestore, onDuplicate,
     >
       <div className="versions-head">
         <h1 id="versions-title">Versions</h1>
-        <button type="button" className="icon-btn" aria-label="Close versions" title="Close" onClick={onClose}><CloseIcon /></button>
+        <Tip label="Close"><button type="button" className="icon-btn" aria-label="Close versions" onClick={onClose}><CloseIcon /></button></Tip>
       </div>
       {list && (
         <ReleaseForm
@@ -332,9 +333,15 @@ function VersionItem({ version: v, previous, all, versions, snapshots, onRestore
               </div>
             ) : (
               <div className="version-actions">
-                <button type="button" className="btn" aria-label={`Restore ${v.tag}`} title="Replace the current text with this version (undoable)" onClick={() => void withText(onRestore)}>Restore</button>
-                <button type="button" className="btn" aria-label={`Compare ${v.tag} on canvas`} title="Show on the canvas what this version changed" onClick={onCompare}>Compare</button>
-                <button type="button" className="btn" aria-label={`Duplicate ${v.tag} as new diagram`} title="Copy this version into a new diagram" onClick={() => void withText(onDuplicate)}>Duplicate</button>
+                <Tip label="Replace the current text with this version (undoable)">
+                  <button type="button" className="btn" aria-label={`Restore ${v.tag}`} onClick={() => void withText(onRestore)}>Restore</button>
+                </Tip>
+                <Tip label="Show on the canvas what this version changed">
+                  <button type="button" className="btn" aria-label={`Compare ${v.tag} on canvas`} onClick={onCompare}>Compare</button>
+                </Tip>
+                <Tip label="Copy this version into a new diagram">
+                  <button type="button" className="btn" aria-label={`Duplicate ${v.tag} as new diagram`} onClick={() => void withText(onDuplicate)}>Duplicate</button>
+                </Tip>
                 <button type="button" className="btn" ref={editButton} aria-label={`Edit details of ${v.tag}`} onClick={() => setMode('edit')}>Edit</button>
                 <button type="button" className="btn" aria-label={`Delete ${v.tag}`} onClick={() => setMode('delete')}>Delete</button>
               </div>

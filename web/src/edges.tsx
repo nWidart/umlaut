@@ -5,6 +5,7 @@ import { CloseIcon, MoreIcon, SwapIcon } from './icons';
 import { useInteraction } from './interaction';
 import { EDITABLE_KINDS, type Head, type Relation, type RelationKind } from './model';
 import { midpoint, roundedPath, type Pt } from './routing';
+import { Tip } from './ui/Tooltip';
 
 export type RelationEdge = Edge<{
   rel: Relation;
@@ -217,17 +218,12 @@ function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sen
             const arrow = core.rewriteArrow(rel.arrow, k);
             const name = `${RELATION_NAMES[k]} (${arrow}) · ${i + 1}`;
             return (
-              <button
-                key={k}
-                className={k === rel.kind ? 'active' : ''}
-                title={name}
-                aria-label={name}
-                aria-pressed={k === rel.kind}
-                onClick={() => setRelationKind(rel.key, k)}
-              >
-                <RelationPreview kind={k} arrow={arrow} />
-                <kbd className="keycap" aria-hidden>{i + 1}</kbd>
-              </button>
+              <Tip key={k} label={`${RELATION_NAMES[k]} (${arrow})`} hint={`${i + 1}`}>
+                <button className={k === rel.kind ? 'active' : ''} aria-label={name} aria-pressed={k === rel.kind} onClick={() => setRelationKind(rel.key, k)}>
+                  <RelationPreview kind={k} arrow={arrow} />
+                  <kbd className="keycap" aria-hidden>{i + 1}</kbd>
+                </button>
+              </Tip>
             );
           })
         ) : (
@@ -236,17 +232,15 @@ function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sen
           </span>
         )}
         {rel.editable && (
-          <button title="Swap ends" aria-label="Swap ends" onClick={() => swapRelation(rel.key)}><SwapIcon /></button>
+          <Tip label="Swap ends"><button aria-label="Swap ends" onClick={() => swapRelation(rel.key)}><SwapIcon /></button></Tip>
         )}
-        <button
-          title={note ? 'Edit note… (↵)' : 'Edit… (↵)'}
-          aria-label={note ? 'Edit note' : 'Edit relation'}
-          onClick={() => openRelationEditor(rel.key)}
-        >
-          <MoreIcon />
-        </button>
+        <Tip label={note ? 'Edit note…' : 'Edit…'} hint="↵">
+          <button aria-label={note ? 'Edit note' : 'Edit relation'} onClick={() => openRelationEditor(rel.key)}>
+            <MoreIcon />
+          </button>
+        </Tip>
         {rel.arrow !== 'of' && (
-          <button className="danger" title="Delete (⌫)" aria-label="Delete relation" onClick={() => deleteRelation(rel.key)}><CloseIcon /></button>
+          <Tip label="Delete" hint="⌫"><button className="danger" aria-label="Delete relation" onClick={() => deleteRelation(rel.key)}><CloseIcon /></button></Tip>
         )}
       </div>
     </div>

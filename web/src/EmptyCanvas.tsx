@@ -1,6 +1,7 @@
 import { Fragment } from 'react';
 import { actionsFor, COMMON_PARTICIPANTS, hintOf, isEnabled, type ActionContext } from './actions';
 import { KindIcon, PARTICIPANT_LABELS, type KindRef } from './icons';
+import { Tip } from './ui/Tooltip';
 
 /** What an empty diagram of one type offers: its buttons, and the actions whose keys the hint
  *  names after `lead` (the buttons' by default). */
@@ -48,18 +49,14 @@ export function EmptyCanvas({ context }: { context: ActionContext }) {
             {both && <span className="empty-canvas-track">{title}</span>}
             {buttons.map(([id, kind, label]) => {
               const action = byId.get(id)!;
-              const key = action.keys?.[0];
+              const hint = hintOf(action);
               return (
-                <button
-                  key={id}
-                  aria-keyshortcuts={key}
-                  title={key ? `New ${label.toLowerCase()} (${key})` : undefined}
-                  disabled={!isEnabled(action, context)}
-                  onClick={() => action.run(context)}
-                >
-                  <KindIcon kind={kind} size={18} />
-                  {label}
-                </button>
+                <Tip key={id} label={hint && `New ${label.toLowerCase()}`} hint={hint}>
+                  <button aria-keyshortcuts={action.keys?.[0]} disabled={!isEnabled(action, context)} onClick={() => action.run(context)}>
+                    <KindIcon kind={kind} size={18} />
+                    {label}
+                  </button>
+                </Tip>
               );
             })}
           </div>

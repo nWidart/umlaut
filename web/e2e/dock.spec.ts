@@ -85,7 +85,6 @@ test('dock buttons show labels on a wide canvas and only icons on a narrow one',
   await open(page, AB);
   const label = dockButton(page, 'Interface').locator('.dock-label');
   await expect(label).toBeVisible();
-  await expect(dockButton(page, 'Interface')).toHaveAttribute('title', 'Interface (I)');
   // A laptop window with the source open (and the inspector hidden) still has room for labels.
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await page.setViewportSize({ width: 1360, height: 800 });
@@ -93,6 +92,22 @@ test('dock buttons show labels on a wide canvas and only icons on a narrow one',
   await expect(label).toBeVisible();
   await page.setViewportSize({ width: 900, height: 800 });
   await expect(label).toBeHidden();
+});
+
+test('a dock button shows its tooltip with its key on hover and on keyboard focus', async ({ page }) => {
+  await open(page, AB);
+  const tip = page.locator('.tip');
+  for (const [name, key] of [['Class', 'C'], ['Interface', 'I']]) {
+    await dockButton(page, name).hover();
+    await expect(tip).toHaveText(`${name}${key}`);
+    await expect(tip.locator('kbd')).toHaveText(key);
+    await page.mouse.move(0, 0);
+    await expect(tip).toHaveCount(0);
+    await dockButton(page, name).focus();
+    await expect(tip).toHaveText(`${name}${key}`);
+    await page.keyboard.press('Escape');
+    await expect(tip).toHaveCount(0);
+  }
 });
 
 test('More types opens a menu of the other kinds; the pick joins the dock', async ({ page }) => {

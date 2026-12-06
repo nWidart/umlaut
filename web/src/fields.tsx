@@ -7,6 +7,7 @@ import type { ElementKind, ClassModel, Package } from './model';
 import { ELEMENT_KINDS, plural, tail } from './names';
 import { TextArea, TextInput } from './TextInput';
 import type { Step } from './textEdits';
+import { Tip } from './ui/Tooltip';
 
 /** The app's commands, for the fields below (provided by the inspector). */
 export const FieldApp = createContext<AppCommands | null>(null);
@@ -223,7 +224,7 @@ export function Section({ name, label, htmlFor, onRemove, children }: {
     <div className="field section" data-section={name}>
       <div className="section-head">
         <label htmlFor={htmlFor}>{label}</label>
-        <button type="button" className="section-remove" aria-label={`Remove ${label.toLowerCase()}`} title="Remove" onClick={onRemove}><CloseIcon size={12} /></button>
+        <Tip label="Remove"><button type="button" className="section-remove" aria-label={`Remove ${label.toLowerCase()}`} onClick={onRemove}><CloseIcon size={12} /></button></Tip>
       </div>
       {children}
     </div>
@@ -431,25 +432,26 @@ export function Picker<T>({ value, options, name, listName, onChange }: {
 
   return (
     <>
-      <button
-        ref={button}
-        type="button"
-        className="picker"
-        role="combobox"
-        aria-label={label}
-        title={label}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-controls={`${id}-list`}
-        aria-activedescendant={open ? `${id}-${active}` : undefined}
-        // Keyboard clicks (detail 0) are handled in onKeyDown.
-        onClick={(e) => { if (e.detail) (open ? setOpen(false) : show()); }}
-        onKeyDown={keys}
-        onBlur={() => setOpen(false)}
-      >
-        {options[current].icon}
-        <Chevron open />
-      </button>
+      <Tip label={label} side="top">
+        <button
+          ref={button}
+          type="button"
+          className="picker"
+          role="combobox"
+          aria-label={label}
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={`${id}-list`}
+          aria-activedescendant={open ? `${id}-${active}` : undefined}
+          // Keyboard clicks (detail 0) are handled in onKeyDown.
+          onClick={(e) => { if (e.detail) (open ? setOpen(false) : show()); }}
+          onKeyDown={keys}
+          onBlur={() => setOpen(false)}
+        >
+          {options[current].icon}
+          <Chevron open />
+        </button>
+      </Tip>
       <ul ref={list} id={`${id}-list`} className="picker-list" role="listbox" aria-label={listName} popover="manual">
         {options.map((o, i) => (
           <li
@@ -488,17 +490,21 @@ export function ActionButton({ action: a, context, label = labelOf(a, context), 
   const pressed = a.checked?.(context);
   const enabled = isEnabled(a, context);
   const blocked = a.blocked?.(context);
+  const disabled = !pressed && !enabled;
+  // Blocked, it stays focusable (aria-disabled) so that its tooltip can say why.
   return (
-    <button
-      className={a.danger ? 'danger' : pressed ? 'active' : undefined}
-      aria-pressed={pressed}
-      aria-label={children === undefined ? undefined : label}
-      disabled={!pressed && !enabled}
-      title={blocked ?? (hint ? `${label} (${hint})` : undefined)}
-      onClick={() => { if (enabled) a.run(context); }}
-    >
-      {children ?? label}
-    </button>
+    <Tip label={blocked ?? (hint && label)} hint={blocked ? undefined : hint}>
+      <button
+        className={a.danger ? 'danger' : pressed ? 'active' : undefined}
+        aria-pressed={pressed}
+        aria-label={children === undefined ? undefined : label}
+        disabled={disabled && !blocked}
+        aria-disabled={disabled && blocked ? true : undefined}
+        onClick={() => { if (enabled) a.run(context); }}
+      >
+        {children ?? label}
+      </button>
+    </Tip>
   );
 }
 
