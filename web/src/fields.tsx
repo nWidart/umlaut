@@ -22,7 +22,8 @@ interface CommitOptions {
   value: string;
   /** The edit that writes `text`. */
   steps(text: string): Step[];
-  /** What to select once `text` is written (when the edit gives the element a new id). */
+  /** What to select once `text` is written (when the edit gives the element a new id): asked
+   *  after the edit ran. */
   select?(text: string): Selection;
   /** After Enter wrote the change (or there was none). */
   onEnter?(): void;
@@ -58,7 +59,7 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>(
   const save = (): boolean => {
     if (dirty) {
       if (error) return false;
-      const why = app.commit(steps(draft), select?.(draft));
+      const why = app.commit(steps(draft), select && (() => select(draft)));
       setRefused(why);
       if (why) return false;
     }

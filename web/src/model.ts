@@ -54,7 +54,7 @@ export const EDITABLE_KINDS: RelationKind[] = [
 
 export interface Relation {
   index: number; // position in ClassModel.relations (shifts when relations are added or removed)
-  /** Stable identity assigned by the web app (relationIds.ts); survives edits elsewhere. */
+  /** Stable identity assigned by the web app (anchors.ts); survives edits elsewhere. */
   key: string;
   from: string; // element id written on the left in the source
   to: string; // element id written on the right
@@ -168,7 +168,8 @@ export interface Group {
 
 type Row<T extends string, More = object> = { type: T; key: string; range: Range } & More;
 
-/** One statement of a sequence diagram's body. `key` is unique within one parse. */
+/** One statement of a sequence diagram's body. `key` is unique in the model; the web app
+ *  replaces the core's with a stable one (anchors.ts), which survives edits elsewhere. */
 export type SeqItem =
   | Message
   | (SeqNote & { type: 'note' })
@@ -181,6 +182,13 @@ export type SeqItem =
   | Row<'lifecycle', { op: 'activate' | 'deactivate' | 'destroy' | 'create'; id: string }>
   /** A statement that is not drawn: its text, as written. */
   | Row<'raw', { text: string }>;
+
+/** How the core addresses an item of a sequence diagram's body: the UTF-16 offset where its text
+ *  starts and its type, which checks that the text there is still that item. */
+export interface StatementRef {
+  at: number;
+  kind: SeqItem['type'];
+}
 
 /** An activation bar on a participant's lifeline, between two items (by key). */
 export interface Activation {

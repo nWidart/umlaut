@@ -5,14 +5,17 @@
 import type { XYPosition } from '@xyflow/react';
 import type { MenuItem } from './ContextMenu';
 import * as core from './core';
-import { ELEMENT_KINDS, shortName, within } from './names';
+import { ELEMENT_KINDS, plural, shortName, within } from './names';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
 import { BACKGROUNDS, SCALES, type ExportOptions } from './exportImage';
 import { FOCUS_STEPS } from './focus';
 import type { Direction } from './geometry';
-import type { IconKind } from './icons';
+import { PARTICIPANT_KINDS, PARTICIPANT_LABELS, type KindRef } from './icons';
 import type { Interaction } from './interaction';
-import { EDITABLE_KINDS, type ClassModel, type Element, type ElementKind, type Package, type Range, type Relation, type SequenceModel } from './model';
+import {
+  EDITABLE_KINDS,
+  type ClassModel, type Element, type ElementKind, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SequenceModel,
+} from './model';
 import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -83,6 +86,15 @@ export interface AppCommands extends Interaction {
   /** Saves the diagram now, where the host saves on its own (the browser); the desktop app's
    *  File menu saves there. */
   saveNow?(): void;
+  /** Declares a participant of a sequence diagram, last in the order, and opens the name field
+   *  on its head. */
+  newParticipant(kind: ParticipantKind): void;
+  /** Opens the name field on a participant's head. */
+  renameParticipant(id: string): void;
+  /** Moves a participant to place `to` of the order (one undo step). */
+  moveParticipant(id: string, to: number): void;
+  /** Deletes a participant with every statement that is only about it (one undo step). */
+  deleteParticipant(id: string): void;
 }
 
 export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
@@ -133,6 +145,10 @@ export interface ActionContext {
   sequence: SequenceModel | null;
   /** Whether something is selected on the sequence canvas. */
   sequenceSelected: boolean;
+  /** The participant selected on the sequence canvas (or right-clicked), and what deleting it
+   *  takes with it. */
+  participant: Participant | null;
+  collateral: core.Collateral | null;
   /** Selected elements (one for actions that need a single target). */
   elements: Element[];
   relation: Relation | null;
@@ -173,7 +189,7 @@ export interface Action {
   canvasOnly?: boolean;
   danger?: boolean;
   /** Kind icon shown in menus and the palette, for actions that create or change a kind. */
-  icon?: IconKind;
+  icon?: KindRef;
   checked?(c: ActionContext): boolean;
   /** Whether the action applies now: the palette hides it and menus disable it otherwise. */
   enabled?(c: ActionContext): boolean;
@@ -297,6 +313,62 @@ const moveToActions = (c: ActionContext): Action[] => {
   }));
 };
 
+// ---- Sequence diagrams: participants.
+
+/** The kinds one click (or key) away in the dock and the canvas menu; the others are behind
+ *  "More kinds". */
+export const COMMON_PARTICIPANTS: ParticipantKind[] = ['participant', 'actor'];
+export const MORE_PARTICIPANTS = PARTICIPANT_KINDS.filter((k) => !COMMON_PARTICIPANTS.includes(k));
+const PARTICIPANT_KEYS: Partial<Record<ParticipantKind, string>> = { participant: 'P', actor: 'A' };
+
+const newParticipantActions = PARTICIPANT_KINDS.map((kind): Action => ({
+  id: `sequence.new.${kind}`,
+  group: 'Diagram',
+  label: `New ${PARTICIPANT_LABELS[kind].toLowerCase()}`,
+  icon: { participant: kind },
+  keys: PARTICIPANT_KEYS[kind] ? [PARTICIPANT_KEYS[kind]] : undefined,
+  enabled: (c) => !!c.sequence,
+  run: (c) => c.app.newParticipant(kind),
+}));
+
+const PARTICIPANT_KIND_MENU = PARTICIPANT_KINDS.map((k) => `participant.kind.${k}`);
+const participantKindActions = PARTICIPANT_KINDS.map((kind): Action => ({
+  id: `participant.kind.${kind}`,
+  group: 'Participant',
+  label: `Change kind to ${PARTICIPANT_LABELS[kind].toLowerCase()}`,
+  menuLabel: PARTICIPANT_LABELS[kind],
+  icon: { participant: kind },
+  checked: (c) => c.participant?.kind === kind,
+  enabled: (c) => !!c.participant && c.participant.kind !== kind,
+  run: (c) => {
+    const { id } = c.participant!;
+    c.app.runEdit((t) => core.setParticipantKind(t, id, kind));
+  },
+}));
+
+/** The selected participant's place in the order, or -1. */
+const placeOf = (c: ActionContext) => (c.sequence && c.participant ? c.sequence.participants.findIndex((p) => p.id === c.participant!.id) : -1);
+
+const participantMoveActions = ([['left', -1, 'ArrowLeft'], ['right', 1, 'ArrowRight']] as const).map(([side, step, key]): Action => ({
+  id: `participant.move.${side}`,
+  group: 'Participant',
+  label: `Move ${side}`,
+  keys: [`Alt+${key}`],
+  enabled: (c) => {
+    const to = placeOf(c) + step;
+    return placeOf(c) >= 0 && to >= 0 && to < c.sequence!.participants.length;
+  },
+  run: (c) => c.app.moveParticipant(c.participant!.id, placeOf(c) + step),
+}));
+
+/** "Delete Bob and 4 messages": what goes with the participant, counted. */
+function deleteParticipantLabel(c: ActionContext): string {
+  if (!c.participant) return 'Delete';
+  const { messages = 0, others = 0 } = c.collateral ?? {};
+  const more = [messages && plural(messages, 'message'), others && plural(others, 'other line')].filter(Boolean);
+  return `Delete ${c.participant.label}${more.length ? ` and ${more.join(', ')}` : ''}`;
+}
+
 const isEmptyPackage = (c: ActionContext, pkg: Package) => !c.model?.elements.some((e) => e.package && within(e.package, pkg.id));
 
 const packageMoveActions = (c: ActionContext): Action[] => {
@@ -346,6 +418,24 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => !!c.relation && c.relation.arrow !== 'of',
     run: (c) => c.app.deleteRelation(c.relation!.key),
   },
+
+  {
+    id: 'participant.rename', group: 'Participant', label: 'Rename', keys: ['Enter', 'F2'],
+    enabled: (c) => !!c.participant,
+    run: (c) => c.app.renameParticipant(c.participant!.id),
+  },
+  ...participantMoveActions,
+  {
+    id: 'participant.showInSource', group: 'Participant', label: 'Show in source',
+    enabled: (c) => !!c.participant,
+    run: (c) => c.app.showInSource(c.participant!.range),
+  },
+  {
+    id: 'participant.delete', group: 'Participant', label: deleteParticipantLabel, keys: ['Backspace', 'Delete'], danger: true,
+    enabled: (c) => !!c.participant,
+    run: (c) => c.app.deleteParticipant(c.participant!.id),
+  },
+  ...participantKindActions,
 
   // Note actions come before class ones: with a note selected, its Enter / ⌫ win.
   {
@@ -442,6 +532,7 @@ export const ACTIONS: ActionSource[] = [
   },
 
   ...newActions,
+  ...newParticipantActions,
   {
     id: 'note.new', group: 'Diagram', icon: 'note', keys: ['N'],
     label: (c) => `New note${c.at?.pkg ? ` in ${shortName(c.at.pkg)}` : ''}`,
@@ -483,7 +574,6 @@ export const ACTIONS: ActionSource[] = [
   {
     id: 'view.toggleInspector', group: 'View', keys: ['Mod+I'], whileTyping: true,
     label: (c) => (c.inspectorShown ? 'Hide inspector' : 'Show inspector'),
-    enabled: (c) => !c.sequence,
     run: (c) => c.app.toggleInspector(),
   },
   {
@@ -647,6 +737,24 @@ export const MENUS = {
   ],
   relation: [
     'relation.edit', '-', ...EDITABLE_KINDS.map((k) => `relation.kind.${k}`), '-', 'relation.swap', 'relation.showInSource', 'relation.delete',
+  ],
+  /** Empty canvas of a sequence diagram. */
+  sequence: [
+    ...COMMON_PARTICIPANTS.map((k) => `sequence.new.${k}`),
+    { label: 'More kinds', items: MORE_PARTICIPANTS.map((k) => `sequence.new.${k}`) },
+    '-', 'view.toggleSource', 'view.toggleInspector',
+  ],
+  participantKind: PARTICIPANT_KIND_MENU,
+  /** A participant's head. */
+  participant: [
+    'participant.rename',
+    { label: 'Kind', items: PARTICIPANT_KIND_MENU },
+    'participant.move.left',
+    'participant.move.right',
+    '-',
+    'participant.showInSource',
+    '-',
+    'participant.delete',
   ],
 } satisfies Record<string, MenuSpec[]>;
 

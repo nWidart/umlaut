@@ -8,9 +8,9 @@ export type InlineTarget =
   | { id: string; part: 'member'; index: number }
   | { id: string; part: 'new-member' };
 
-/** What to select after an edit that gives an element or package its id; `rename`: then edit the
- *  element's name in place. */
-export type Selection = { element: string; rename?: boolean } | { package: string };
+/** What to select after an edit that gives an element, a package or a participant its id;
+ *  `rename`: then edit the element's name in place. */
+export type Selection = { element: string; rename?: boolean } | { package: string } | { participant: string };
 /** A selection, or one worked out once the edit ran (when the edit gives the id). */
 export type SelectionTarget = Selection | (() => Selection);
 

@@ -35,6 +35,14 @@ export function sequence(text: string, steps: Step[]): { batches: TextEdit[][]; 
   return { batches, text };
 }
 
+/** A step from a command that also gives the id of what it made or renamed: `got` hears it each
+ *  time the step runs. */
+export const withId = (command: (text: string) => { edits: TextEdit[]; id: string }, got: (id: string) => void): Step => (text) => {
+  const r = command(text);
+  got(r.id);
+  return r.edits;
+};
+
 /** One edit turning `from` into `to`: the part between their common prefix and suffix, so a
  *  whole-text replacement keeps the cursor and touches only what changed. */
 export function diffEdit(from: string, to: string): TextEdit {

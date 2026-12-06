@@ -224,6 +224,10 @@ export function emptyCanvas(page: Page) {
   });
 }
 
+/** The dock under the canvas, and its button named `name`. */
+export const dock = (page: Page) => page.getByRole('toolbar', { name: 'Create' });
+export const dockButton = (page: Page, name: string) => dock(page).getByRole('button', { name, exact: true });
+
 /** The name field on a node just created. */
 export const nameField = (page: Page) => page.locator('.uml-name-input');
 

@@ -19,9 +19,9 @@ export interface EditorHandle {
   setDiagnostics(diagnostics: Diagnostic[]): void;
   undo(): void;
   redo(): void;
-  /** Undoes the last step when that brings the text back to `before`, without reporting the change:
-   *  the caller applies its replacement edits right after. Otherwise leaves the text as it is and
-   *  returns false. */
+  /** Undoes the last step when that brings the text back to `before`, reporting the change to
+   *  `onUndoLast` only: the caller applies its replacement edits right after. Otherwise leaves the
+   *  text as it is and returns false. */
   undoLast(before: string): boolean;
 }
 
@@ -31,6 +31,8 @@ interface Props {
   /** After every change to the text, with what changed (to map positions through it), and
    *  whether it is an undo or redo. */
   onChange(text: string, changes: ChangeDesc, fromHistory: boolean): void;
+  /** What `undoLast` took back, which `onChange` does not hear of: positions follow it too. */
+  onUndoLast?(changes: ChangeDesc): void;
   /** Cursor moved by the user (not by `select`). Offset in UTF-16 code units. */
   onCursor?(offset: number): void;
   /** Whether undo / redo are possible, after every change. */
@@ -71,11 +73,14 @@ const CANVAS_SELECT = 'select.canvas';
  *  presses on the same boxes is one undo step. */
 const NUDGE = 'input.type.nudge';
 
-export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
+export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  /** Set while `undoLast` probes the history: those changes are not reported. */
+  /** Set while `undoLast` probes the history: those changes are not reported, the last one kept. */
   const quiet = useRef(false);
+  const probed = useRef<ChangeDesc | null>(null);
+  const onUndoLastRef = useRef(onUndoLast);
+  onUndoLastRef.current = onUndoLast;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const onCursorRef = useRef(onCursor);
@@ -95,7 +100,10 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
         plantumlSupport,
         lintGutter(),
         EditorView.updateListener.of((u) => {
-          if (quiet.current) return;
+          if (quiet.current) {
+            if (u.docChanged) probed.current = u.changes;
+            return;
+          }
           if (u.docChanged) {
             if (!u.transactions.some((tr) => tr.isUserEvent(NUDGE))) lastNudge.current = null;
             const fromHistory = u.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'));
@@ -150,14 +158,18 @@ export function Editor({ ref, initial, onChange, onCursor, onHistory }: Props) {
     undoLast: (before) => {
       const v = view.current!;
       quiet.current = true;
+      probed.current = null;
       try {
         if (!undo(v)) return false;
-        if (v.state.doc.toString() === before) return true;
-        redo(v); // the last step was not the one that left `before`
-        return false;
+        if (v.state.doc.toString() !== before) {
+          redo(v); // the last step was not the one that left `before`
+          return false;
+        }
       } finally {
         quiet.current = false;
       }
+      if (probed.current) onUndoLastRef.current?.(probed.current);
+      return true;
     },
     select: ({ start, end }) => {
       const len = view.current!.state.doc.length;

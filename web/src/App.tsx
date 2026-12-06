@@ -4,7 +4,7 @@ import {
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
 import { MENUS, actionForKey, actionById, exportScope, scopeSubject, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat, type ExportScope } from './actions';
-import { CanvasDock } from './CanvasDock';
+import { CanvasDock, SequenceDock } from './CanvasDock';
 import { ClassBar } from './ClassBar';
 import { CommandPalette } from './CommandPalette';
 import { ContextMenu, type MenuState } from './ContextMenu';
@@ -24,26 +24,26 @@ import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Place, type Rect, type Size, placed,
 } from './geometry';
-import { BackIcon, Chevron, FocusIcon, KIND_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import { BackIcon, Chevron, FocusIcon, KIND_LABELS, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
 import { renderPng, renderSvg, type ExportOptions, type Scene } from './exportImage';
 import { InteractionContext, type InlineTarget, type Interaction, type SelectionTarget } from './interaction';
 import { NAME_CHAR, displayName } from './library';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
-import type { ClassModel, Element, ElementKind, Package, Range, RelationKind, SequenceModel, TextEdit } from './model';
+import type { ClassModel, Element, ElementKind, Package, ParticipantKind, Range, RelationKind, SequenceModel, TextEdit } from './model';
 import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
-import { SequenceCanvas } from './SequenceCanvas';
+import { SequenceCanvas, type SequenceHandlers } from './SequenceCanvas';
 import { itemAt, layoutSequence } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast } from './toast';
 import { useRoutes } from './useRoutes';
-import { RelationIds, type RelationRef } from './relationIds';
-import { diffEdit, errorMessage, mapThrough, reason, sequence, type Step } from './textEdits';
+import { RelationIds, SequenceIds, type RelationRef } from './anchors';
+import { diffEdit, errorMessage, mapThrough, reason, sequence, withId, type Step } from './textEdits';
 import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
@@ -108,6 +108,15 @@ function refusal(attempt: () => unknown): string | null {
   }
 }
 
+/** What deleting participant `id` from `text` takes with it; null when the core refuses. */
+function collateralOf(text: string, id: string): core.Collateral | null {
+  try {
+    return core.deleteParticipant(text, id).removed;
+  } catch {
+    return null;
+  }
+}
+
 /** Moves focus out of a text field (the source editor), so the canvas shortcuts work. */
 function blurEditor() {
   if (isTyping(document.activeElement)) (document.activeElement as HTMLElement).blur();
@@ -169,9 +178,13 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** Set when the text is a sequence diagram, which has its own canvas: `model` is then an empty
    *  class diagram (with the sequence diagram's diagnostics), so nothing class-only has a target. */
   const [seq, setSeq] = useState<SequenceModel | null>(null);
-  /** What is selected on the sequence canvas: the item or the declared participant whose text
-   *  holds offset `at` (which follows edits), or a participant picked on the canvas. */
-  const [seqPick, setSeqPick] = useState<{ at: number } | { participant: string } | null>(null);
+  /** What is selected on the sequence canvas: an item (by key) or a participant picked there, or
+   *  the item or declared participant whose text holds offset `at` of the source (which follows
+   *  edits). */
+  const [seqPick, setSeqPick] = useState<{ at: number } | { item: string } | { participant: string } | null>(null);
+  /** The participant whose name is typed on its head (see InlineName). A new one has the kind it
+   *  was created with and the text before it was. */
+  const [seqName, setSeqName] = useState<{ id: string; fresh?: { kind: ParticipantKind; before: string } } | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [toast, showToast] = useToast();
   const [fallback, setFallback] = useState<Positions>(new Map());
@@ -243,8 +256,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** The element a connection is being dragged from. */
   const connecting = useConnection((c) => (c.inProgress ? c.fromNode.id : null));
 
-  /** Stable relation keys, following every change to the text (see relationIds.ts). */
+  /** Stable keys of relations and of a sequence diagram's items, following every change to the
+   *  text (see anchors.ts). */
   const relationIds = useRef(new RelationIds()).current;
+  const seqIds = useRef(new SequenceIds()).current;
   /** The text `model` was parsed from, which its ranges point into. */
   const modelText = useRef('');
   const parse = useCallback((text: string) => {
@@ -252,9 +267,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     const sequence = read.diagram === 'sequence' ? read : null;
     const m: ClassModel = sequence ? { diagram: 'class', elements: [], packages: [], relations: [], diagnostics: sequence.diagnostics } : read as ClassModel;
     relationIds.assign(m.relations, text);
+    if (sequence) seqIds.assign(sequence, text);
     modelText.current = text;
     return { m, sequence };
-  }, [relationIds]);
+  }, [relationIds, seqIds]);
 
   /** Parses `text` into the model shown; returns it, or null when parsing failed. */
   const reparse = useCallback((text: string): ClassModel | null => {
@@ -279,20 +295,26 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   }, [showToast]);
   useEffect(() => { if (ready && editor.current) reparse(editor.current.getText()); }, [ready, reparse]);
 
+  /** Positions kept outside the text follow a change to it. */
+  const mapPositions = useCallback((changes: ChangeDesc) => {
+    relationIds.map(changes);
+    seqIds.map(changes);
+    setSeqPick((p) => (p && 'at' in p ? { at: changes.mapPos(p.at, -1) } : p));
+  }, [relationIds, seqIds]);
+
   const onTextChange = useCallback((text: string, changes: ChangeDesc, fromHistory: boolean) => {
     // Every change to the text passes here (canvas edits, typing, undo from either side). One
     // that is not the queued key repeats' own write (which takes them first) was made after them:
     // written later, they would land on the changed text, so they are dropped.
     takeNudge();
-    relationIds.map(changes);
-    setSeqPick((p) => (p && 'at' in p ? { at: changes.mapPos(p.at, -1) } : p));
+    mapPositions(changes);
     host.textChanged(text);
     clearTimeout(pending.current);
     pending.current = undefined;
     // Typing is parsed once it pauses; an undo or redo at once, so the canvas acts on its result.
     if (fromHistory) reparse(text);
     else pending.current = window.setTimeout(() => { pending.current = undefined; reparse(text); }, 150);
-  }, [host, reparse, relationIds]);
+  }, [host, reparse, mapPositions]);
 
   /** Runs core commands on the live text as one undoable edit and re-parses immediately. Returns
    *  the new model, or the core's message when a command refused.
@@ -540,16 +562,15 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const seqPicked = useMemo((): { item?: string; participant?: string } => {
     if (!seq || !seqPick) return {};
     if ('participant' in seqPick) return seq.participants.some((p) => p.id === seqPick.participant) ? seqPick : {};
+    if ('item' in seqPick) return seqLayout?.rows.some((r) => r.key === seqPick.item) ? seqPick : {};
     const { at } = seqPick;
     const item = itemAt(seq.items, at);
     if (item) return { item: item.key };
     return { participant: seq.participants.find((p) => p.declared && p.range.start <= at && at <= p.range.end)?.id };
-  }, [seq, seqPick]);
-  const pickSeq = useCallback((range: Range | null, participant?: string) => {
-    blurEditor(); // the shortcuts then act on the canvas (Esc clears the selection)
-    setSeqPick(!range ? null : participant !== undefined ? { participant } : { at: range.start });
-    if (range) editor.current?.select(range);
-  }, []);
+  }, [seq, seqLayout, seqPick]);
+  const participant = seq?.participants.find((p) => p.id === seqPicked.participant) ?? null;
+  // modelText is the text `seq` came from: parse sets both together.
+  const collateral = useMemo(() => (participant ? collateralOf(modelText.current, participant.id) : null), [participant]);
 
   /** What an export draws: the part of the canvas `scope` names, as laid out now. A part gets its
    *  own package frames, around only what it holds. */
@@ -874,6 +895,18 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     setNewName({ id, before, create });
   }, [getText, runEdit, selectOnly]);
 
+  /** The steps that give `name` to what `create` just made of the text `before`, as one undo step
+   *  with its creation: the creation is taken back and made again under the name, unless the
+   *  text changed since (then `rename`). Null when the name is refused, which a toast says. */
+  const nameCreated = useCallback((name: string, before: string, create: Step[], rename: Step[]): Step[] | null => {
+    const refused = refusal(() => sequence(before, create));
+    if (refused) {
+      showToast(`Can't name it ${name}: ${refused}`);
+      return null;
+    }
+    return editor.current!.undoLast(before) ? create : rename;
+  }, [showToast]);
+
   const naming = useMemo((): Naming => {
     const finish = (id: string) => {
       setNewName(null);
@@ -889,15 +922,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           finish(n.id);
           return true;
         }
-        const refused = refusal(() => sequence(n.before, n.create(name)));
-        if (refused) {
-          showToast(`Can't name it ${name}: ${refused}`);
+        const steps = nameCreated(name, n.before, n.create(name), [(t) => core.renameElement(t, n.id, name)]);
+        if (!steps) {
           if (final) finish(n.id);
           return final;
         }
-        // Creating and naming is one undo step: the creation is taken back and made again under
-        // the typed name, unless the text changed since (then the element is renamed).
-        const m = runEdit(editor.current.undoLast(n.before) ? n.create(name) : (t) => core.renameElement(t, n.id, name));
+        const m = runEdit(steps);
         const id = m ? join(parentOf(n.id), name) : n.id;
         if (m) selectOnly([id]);
         if (m || final) finish(id);
@@ -905,7 +935,71 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       },
       cancel: () => { if (newName) finish(newName.id); },
     };
-  }, [newName, runEdit, selectOnly, showToast]);
+  }, [newName, nameCreated, runEdit, selectOnly]);
+  /** Declares a participant with a default name (`Actor`, `Actor2`…), last in the order, selects
+   *  it and opens the name field on its head. */
+  const newParticipant = useCallback((kind: ParticipantKind) => {
+    setMenu(null);
+    const s = seqRef.current;
+    if (!s) return;
+    const name = freshName(PARTICIPANT_LABELS[kind], (n) => s.participants.some((p) => p.id === n || p.label === n));
+    const before = getText();
+    // Its id is the name, or the alias the core gives a name of several words.
+    let id = name;
+    if (!runEdit(withId((t) => core.addParticipant(t, kind, name), (made) => { id = made; }))) return;
+    setSeqPick({ participant: id });
+    setSeqName({ id, fresh: { kind, before } });
+  }, [getText, runEdit]);
+
+  const renameParticipant = useCallback((id: string) => {
+    setMenu(null);
+    setSeqPick({ participant: id });
+    setSeqName({ id });
+  }, []);
+
+  const moveParticipant = useCallback((id: string, to: number) => {
+    if (runEdit((t) => core.moveParticipant(t, id, to))) setSeqPick({ participant: id });
+  }, [runEdit]);
+
+  const deleteParticipant = useCallback((id: string) => {
+    if (runEdit((t) => core.deleteParticipant(t, id).edits)) setSeqPick(null);
+  }, [runEdit]);
+
+  const seqNaming = useMemo((): Naming => {
+    /** Writes the name typed on the head: the participant's id then, or null when refused. */
+    const write = (typed: string): string | null => {
+      const n = seqName!;
+      const name = typed.trim();
+      const p = seqRef.current?.participants.find((x) => x.id === n.id);
+      if (!name || !p || name === p.label || !editor.current) return n.id;
+      const { fresh } = n;
+      let id = n.id;
+      const got = (made: string) => { id = made; };
+      const rename = [withId((t) => core.renameParticipant(t, n.id, name), got)];
+      const steps = fresh ? nameCreated(name, fresh.before, [withId((t) => core.addParticipant(t, fresh.kind, name), got)], rename) : rename;
+      return steps && runEdit(steps) ? id : null;
+    };
+    const commit = (typed: string, final: boolean) => {
+      if (!seqName) return true;
+      const id = write(typed);
+      if (id !== null) setSeqPick({ participant: id });
+      if (id !== null || final) setSeqName(null);
+      return id !== null;
+    };
+    return {
+      id: seqName?.id ?? null,
+      commit,
+      cancel: () => setSeqName(null),
+      // A row of new participants is named one after the other.
+      next: seqName?.fresh && ((typed) => {
+        const { kind } = seqName.fresh!;
+        if (!commit(typed, false)) return false;
+        newParticipant(kind);
+        return true;
+      }),
+    };
+  }, [seqName, nameCreated, runEdit, newParticipant]);
+
   /** A new element's top-left when it is created at the point `at`. */
   const pointAnchor = (at: XYPosition): [number, number] => [Math.round(at.x - 60), Math.round(at.y - 15)];
 
@@ -1167,11 +1261,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     const spec: core.NoteSpec = { text: 'New note', alias: null, attach: attachTo ? { target: attachTo, side: 'right' } : null, links: [] };
     // The note's id (its generated alias) is known once the core has written it.
     let id = '';
-    const add: Step = (t) => {
-      const r = core.addNote(t, pkg, spec, spot ? spot.place(NEW_ELEMENT) : [Math.round(at!.point.x), Math.round(at!.point.y)]);
-      id = r.id;
-      return r.edits;
-    };
+    const add = withId((t) => core.addNote(t, pkg, spec, spot ? spot.place(NEW_ELEMENT) : [Math.round(at!.point.x), Math.round(at!.point.y)]), (made) => { id = made; });
     if (!runEdit([add, (t) => placed(id, spot?.place).flatMap((s) => s(t))])) return;
     selectOnly([id]);
     inspect(`el:${id}`, 'text');
@@ -1219,6 +1309,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       if (typeof r === 'string') return reason(r);
       const target = typeof select === 'function' ? select() : select;
       if (target && 'element' in target) selectOnly([target.element]);
+      else if (target && 'participant' in target) setSeqPick(target);
       else if (target) {
         selectNode(null);
         setSelectedEdge(null);
@@ -1227,6 +1318,35 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       return null;
     },
   }), [openEditor, openRelationEditor, runEdit, attempt, relationByKey, relationRef, selectAlone, selectOnly, selectNode, getText, getZoom, setCenter]);
+
+  const seqHandlers = useMemo((): SequenceHandlers => {
+    /** The action context of participant `id`, for the menu opened on it; `collateral`: for a
+     *  menu that deletes. */
+    const target = (id: string, collateral: boolean) => {
+      const participant = seqRef.current?.participants.find((p) => p.id === id);
+      return participant && contextFor.current({ participant, collateral: collateral ? collateralOf(modelText.current, id) : null });
+    };
+    return {
+      pick: (range, picked) => {
+        blurEditor(); // the shortcuts then act on the canvas (Esc clears the selection)
+        setSeqPick(picked ?? null);
+        if (range) editor.current?.select(range);
+      },
+      rename: renameParticipant,
+      move: moveParticipant,
+      add: () => newParticipant('participant'),
+      kindMenu: (id, x, y) => {
+        const c = target(id, false);
+        if (c) setMenu({ x, y, title: 'Kind', items: buildMenu(MENUS.participantKind, c) });
+      },
+      menu: (id, x, y) => {
+        const c = id === null ? contextFor.current() : target(id, true);
+        if (!c) return;
+        if (id !== null) setSeqPick({ participant: id });
+        setMenu({ x, y, title: id === null ? undefined : c.participant!.label, items: buildMenu(id === null ? MENUS.sequence : MENUS.participant, c) });
+      },
+    };
+  }, [renameParticipant, moveParticipant, newParticipant]);
 
   /** Adds a relation of the last used kind and selects it, so its type is one click (or key) away. */
   const connect = useCallback((from: string, to: string) => {
@@ -1420,6 +1540,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     goToward, walkRelations, focusElement, selectAll, copy, duplicate,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
+    newParticipant, renameParticipant, moveParticipant, deleteParticipant,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
     toggleInspector: inspector.toggle,
@@ -1445,6 +1566,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     model: seq ? null : model,
     sequence: seq,
     sequenceSelected: (seqPicked.item ?? seqPicked.participant) !== undefined,
+    participant,
+    collateral,
     elements: selectedIds.map((id) => model?.elements.find((e) => e.id === id)).filter((e): e is Element => !!e),
     relation: selectedRel ?? null,
     relationFrom,
@@ -1510,7 +1633,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const selectedOne = selectedIds.length === 1 && !selectedRel && !selectedPackage ? model?.elements.find((e) => e.id === selectedIds[0]) : undefined;
   /** The one selected class, which gets the class bar (not while it is being named). */
   const barFor = selectedOne && selectedOne.kind !== 'note' && newName?.id !== selectedOne.id ? selectedOne : undefined;
-  const hint = inline
+  const hint = seqName
+      ? seqName.fresh ? '↵ save · Tab save and add the next · Esc keeps the name' : '↵ save · Esc cancel'
+    : participant
+      ? `↵ rename · drag or ${ALT}+←/→ move · ⌫ delete · ${more}`
+    : inline
       ? inline.part === 'new-member' ? null : '↵ save · Esc cancel'
     : drop
       ? drop.refused
@@ -1558,7 +1685,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             Source
           </button>
         )}
-        <button className={inspector.mode === 'rail' || seq ? '' : 'on'} onClick={inspector.toggle} disabled={!!seq} title={seq ? 'The inspector edits class diagrams' : `Show or hide the inspector (${hintOf('view.toggleInspector')})`}>
+        <button className={inspector.mode === 'rail' ? '' : 'on'} onClick={inspector.toggle} title={`Show or hide the inspector (${hintOf('view.toggleInspector')})`}>
           <span className="label">Inspector</span>
         </button>
         <span className="toolbar-sep" />
@@ -1601,7 +1728,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           inert={!sourceShown}
           {...(narrow && { role: 'tabpanel', 'aria-labelledby': 'source-tab' })}
         >
-          <Editor ref={editor} initial={initial} onChange={onTextChange} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
+          <Editor ref={editor} initial={initial} onChange={onTextChange} onUndoLast={mapPositions} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
           {(parseError || diagnostics.length > 0) && (
             <details className="diagnostics" open>
               <summary>
@@ -1636,7 +1763,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
         >
           <MarkerDefs />
           {seqLayout ? (
-            <SequenceCanvas ref={seqCanvas} layout={seqLayout} pickedItem={seqPicked.item ?? null} pickedParticipant={seqPicked.participant ?? null} onPick={pickSeq} />
+            <NamingContext value={seqNaming}>
+              <SequenceCanvas ref={seqCanvas} layout={seqLayout} pickedItem={seqPicked.item ?? null} pickedParticipant={seqPicked.participant ?? null} handlers={seqHandlers} />
+            </NamingContext>
           ) : (
           <InteractionContext value={interaction}><NamingContext value={naming}>
             <ReactFlow
@@ -1743,12 +1872,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
                 {toast && <div className="toast" role="status" data-canvas-control>{toast}</div>}
                 {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
               </div>
-              {!seq && <CanvasDock context={context} />}
+              {seq ? <SequenceDock context={context} /> : <CanvasDock context={context} />}
             </div>
           </div>
         </main>
-        {inspector.mode !== 'docked' && !seq && <InspectorRail onOpen={inspector.show} selected={selectionKey(context) !== 'diagram'} />}
-        {inspector.mode !== 'rail' && model && !seq && (
+        {inspector.mode !== 'docked' && <InspectorRail onOpen={inspector.show} selected={selectionKey(context) !== 'diagram'} />}
+        {inspector.mode !== 'rail' && model && (
           <ErrorBoundary key={selectionKey(context)} onError={(e) => showToast(`The inspector failed: ${e.message}. Your diagram is unchanged.`)}>
             <Inspector
               context={{ ...context, model }}

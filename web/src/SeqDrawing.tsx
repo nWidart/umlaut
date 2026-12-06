@@ -1,7 +1,7 @@
 // A laid-out sequence diagram as SVG shapes, the same for the canvas, the export and the
 // library's miniature. Colours come from the theme tokens through `t`: CSS variables on the page,
 // their values in an exported file.
-import type { ReactNode } from 'react';
+import { memo, type ReactNode } from 'react';
 import { DASH } from './edges';
 import { stereoText, textWidth } from './geometry';
 import { PARTICIPANT_COLORS, PARTICIPANT_GLYPHS, PARTICIPANT_LABELS } from './icons';
@@ -22,6 +22,8 @@ interface Props {
   /** What is selected on the canvas: an item of the body (by key) or a participant (by id). */
   pickedItem?: string | null;
   pickedParticipant?: string | null;
+  /** The participant being dragged along the strip, and how far. */
+  drag?: { id: string; dx: number } | null;
 }
 
 /** A colour as PlantUML writes it (`#red`, `#FF8800`), for SVG; null when it is not a plain one. */
@@ -48,7 +50,8 @@ function arrowHead(kind: SeqHead, x: number, y: number, dir: number, color: stri
   }
 }
 
-export function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null }: Props) {
+// Memoised: a dragged head redraws the strip on every move, not the body under it.
+export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, drag = null }: Props) {
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
   const sans = sansFont(t);
@@ -75,7 +78,10 @@ export function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipa
     const text = Math.max(...c.lines.map((l) => textWidth(l, SEQ_FONTS.name)));
     const left = c.x - (HEAD.icon + HEAD.gap + text) / 2;
     return (
-      <g key={p.id} data-participant={p.id} aria-selected={interactive ? selected : undefined}>
+      <g
+        key={p.id} data-participant={p.id} aria-selected={interactive ? selected : undefined}
+        className={drag?.id === p.id ? 'seq-dragged' : undefined} transform={drag?.id === p.id ? `translate(${drag.dx},0)` : undefined}
+      >
         <title>{`${PARTICIPANT_LABELS[p.kind]} ${p.id}${p.declared ? '' : ' (not declared)'}`}</title>
         <rect
           x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={8} {...fill(t('surface-node'))}
@@ -83,10 +89,14 @@ export function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipa
         />
         <path d={`M${r.x + 9},${r.y + 2.5}H${r.x + r.width - 9}`} stroke={color} strokeWidth={2.5} strokeLinecap="round" />
         {stereo && <text x={c.x} y={baseline(r.y + 5 + HEAD.stereo / 2, 11)} textAnchor="middle" {...sans(11)} fill={t('text-secondary')}>{stereo}</text>}
-        <rect x={left + 0.5} y={mid - HEAD.icon / 2 + 0.5} width={HEAD.icon - 1} height={HEAD.icon - 1} rx={4.5} {...fill(color, 0.14)} {...stroke(color, 0.32)} />
-        <svg x={left + (HEAD.icon - 13) / 2} y={mid - 13 / 2} width={13} height={13} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-          {PARTICIPANT_GLYPHS[p.kind]}
-        </svg>
+        {/* On the canvas the icon is a button: a click offers the other kinds. */}
+        <g data-kind-of={interactive ? p.id : undefined}>
+          {interactive && <title>{`${PARTICIPANT_LABELS[p.kind]}: change kind`}</title>}
+          <rect x={left + 0.5} y={mid - HEAD.icon / 2 + 0.5} width={HEAD.icon - 1} height={HEAD.icon - 1} rx={4.5} {...fill(color, 0.14)} {...stroke(color, 0.32)} />
+          <svg x={left + (HEAD.icon - 13) / 2} y={mid - 13 / 2} width={13} height={13} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+            {PARTICIPANT_GLYPHS[p.kind]}
+          </svg>
+        </g>
         <text {...sans(13, 600)} fill={t('text-primary')}>
           {c.lines.map((l, i) => (
             <tspan key={i} x={left + HEAD.icon + HEAD.gap} y={baseline(mid + (i - (c.lines.length - 1) / 2) * LINE, 13)}>{l}</tspan>
@@ -316,4 +326,4 @@ export function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipa
       {heads.map(head)}
     </g>
   );
-}
+});

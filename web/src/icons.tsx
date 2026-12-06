@@ -74,15 +74,23 @@ export const PARTICIPANT_COLORS: Record<ParticipantKind, ElementKind> = {
   database: 'record', collections: 'abstract_class', queue: 'protocol',
 };
 
+export const PARTICIPANT_KINDS = Object.keys(PARTICIPANT_LABELS) as ParticipantKind[];
+
+/** A kind an icon stands for: an element kind or a package, or a participant kind. */
+export type KindRef = IconKind | { participant: ParticipantKind };
+
 /** A kind's glyph on a tinted rounded square of `size` px (20 in node headers, 16 in menu rows).
  *  Decorative: the kind is always named next to it, or by the button that holds it. */
-export function KindIcon({ kind, size = 20 }: { kind: IconKind; size?: number }) {
-  const style = { '--kind': kindColor(kind), width: size, height: size, borderRadius: size / 4 } as CSSProperties;
+export function KindIcon({ kind, size = 20 }: { kind: KindRef; size?: number }) {
+  const [color, shape] = typeof kind === 'object'
+    ? [PARTICIPANT_COLORS[kind.participant], PARTICIPANT_GLYPHS[kind.participant]]
+    : [kind, GLYPHS[kind]];
+  const style = { '--kind': kindColor(color), width: size, height: size, borderRadius: size / 4 } as CSSProperties;
   const glyph = Math.round(size * 0.65);
   return (
     <span className="kind-icon" style={style} aria-hidden="true">
       <svg width={glyph} height={glyph} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-        {GLYPHS[kind]}
+        {shape}
       </svg>
     </span>
   );

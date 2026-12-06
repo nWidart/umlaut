@@ -1002,6 +1002,11 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
   .canvas-chrome:has(.canvas-dock) .viewport-pill { align-self: start; }
   .canvas-center { justify-self: center; }
 }
+/* A sequence diagram's pill is in a layer of its own (SequenceCanvas.tsx), clear of the
+   participants at the top: where it would meet the dock, it sits above it and its hint. */
+@container (max-width: 559px) {
+  .seq-canvas + .canvas-chrome .viewport-pill { margin-bottom: 88px; }
+}
 
 /* ---- Empty canvas: centred prompt on a diagram with nothing in it ---- */
 /* Inset clears the dock and viewport pill below (and the pill at the top left on narrow
@@ -1081,6 +1086,22 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 .seq-row:hover { fill: color-mix(in srgb, var(--surface-hover) 70%, transparent); }
 .seq-row[aria-selected='true'] { fill: var(--accent-soft-strong); }
 .seq-canvas [data-participant] { cursor: pointer; }
+.seq-canvas.dragging, .seq-canvas.dragging [data-participant] { cursor: grabbing; }
+/* A head's icon is a button for its kind. */
+.seq-canvas [data-kind-of]:hover > rect { fill-opacity: 0.28; stroke-opacity: 0.9; }
+.seq-dragged { opacity: 0.72; }
+.seq-drop { fill: var(--accent); }
+.seq-main { position: relative; }
+/* The name field over the head being named (InlineName). */
+.seq-name { position: absolute; z-index: 2; display: flex; align-items: center; }
+.seq-name .uml-name-input { width: 100%; height: 100%; min-height: 26px; text-align: center; border-radius: 8px; }
+.seq-add { cursor: pointer; outline: none; }
+.seq-add circle { fill: var(--surface-node); stroke: var(--border-node); }
+.seq-add path { fill: none; stroke: var(--text-secondary); stroke-width: 1.6; stroke-linecap: round; }
+.seq-add:hover circle { fill: var(--accent-soft); stroke: var(--accent); }
+.seq-add:hover path, .seq-add:focus-visible path { stroke: var(--accent); }
+.seq-add:focus-visible circle { stroke: var(--accent); stroke-width: 2; }
 @media (prefers-reduced-motion: no-preference) {
   .seq-row { transition: fill 0.1s; }
+  .seq-add circle, .seq-add path { transition: fill 0.1s, stroke 0.1s; }
 }
