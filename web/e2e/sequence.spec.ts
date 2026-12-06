@@ -17,9 +17,16 @@ async function rowOf(page: Page, label: string) {
 }
 
 const selectedRows = (page: Page) => page.locator('.seq-row[aria-selected="true"]');
+/** Where the drawing is on the canvas: its body, the top of the participants' strip, and whether
+ *  all its width is in view. */
+const view = (page: Page) => page.evaluate(() => {
+  const rect = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+  const c = rect('.seq-canvas'), b = rect('.seq-body');
+  return { x: b.left - c.left, y: b.top - c.top, width: b.width, height: b.height, strip: rect('.seq-header').top - c.top, fits: b.left >= c.left && b.right <= c.right };
+});
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: participants in order under a strip that stays in view, numbered messages, bars, frames, notes and undrawn lines as rows; it zooms, and has no class controls', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: participants in order, all in the first view, numbered messages, bars, frames, notes and undrawn lines as rows; it has no class controls', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page);
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
@@ -46,31 +53,75 @@ test('a sequence diagram is drawn on its own canvas: participants in order under
   // Statements that are not drawn show as rows of their text.
   await expect(page.locator('[data-raw] text')).toHaveText(['title Checkout', 'autonumber']);
 
-  // The participants stay at the top while the body scrolls.
-  const stripOffset = () => page.evaluate(() =>
-    document.querySelector('.seq-header')!.getBoundingClientRect().top - document.querySelector('.seq-canvas')!.getBoundingClientRect().top);
-  await canvas(page).evaluate((c) => { c.scrollTop = 200; });
-  expect(await canvas(page).evaluate((c) => c.scrollTop)).toBe(200);
-  expect(await stripOffset()).toBe(0);
+  expect(await view(page)).toMatchObject({ fits: true, strip: 0 });
 
-  // The first view shows every participant; the pill zooms the drawing.
+  // Nothing that only edits class diagrams.
+  await expect(page.locator('.canvas-dock')).toHaveCount(0);
+  await expect(page.getByRole('toolbar', { name: 'View' }).getByRole('button')).toHaveCount(4);
+  await expect(page.getByRole('button', { name: 'Inspector', exact: true })).toBeDisabled();
+  await expect(page.getByRole('complementary', { name: 'Inspector' })).toHaveCount(0);
+  await expect(page.getByText('No problems')).toBeVisible();
+});
+
+test('the sequence canvas pans with the wheel and with a drag, which keeps the selection; it zooms about the pointer with Ctrl and the wheel and with a pinch, and from the pill; the pill and the Fit view action fit it; the strip stays at the top and the pill is clear of it', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await openSequence(page);
+  const box = (await canvas(page).boundingBox())!;
+  const save = await rowOf(page, 'save(order)');
+  await save.click();
+  const start = await view(page);
+  expect(start.strip).toBe(0);
+  const pill = (await page.getByRole('toolbar', { name: 'View' }).boundingBox())!;
+  expect(pill.y).toBeGreaterThan(box.y + start.y);
+
+  const x = box.x + 300, y = box.y + 300;
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(120, 200);
+  await expect.poll(() => view(page)).toMatchObject({ x: start.x - 120, y: start.y - 200, strip: 0 });
+  await page.mouse.down();
+  await page.mouse.move(x + 60, y + 40, { steps: 4 });
+  await expect(canvas(page)).toHaveCSS('cursor', 'grabbing');
+  await page.mouse.up();
+  expect(await view(page)).toMatchObject({ x: start.x - 60, y: start.y - 160 });
+  await expect(canvas(page)).toHaveCSS('cursor', 'grab');
+  await expect(save).toHaveAttribute('aria-selected', 'true');
+
+  // What is under the pointer, as a part of the body, stays under it.
+  const under = async () => {
+    const v = await view(page);
+    return { v, at: [(300 - v.x) / v.width, (300 - v.y) / v.height] };
+  };
+  const before = await under();
+  await page.mouse.move(x, y);
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up('Control');
+  await expect.poll(async () => (await view(page)).width).toBeGreaterThan(before.v.width);
+  const wheeled = await under();
+  // WebKit's pinch, which the desktop app on macOS gets.
+  await canvas(page).evaluate((c, [clientX, clientY]) => {
+    for (const [type, scale] of [['gesturestart', 1], ['gesturechange', 0.5]] as const) c.dispatchEvent(Object.assign(new Event(type), { scale, clientX, clientY }));
+  }, [x, y]);
+  await expect.poll(async () => (await view(page)).width).toBeCloseTo(wheeled.v.width / 2, 0);
+  for (const zoomed of [wheeled, await under()]) {
+    expect(zoomed.at[0]).toBeCloseTo(before.at[0], 2);
+    expect(zoomed.at[1]).toBeCloseTo(before.at[1], 2);
+  }
+
   const level = page.getByRole('button', { name: /^Zoom \d+%/ });
-  const width = () => page.locator('.seq-body').evaluate((s) => s.getBoundingClientRect().width);
-  expect(await canvas(page).evaluate((c) => c.scrollWidth <= c.clientWidth)).toBe(true);
-  const fitted = await width();
-  await page.getByRole('button', { name: 'Zoom in' }).click();
-  expect(await width()).toBeGreaterThan(fitted);
   await level.click();
   await expect(level).toHaveText('100%');
   await page.getByRole('button', { name: 'Zoom out' }).click();
   await expect(level).toHaveText('80%');
-
-  // Nothing that only edits class diagrams.
-  await expect(page.locator('.canvas-dock')).toHaveCount(0);
-  await expect(page.getByRole('toolbar', { name: 'View' }).getByRole('button')).toHaveCount(3);
-  await expect(page.getByRole('button', { name: 'Inspector', exact: true })).toBeDisabled();
-  await expect(page.getByRole('complementary', { name: 'Inspector' })).toHaveCount(0);
-  await expect(page.getByText('No problems')).toBeVisible();
+  expect(await view(page)).toMatchObject({ fits: false });
+  // The button, then the action.
+  await page.getByRole('button', { name: 'Fit view' }).click();
+  expect(await view(page)).toMatchObject({ fits: true, strip: 0 });
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.keyboard.press('ControlOrMeta+k');
+  await page.keyboard.type('Fit view');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => view(page)).toMatchObject({ fits: true, strip: 0 });
 });
 
 test('the selection goes both ways between the sequence canvas and the source, follows edits and clears with Escape', async ({ page }) => {

@@ -37,14 +37,14 @@ import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './node
 import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
-import { SEQ_PAD, SequenceCanvas } from './SequenceCanvas';
+import { SequenceCanvas } from './SequenceCanvas';
 import { itemAt, layoutSequence } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast } from './toast';
 import { useRoutes } from './useRoutes';
 import { RelationIds, type RelationRef } from './relationIds';
 import { diffEdit, errorMessage, mapThrough, reason, sequence, type Step } from './textEdits';
-import { Minimap, ViewportPill, ZoomPill, useMinimap } from './ViewportPill';
+import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
 
@@ -172,7 +172,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** What is selected on the sequence canvas: the item or the declared participant whose text
    *  holds offset `at` (which follows edits), or a participant picked on the canvas. */
   const [seqPick, setSeqPick] = useState<{ at: number } | { participant: string } | null>(null);
-  const [seqZoom, setSeqZoom] = useState(1);
   const [parseError, setParseError] = useState<string | null>(null);
   const [toast, showToast] = useToast();
   const [fallback, setFallback] = useState<Positions>(new Map());
@@ -537,14 +536,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   }, [visibleRelations, routes, hovered, selectedEdge, focused, focus]);
 
   const seqLayout = useMemo(() => seq && layoutSequence(seq), [seq]);
-  // The first view of a sequence diagram wider than the canvas: all its participants.
-  const seqFitted = useRef(false);
-  useEffect(() => {
-    const room = canvasEl.current?.clientWidth;
-    if (seqFitted.current || !seqLayout || !room) return;
-    seqFitted.current = true;
-    setSeqZoom(Math.min(1, Math.max(0.5, Math.floor((room / (seqLayout.width + 2 * SEQ_PAD)) * 20) / 20)));
-  }, [seqLayout]);
   /** The selection on the sequence canvas: an item's key, or a participant's id. */
   const seqPicked = useMemo((): { item?: string; participant?: string } => {
     if (!seq || !seqPick) return {};
@@ -860,7 +851,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     }
   }, [model, commitPositions, showToast]);
 
-  const fit = useCallback(() => fitView({ ...FIT, duration: 200 }), [fitView]);
+  const seqCanvas = useRef<{ fit(): void }>(null);
+  const fit = useCallback(() => { if (seqRef.current) seqCanvas.current?.fit(); else fitView({ ...FIT, duration: 200 }); }, [fitView]);
   const select = useCallback((r: Range) => editor.current?.select(r), []);
   const showInSource = useCallback((r: Range) => { showPane(); select(r); }, [showPane, select]);
 
@@ -1644,7 +1636,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
         >
           <MarkerDefs />
           {seqLayout ? (
-            <SequenceCanvas layout={seqLayout} zoom={seqZoom} pickedItem={seqPicked.item ?? null} pickedParticipant={seqPicked.participant ?? null} onPick={pickSeq} />
+            <SequenceCanvas ref={seqCanvas} layout={seqLayout} pickedItem={seqPicked.item ?? null} pickedParticipant={seqPicked.participant ?? null} onPick={pickSeq} />
           ) : (
           <InteractionContext value={interaction}><NamingContext value={naming}>
             <ReactFlow
@@ -1745,14 +1737,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           )}
           {blank && <EmptyCanvas context={context} />}
           <div className="canvas-chrome">
-            {seq ? (
-              <ZoomPill
-                zoom={seqZoom}
-                onZoom={(to) => setSeqZoom((z) => (to === 'reset' ? 1 : Math.min(2, Math.max(0.25, Math.round(z * (to === 'in' ? 125 : 80)) / 100))))}
-              />
-            ) : (
-              <ViewportPill context={context} />
-            )}
+            {!seq && <ViewportPill context={context} />}
             <div className="canvas-center">
               <div className="canvas-above">
                 {toast && <div className="toast" role="status" data-canvas-control>{toast}</div>}
