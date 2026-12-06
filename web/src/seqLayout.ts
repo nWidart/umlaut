@@ -124,6 +124,8 @@ export interface SeqSlot {
   /** The innermost frame section it is in, as its tab and label read ("alt [paid]"); null at the
    *  top level. */
   scope: string | null;
+  /** The key of the frame it is in, the innermost; null at the top level. */
+  frame: string | null;
 }
 
 export interface SeqLayout {
@@ -188,21 +190,62 @@ const bracketed = (label: string | null) => (label ? `[${label}]` : '');
 
 /** The item with key `key`. */
 export function findItem(items: SeqItem[], key: string): SeqItem | undefined {
-  for (const it of items) {
-    if (it.key === key) return it;
-    if (it.type !== 'group') continue;
-    for (const s of it.sections) {
-      const inner = findItem(s.items, key);
-      if (inner) return inner;
-    }
-  }
-  return undefined;
+  const h = holderOf(items, key);
+  return h?.list[h.index];
 }
 
 /** The message with key `key`, if that item is one. */
 export function messageIn(items: SeqItem[], key: string): Message | null {
   const item = findItem(items, key);
   return item?.type === 'message' ? item : null;
+}
+
+/** The key of a message drafted with the keyboard, and the id of the participant drafted with it:
+ *  no statement or participant has them (names are trimmed). */
+export const DRAFT = ' draft';
+export const NEW_PARTICIPANT = ' new';
+
+/** The list that holds item `key` (the body, or a section of a frame), its place in it, and the
+ *  gap right under it in that list. */
+export function holderOf(items: SeqItem[], key: string, end: SlotAt = { end: true }): { list: SeqItem[]; index: number; below: SlotAt } | null {
+  for (const [index, it] of items.entries()) {
+    if (it.key === key) {
+      const next = items[index + 1];
+      return { list: items, index, below: next ? { before: next.key } : end };
+    }
+    if (it.type !== 'group') continue;
+    for (const [section, s] of it.sections.entries()) {
+      const found = holderOf(s.items, key, { endOf: it.key, section });
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** The keys of the items from `a` to `b` (either first) when one list holds both; else `a`'s. */
+export function rowsBetween(items: SeqItem[], a: string, b: string): string[] {
+  const h = holderOf(items, a);
+  const j = h?.list.findIndex((it) => it.key === b) ?? -1;
+  if (!h || j < 0) return [a];
+  return h.list.slice(Math.min(h.index, j), Math.max(h.index, j) + 1).map((it) => it.key);
+}
+
+/** Whether two gaps are the same. */
+export const sameSlot = (a: SlotAt, b: SlotAt) =>
+  'before' in a ? 'before' in b && a.before === b.before : 'endOf' in a ? 'endOf' in b && a.endOf === b.endOf && a.section === b.section : 'end' in b;
+
+/** `items` with `item` written into gap `slot`. */
+export function insertItem(items: SeqItem[], slot: SlotAt, item: SeqItem): SeqItem[] {
+  if ('end' in slot) return [...items, item];
+  return items.flatMap((it): SeqItem[] => {
+    const here = 'before' in slot && slot.before === it.key ? [item] : [];
+    if (it.type !== 'group') return [...here, it];
+    const sections = it.sections.map((s, i) => ({
+      ...s,
+      items: 'endOf' in slot && slot.endOf === it.key && slot.section === i ? [...s.items, item] : insertItem(s.items, slot, item),
+    }));
+    return [...here, { ...it, sections }];
+  });
 }
 
 /** Whether a message from `from` to `to` right under `prev` answers it: `prev` is the same call
@@ -324,7 +367,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
 
   /** Places `items` as rows from `y` down, with the gap before each and the one that ends them
    *  (`end`, in frame section `scope`); returns the x span of what they draw. */
-  const place = (items: SeqItem[], depth: number, end: SlotAt, scope: string | null): [number, number] => {
+  const place = (items: SeqItem[], depth: number, end: SlotAt, scope: string | null, frame: string | null): [number, number] => {
     const above = (i: number) => {
       const prev = items[i - 1];
       return prev?.type === 'message' ? prev : null;
@@ -339,7 +382,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
     let noteAbove: { y: number; bottom: number } | null = null;
     for (const [i, it] of items.entries()) {
       // A `/ note` is beside the note above it: nothing goes between the two.
-      if (!(it.type === 'note' && it.aligned && noteAbove)) slots.push({ y, at: { before: it.key }, prev: above(i), scope });
+      if (!(it.type === 'note' && it.aligned && noteAbove)) slots.push({ y, at: { before: it.key }, prev: above(i), scope, frame });
       const base = { key: it.key, range: it.range, y, depth };
       const row = (height: number, at = y + height / 2) => {
         eventY.set(it.key, at);
@@ -421,7 +464,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
           }
           const before = y;
           const label = i ? s.label ?? 'else' : head.label;
-          const [a, b] = place(s.items, depth + 1, { endOf: it.key, section: i }, `${head.tab}${label ? ` [${label}]` : ''}`);
+          const [a, b] = place(s.items, depth + 1, { endOf: it.key, section: i }, `${head.tab}${label ? ` [${label}]` : ''}`, it.key);
           glo = Math.min(glo, a);
           ghi = Math.max(ghi, b);
           if (y === before) y += 12; // an empty section keeps some room
@@ -461,10 +504,10 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
       if (!isNote) noteAbove = null;
     }
     // In the middle of the room an empty section keeps.
-    slots.push({ y: items.length ? y : y + 6, at: end, prev: above(items.length), scope });
+    slots.push({ y: items.length ? y : y + 6, at: end, prev: above(items.length), scope, frame });
     return [lo, hi];
   };
-  const [lo, hi] = place(model.items, 0, { end: true }, null);
+  const [lo, hi] = place(model.items, 0, { end: true }, null, null);
   const bottom = y + 14;
 
   const columns = ps.map((p, i): SeqColumn => {

@@ -649,7 +649,14 @@ impl<'a> Ctx<'a> {
             (p.id.clone(), line)
         };
         let pins = after.arrange(&desired, None, None, &gone.map(plain).collect())?;
-        let edits = diff(self.src, &apply(&text, &pins));
+        // Declarations above what the edits change are where they are in both texts: written
+        // beside the edits, which stay as they are (a moved block stays one delete and one insert).
+        let first = edits.first().map_or(u32::MAX, |e| e.start);
+        let edits = if pins.iter().all(|p| p.end <= first) {
+            joined(pins.into_iter().chain(edits).collect())
+        } else {
+            diff(self.src, &apply(&text, &pins))
+        };
         let model = self.edited(&edits);
         Ok((edits, model))
     }

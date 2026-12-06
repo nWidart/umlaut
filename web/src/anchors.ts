@@ -60,9 +60,20 @@ class Anchors {
     return all;
   }
 
+  /** Puts the anchor of `key` where its statement starts now. */
+  protected place(key: string, at: number) {
+    this.anchors.set(key, at);
+  }
+
   /** Where the statement `key` starts in the current text. */
   protected at(key: string) {
     return this.anchors.get(key);
+  }
+
+  /** The key of the statement that starts at `at` in the current text. */
+  protected keyAt(at: number) {
+    for (const [key, a] of this.anchors) if (a === at) return key;
+    return undefined;
   }
 }
 
@@ -83,23 +94,44 @@ export class RelationIds extends Anchors {
   }
 }
 
+/** Every item in `items` (and every note on a message), in text order: the order `assign` keys
+ *  them in. */
+export function flatItems(items: SeqItem[], out: (SeqItem | SeqNote)[] = []): (SeqItem | SeqNote)[] {
+  for (const it of items) {
+    out.push(it);
+    if (it.type === 'message') out.push(...it.notes);
+    else if (it.type === 'group') for (const s of it.sections) flatItems(s.items, out);
+  }
+  return out;
+}
+
 export class SequenceIds extends Anchors {
+  /** Items a move is taking elsewhere: the text the move leaves, and each one's key with where
+   *  it starts in that text. A move takes text out and writes it again, which no anchor follows. */
+  private carried: { text: string; to: [string, number][] } | null = null;
+
   constructor() {
     super('s');
+  }
+
+  /** The items starting at the first offset of each of `moved` (in the current text) go to its
+   *  second, in `text`, the text an edit about to be made leaves: the next parse of that text
+   *  gives them their keys there. */
+  carry(moved: [number, number][], text: string) {
+    const to = moved.flatMap(([a, b]): [string, number][] => {
+      const key = this.keyAt(a);
+      return key === undefined ? [] : [[key, b]];
+    });
+    this.carried = { text, to };
   }
 
   /** Gives every item of a fresh parse of `text` (and every note on a message) its key, in the
    *  items and wherever the model names one: a lifeline's start and end, an activation bar. */
   assign(model: SequenceModel, text: string) {
-    const all: (SeqItem | SeqNote)[] = [];
-    const collect = (items: SeqItem[]) => {
-      for (const it of items) {
-        all.push(it);
-        if (it.type === 'message') all.push(...it.notes);
-        else if (it.type === 'group') it.sections.forEach((s) => collect(s.items));
-      }
-    };
-    collect(model.items);
+    const all = flatItems(model.items);
+    const c = this.carried;
+    this.carried = null;
+    if (c?.text === text) for (const [key, at] of c.to) this.place(key, at);
     // An item of several lines is found again on its first: a frame's lines hold its items.
     const keys = this.keys(all.map((it) => ({ start: it.range.start, end: lineEnd(text, it.range.start) })), text);
     const renamed = new Map(all.map((it, i) => [it.key, keys[i]]));

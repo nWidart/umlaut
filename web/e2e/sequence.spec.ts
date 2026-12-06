@@ -644,3 +644,123 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   await toast.getByRole('button', { name: 'Show in source' }).click();
   await expect(activeLine(page)).toHaveText('return done');
 });
+
+/** Declared participants, a message with a note, a frame with two sections. */
+const MOVES = '@startuml\nparticipant Alice\nparticipant Bob\nparticipant Carol\n\nAlice -> Bob : hello\nnote right: first\nalt ok\n  Bob -> Carol : forward\nelse no\n  Bob -> Alice : sorry\nend\nCarol --> Alice : done\n@enduml\n';
+/** The middle of the label of the message labelled `label`: on what its row draws. */
+const labelOf = (page: Page, label: string) => center(page.locator('[data-message] > text', { hasText: label }));
+
+test('a row dragged up or down by what it draws lifts, shows the gap it drops into with a badge naming the frame, and moves there with what depends on it; keys select rows above and below, Shift-click a range, and Alt with an arrow moves them a gap at a time into and out of frames; each move is one undo step and keeps the rows selected', async ({ page }) => {
+  await openSequence(page, MOVES);
+  const scope = page.locator('.seq-scope');
+
+  // Last in the frame's first section: the gap above its `else` line, not the one under the frame.
+  const done = await labelOf(page, 'done');
+  const forward = (await (await rowOf(page, 'forward')).boundingBox())!;
+  await page.mouse.move(done.x, done.y);
+  await page.mouse.down();
+  await page.mouse.move(done.x, done.y - 10, { steps: 2 });
+  const lifted = page.locator('.seq-lifted');
+  const liftedAt = (await lifted.boundingBox())!.y;
+  await page.mouse.move(done.x, forward.y + forward.height + 2, { steps: 8 });
+  await expect(scope).toHaveText('Inside alt [ok]');
+  // The lifted rows follow the pointer.
+  const rise = done.y - 10 - (forward.y + forward.height + 2);
+  expect(liftedAt - (await lifted.boundingBox())!.y).toBeCloseTo(rise, -1);
+  await expect(page.locator('.seq-insert')).toBeVisible();
+  await page.mouse.up();
+  await expectSource(page, '  Bob -> Carol : forward\n  Carol --> Alice : done\nelse no\n');
+  await expect(scope).toHaveCount(0);
+  await expect(await rowOf(page, 'done')).toHaveAttribute('aria-selected', 'true');
+
+  // A message with its note, under the frame: at the top level.
+  const hello = await labelOf(page, 'hello');
+  const frame = (await page.locator('[data-group]').boundingBox())!;
+  await page.mouse.move(hello.x, hello.y);
+  await page.mouse.down();
+  await page.mouse.move(hello.x, frame.y + frame.height + 30, { steps: 10 });
+  await expect(scope).toHaveText('Top level');
+  await page.mouse.up();
+  await expectSource(page, 'end\nAlice -> Bob : hello\nnote right: first\n@enduml');
+  await undo(page);
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // ↑ and ↓ select the row above and below; Alt+↑ takes a row out of its frame, Alt+↓ back in.
+  await (await rowOf(page, 'hello')).click();
+  await page.keyboard.press('ArrowDown');
+  await expect(selectedRows(page)).toHaveCount(2); // the frame's head and `else` lines
+  await page.keyboard.press('ArrowDown');
+  await expect(await rowOf(page, 'forward')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Alt+ArrowUp');
+  await expectSource(page, 'note right: first\nBob -> Carol : forward\nalt ok\nelse no\n');
+  await page.keyboard.press('Alt+ArrowDown');
+  expect(await source(page)).toBe(MOVES);
+  await expect(await rowOf(page, 'forward')).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect(await rowOf(page, 'hello')).toHaveAttribute('aria-selected', 'true');
+
+  // Shift-click selects the rows between; they move together, by a key or by a drag.
+  await page.locator('.seq-row[data-type="group"][data-section="1"]').click({ modifiers: ['Shift'] });
+  await expect(selectedRows(page)).toHaveCount(3);
+  await page.keyboard.press('Alt+ArrowDown');
+  await expectSource(page, 'participant Carol\n\nCarol --> Alice : done\nAlice -> Bob : hello\nnote right: first\nalt ok\n');
+  await expect(selectedRows(page)).toHaveCount(3);
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+});
+
+test('a message is drafted with the keyboard below the selection: typed, aimed with Tab and Alt+arrows, past the last lifeline at a new participant named there, written by Enter with the next one drafted from its target or by ⌘Enter with the reply drafted; the columns stay while it is typed; Escape drops the draft and selects the last written; each written message is one undo step', async ({ page }) => {
+  await openSequence(page, DECLARED);
+  const field = page.getByRole('textbox', { name: 'New message label' });
+  const carol = async () => (await head(page, 'Carol').boundingBox())!.x;
+
+  // Nothing selected: last in the body, from the first participant.
+  await page.keyboard.press('m');
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Alt+ArrowRight');
+  await page.keyboard.press('Tab');
+  const x = await carol();
+  await page.keyboard.type('a label long enough to need wider columns');
+  expect(await carol()).toBe(x);
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Bob -> Carol : forward\nBob -> Carol : a label long enough to need wider columns\n@enduml');
+  await expect.poll(carol).toBeGreaterThan(x);
+
+  // Chained from Carol, to Bob; Tab past the last lifeline drafts a participant, named on its box.
+  await expect(field).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.seq-name').getByRole('textbox')).toBeFocused();
+  await page.keyboard.type('Dave');
+  await page.keyboard.press('Enter');
+  await expect(field).toBeFocused();
+  await page.keyboard.type('store');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'participant Carol\nparticipant Dave\n', 'columns\nCarol -> Dave : store\n@enduml');
+
+  // From Dave, back to Carol; with ⌘ the reply is drafted, then written.
+  await page.keyboard.type('stored');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await page.keyboard.type('thanks');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Carol -> Dave : store\nDave -> Carol : stored\nCarol --> Dave : thanks\n@enduml');
+
+  // Escape drops the draft; M drafts below the selection, from the target of the message there.
+  await page.keyboard.press('Escape');
+  await expect(field).toHaveCount(0);
+  await expect(await rowOf(page, 'thanks')).toHaveAttribute('aria-selected', 'true');
+  await (await rowOf(page, 'hello')).click();
+  await page.keyboard.press('m');
+  await page.keyboard.type('back');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Alice -> Bob : hello\nBob -> Alice : back\nBob -> Carol : forward\n');
+  await page.keyboard.press('Escape');
+
+  const written = await source(page);
+  await undo(page);
+  expect(await source(page)).not.toContain('Bob -> Alice : back');
+  await undo(page);
+  expect(await source(page)).toBe(written.replace('Bob -> Alice : back\n', '').replace('Carol --> Dave : thanks\n', ''));
+});

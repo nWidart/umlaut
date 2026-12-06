@@ -524,16 +524,22 @@ fn message_spec(spec: &str) -> Result<umlaut_core::sequence::MessageSpec, Refusa
     Ok(serde_json::from_str(spec)?)
 }
 
-/// Writes a message into a gap of a sequence diagram's body. `slot`: JSON `{ before: ref }`,
-/// `{ endOf: ref, section }` or `{ end: true }`, `ref` as `{ at, kind }`. `spec`: JSON
-/// `{ from, to, head, dashed, label }`. Returns `{ edits, at }`.
-#[wasm_bindgen]
-pub fn add_message(src: &str, slot: &str, spec: &str) -> Result<String, Refusal> {
+/// `slot`: JSON `{ before: ref }`, `{ endOf: ref, section }` or `{ end: true }`, `ref` as in
+/// `statement_ref`.
+fn slot_arg(src: &str, slot: &str) -> Result<umlaut_core::sequence::Slot, Refusal> {
     use umlaut_core::sequence::Slot;
     let mut slot: Slot = serde_json::from_str(slot)?;
     if let Slot::Before { before: r } | Slot::EndOf { end_of: r, .. } = &mut slot {
         r.at = Utf16Map::new(src).byte(r.at);
     }
+    Ok(slot)
+}
+
+/// Writes a message into a gap `slot` (as in `slot_arg`) of a sequence diagram's body. `spec`:
+/// JSON `{ from, to, head, dashed, label }`. Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn add_message(src: &str, slot: &str, spec: &str) -> Result<String, Refusal> {
+    let slot = slot_arg(src, slot)?;
     message_edit_json(
         src,
         umlaut_core::sequence::add_message(src, &slot, &message_spec(spec)?),
@@ -555,4 +561,29 @@ pub fn update_message(src: &str, message: &str, spec: &str) -> Result<String, Re
 pub fn delete_message(src: &str, message: &str) -> Result<String, Refusal> {
     let r = statement_ref(src, message)?;
     edits(src, umlaut_core::sequence::delete_message(src, &r))
+}
+
+/// Moves the blocks from `first` to `last` (side by side in one section; the same for one block)
+/// into gap `slot` (as in `slot_arg`) of a sequence diagram's body. Returns `{ edits, moved }`:
+/// `moved` pairs where each moved statement starts in the text and in the edited text (UTF-16).
+#[wasm_bindgen]
+pub fn move_blocks(src: &str, first: &str, last: &str, slot: &str) -> Result<String, Refusal> {
+    let slot = slot_arg(src, slot)?;
+    let (first, last) = (statement_ref(src, first)?, statement_ref(src, last)?);
+    let r = done(
+        src,
+        umlaut_core::sequence::move_blocks(src, &first, &last, &slot),
+    )?;
+    let text = umlaut_core::apply(src, &r.edits);
+    let (before, after) = (Utf16Map::new(src), Utf16Map::new(&text));
+    let moved: Vec<_> = r
+        .moved
+        .iter()
+        .map(|&(a, b)| [before.offset(a), after.offset(b)])
+        .collect();
+    Ok(format!(
+        r#"{{"edits":{},"moved":{}}}"#,
+        edits_json(src, r.edits),
+        to_json(&moved)
+    ))
 }
