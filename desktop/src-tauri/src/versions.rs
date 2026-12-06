@@ -67,13 +67,20 @@ pub fn folder_of(file: &Path) -> PathBuf {
     file.with_file_name(FOLDER).join(name)
 }
 
-fn load(dir: &Path) -> Index {
-    json_file::load(&dir.join(INDEX))
+/// The index in `dir`; an empty one when there is none yet. An index that cannot be read is an
+/// error, so that no change is written over it.
+fn load(dir: &Path) -> io::Result<Index> {
+    match fs::read(dir.join(INDEX)) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map_err(|_| invalid("The list of this diagram's versions cannot be read.")),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Index::default()),
+        Err(e) => Err(e),
+    }
 }
 
-/// Versions of `file`, oldest first; none when it has none.
+/// Versions of `file`, oldest first; none when it has none or their list cannot be read.
 pub fn list(file: &Path) -> Vec<Version> {
-    load(&folder_of(file)).versions
+    load(&folder_of(file)).map_or_else(|_| Vec::new(), |i| i.versions)
 }
 
 /// The library's summary of `file`'s versions, when it has any.
@@ -133,7 +140,7 @@ fn now() -> f64 {
 pub fn release(file: &Path, details: Details) -> io::Result<Version> {
     let text = fs::read(file)?;
     let dir = folder_of(file);
-    let mut index = load(&dir);
+    let mut index = load(&dir)?;
     let details = checked(details, &index.versions, None)?;
     let created_at = now();
     // The time names the version; a later one in the same millisecond takes the next number.
@@ -159,7 +166,7 @@ pub fn release(file: &Path, details: Details) -> io::Result<Version> {
 /// Changes a version's tag, label and notes.
 pub fn update(file: &Path, id: &str, details: Details) -> io::Result<Version> {
     let dir = folder_of(file);
-    let mut index = load(&dir);
+    let mut index = load(&dir)?;
     let details = checked(details, &index.versions, Some(id))?;
     let version = index
         .versions
@@ -179,7 +186,7 @@ pub fn update(file: &Path, id: &str, details: Details) -> io::Result<Version> {
 pub fn delete(file: &Path, id: &str) -> io::Result<()> {
     let dir = folder_of(file);
     let text = version_file(&dir, id)?;
-    let mut index = load(&dir);
+    let mut index = load(&dir)?;
     index.versions.retain(|v| v.id != id);
     if index.versions.is_empty() {
         fs::remove_dir_all(&dir)?;
@@ -359,6 +366,24 @@ mod tests {
         delete(&file, &v2.id).unwrap();
         assert!(!dir.path().join(".umlaut").exists(), "cleaned up");
         assert_eq!(summary(&file), None);
+    }
+
+    #[test]
+    fn an_unreadable_index_is_not_written_over() {
+        let (dir, file) = diagram();
+        let v = release(&file, details("v1")).unwrap();
+        let index = dir.path().join(".umlaut/orders.puml/index.json");
+        fs::write(&index, "<<<<<<< conflict").unwrap();
+        assert_eq!(list(&file), []);
+        assert!(release(&file, details("v2")).is_err());
+        assert!(update(&file, &v.id, details("v3")).is_err());
+        assert!(delete(&file, &v.id).is_err());
+        assert_eq!(fs::read_to_string(&index).unwrap(), "<<<<<<< conflict");
+        assert!(
+            dir.path()
+                .join(format!(".umlaut/orders.puml/{}.puml", v.id))
+                .exists()
+        );
     }
 
     #[test]
