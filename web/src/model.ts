@@ -190,6 +190,10 @@ export interface StatementRef {
   kind: SeqItem['type'];
 }
 
+/** Where a new statement goes in a sequence diagram's body: above a statement, last in a section
+ *  of a group (0: the one under its head line), or last in the body. Statements are named by `R`. */
+export type Slot<R = StatementRef> = { before: R } | { endOf: R; section: number } | { end: true };
+
 /** An activation bar on a participant's lifeline, between two items (by key). */
 export interface Activation {
   participant: string;

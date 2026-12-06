@@ -3,7 +3,7 @@
 // export and the library's miniature draw the same picture. Participants are columns, spaced so
 // that every label between two of them fits; the body's items are rows, top to bottom.
 import { FONTS, GAP, ICON, LINE_H, NOTE_BAR, TITLE_PAD, stereoText, textWidth, type Rect } from './geometry';
-import type { Group, Message, Participant, ParticipantBox, Range, SeqEnd, SeqItem, SeqNote, SequenceModel } from './model';
+import type { Group, Message, Participant, ParticipantBox, Range, SeqEnd, SeqItem, SeqNote, SequenceModel, Slot } from './model';
 
 export const SEQ_FONTS = {
   name: FONTS.title,
@@ -38,7 +38,9 @@ const SHORT = 44;
 const NOTE_GAP = 10;
 const NOTE_OVER = 18;
 export const NOTE_PAD = { x: 10, y: 6, bar: NOTE_BAR };
-export const GROUP = { pad: 12, head: 26, section: 24, margin: 5 };
+/** A frame: `foot` is under its last statement, so that the gap that ends its last section and
+ *  the gap below the frame are far enough apart to point at. */
+export const GROUP = { pad: 12, head: 26, section: 24, margin: 5, foot: 10 };
 const BOX_TITLE = 24;
 /** Around a frame's tab and the label beside it. */
 const HEAD_SLACK = 52;
@@ -106,6 +108,24 @@ export type SeqRow =
   | (RowBase & { type: 'lifecycle'; op: string; x: number })
   | (RowBase & { type: 'raw'; text: string; full: string });
 
+/** A gap between two rows, where a new statement goes: before an item, last in a section of a
+ *  frame, or last in the body. Items are named by key. */
+export type SlotAt = Slot<string>;
+
+/** `slot` with its statement named by `f`. */
+export const mapSlot = <A, B>(slot: Slot<A>, f: (a: A) => B): Slot<B> =>
+  'before' in slot ? { before: f(slot.before) } : 'endOf' in slot ? { endOf: f(slot.endOf), section: slot.section } : slot;
+
+export interface SeqSlot {
+  y: number;
+  at: SlotAt;
+  /** The message right above it in its section, if one is. */
+  prev: Message | null;
+  /** The innermost frame section it is in, as its tab and label read ("alt [paid]"); null at the
+   *  top level. */
+  scope: string | null;
+}
+
 export interface SeqLayout {
   /** The drawing spans `x0 .. x0 + width` and `0 .. height`. */
   x0: number;
@@ -117,6 +137,8 @@ export interface SeqLayout {
   /** Participant boxes (`box "Title"`): a band behind their columns, top to bottom. */
   bands: { box: ParticipantBox; x: number; width: number }[];
   rows: SeqRow[];
+  /** The gaps between the rows, top to bottom. */
+  slots: SeqSlot[];
   /** Activation bars. */
   bars: { x: number; y1: number; y2: number; color: string | null }[];
   /** Vertical spans where time is skipped (`...`): lifelines are dotted there. */
@@ -163,6 +185,30 @@ function groupHead(g: Group): { tab: string; label: string | null; width: number
 }
 
 const bracketed = (label: string | null) => (label ? `[${label}]` : '');
+
+/** The item with key `key`. */
+export function findItem(items: SeqItem[], key: string): SeqItem | undefined {
+  for (const it of items) {
+    if (it.key === key) return it;
+    if (it.type !== 'group') continue;
+    for (const s of it.sections) {
+      const inner = findItem(s.items, key);
+      if (inner) return inner;
+    }
+  }
+  return undefined;
+}
+
+/** The message with key `key`, if that item is one. */
+export function messageIn(items: SeqItem[], key: string): Message | null {
+  const item = findItem(items, key);
+  return item?.type === 'message' ? item : null;
+}
+
+/** Whether a message from `from` to `to` right under `prev` answers it: `prev` is the same call
+ *  the other way. The canvas then draws a reply (`-->`). */
+export const answers = (prev: Message | null, from: string, to: string) =>
+  !!prev && from !== to && !prev.dashed && 'id' in prev.from && 'id' in prev.to && prev.from.id === to && prev.to.id === from;
 
 /** The innermost item whose text holds `offset`. */
 export function itemAt(items: SeqItem[], offset: number): SeqItem | undefined {
@@ -269,14 +315,20 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
   const headTop = model.boxes.length ? BOX_TITLE : 12;
   const headerHeight = headTop + headHeight + 10;
   const rows: SeqRow[] = [];
+  const slots: SeqSlot[] = [];
   const delays: [number, number][] = [];
   /** Where each item happens on the lifelines: an arrow's y, else the middle of its row. */
   const eventY = new Map<string, number>();
   const creates = new Map(ps.flatMap((p) => (p.created ? [[p.created, p.id] as const] : [])));
   let y = headerHeight + 8;
 
-  /** Places `items` as rows from `y` down; returns the x span of what they draw. */
-  const place = (items: SeqItem[], depth: number): [number, number] => {
+  /** Places `items` as rows from `y` down, with the gap before each and the one that ends them
+   *  (`end`, in frame section `scope`); returns the x span of what they draw. */
+  const place = (items: SeqItem[], depth: number, end: SlotAt, scope: string | null): [number, number] => {
+    const above = (i: number) => {
+      const prev = items[i - 1];
+      return prev?.type === 'message' ? prev : null;
+    };
     let lo = Infinity, hi = -Infinity;
     const grow = (a: number, b: number) => {
       lo = Math.min(lo, a);
@@ -285,7 +337,9 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
     const growRect = (r: Rect) => grow(r.x, r.x + r.width);
     /** The row above, when it is a note: a `/ note` goes beside it. */
     let noteAbove: { y: number; bottom: number } | null = null;
-    for (const it of items) {
+    for (const [i, it] of items.entries()) {
+      // A `/ note` is beside the note above it: nothing goes between the two.
+      if (!(it.type === 'note' && it.aligned && noteAbove)) slots.push({ y, at: { before: it.key }, prev: above(i), scope });
       const base = { key: it.key, range: it.range, y, depth };
       const row = (height: number, at = y + height / 2) => {
         eventY.set(it.key, at);
@@ -358,6 +412,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
         rows.push(null!); // the frame's row comes before its content's
         y += GROUP.head;
         const sections: GroupRow['sections'] = [];
+        const head = groupHead(it);
         let glo = Infinity, ghi = -Infinity;
         it.sections.forEach((s, i) => {
           if (i > 0) {
@@ -365,17 +420,17 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
             y += GROUP.section;
           }
           const before = y;
-          const [a, b] = place(s.items, depth + 1);
+          const label = i ? s.label ?? 'else' : head.label;
+          const [a, b] = place(s.items, depth + 1, { endOf: it.key, section: i }, `${head.tab}${label ? ` [${label}]` : ''}`);
           glo = Math.min(glo, a);
           ghi = Math.max(ghi, b);
           if (y === before) y += 12; // an empty section keeps some room
         });
-        y += 6;
+        y += GROUP.foot;
         if (glo > ghi) {
           const [a, b] = span([]);
           [glo, ghi] = [xs[a] - half(a), xs[b] + half(b)];
         }
-        const head = groupHead(it);
         const labels = Math.max(head.width, ...sections.map((s) => textWidth(bracketed(s.label), SEQ_FONTS.small) + 24));
         const frame = { x: glo - GROUP.pad, y: top, width: Math.max(ghi - glo + 2 * GROUP.pad, labels), height: y - top };
         growRect(frame);
@@ -405,9 +460,11 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
       }
       if (!isNote) noteAbove = null;
     }
+    // In the middle of the room an empty section keeps.
+    slots.push({ y: items.length ? y : y + 6, at: end, prev: above(items.length), scope });
     return [lo, hi];
   };
-  const [lo, hi] = place(model.items, 0);
+  const [lo, hi] = place(model.items, 0, { end: true }, null);
   const bottom = y + 14;
 
   const columns = ps.map((p, i): SeqColumn => {
@@ -454,5 +511,5 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
   });
   const x0 = Math.min(0, lo - 8, ...bands.map((b) => b.x - 8));
   const right = Math.max(xs[n + 1], hi + 8, ...bands.map((b) => b.x + b.width + 8));
-  return { x0, width: Math.ceil(right - x0), height: Math.ceil(bottom), headerHeight, columns, bands, rows, bars, delays };
+  return { x0, width: Math.ceil(right - x0), height: Math.ceil(bottom), headerHeight, columns, bands, rows, slots, bars, delays };
 }

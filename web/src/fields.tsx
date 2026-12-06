@@ -480,17 +480,23 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
 }
 
 /** A button running a registry action, as its menu item would: disabled when it does not apply,
- *  its key in the tooltip. `label` overrides the action's own (a shorter one in a toolbar). */
-export function ActionButton({ action: a, context, label = labelOf(a, context) }: { action: Action; context: ActionContext; label?: string }) {
+ *  its key in the tooltip. `label` overrides the action's own (a shorter one in a toolbar);
+ *  `children`, when given, are drawn in its place and `label` names the button. An action with a
+ *  state stays pressed while it holds, and readable then even where it changes nothing. */
+export function ActionButton({ action: a, context, label = labelOf(a, context), children }: { action: Action; context: ActionContext; label?: string; children?: ReactNode }) {
   const hint = hintOf(a);
+  const pressed = a.checked?.(context);
+  const enabled = isEnabled(a, context);
   return (
     <button
-      className={a.danger ? 'danger' : undefined}
-      disabled={!isEnabled(a, context)}
+      className={a.danger ? 'danger' : pressed ? 'active' : undefined}
+      aria-pressed={pressed}
+      aria-label={children === undefined ? undefined : label}
+      disabled={!pressed && !enabled}
       title={hint ? `${label} (${hint})` : undefined}
-      onClick={() => a.run(context)}
+      onClick={() => { if (enabled) a.run(context); }}
     >
-      {label}
+      {children ?? label}
     </button>
   );
 }

@@ -1112,6 +1112,36 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 .seq-add:hover circle { fill: var(--accent-soft); stroke: var(--accent); }
 .seq-add:hover path, .seq-add:focus-visible path { stroke: var(--accent); }
 .seq-add:focus-visible circle { stroke: var(--accent); stroke-width: 2; }
+/* Drawing a message: the dot on a lifeline at the gap the pointer is at, the arrow drawn ahead of
+   the release, the frame it would go into. */
+.seq-dot { cursor: crosshair; }
+.seq-dot-hit { fill: transparent; }
+.seq-dot-mark { fill: var(--accent); stroke: var(--bg-canvas); stroke-width: 1.5; }
+.seq-dot:hover .seq-dot-mark { stroke: var(--accent-ring); stroke-width: 4; paint-order: stroke; }
+.seq-canvas.connecting, .seq-canvas.connecting * { cursor: crosshair; }
+.seq-preview { pointer-events: none; }
+.seq-aim { stroke: var(--accent); stroke-width: 3; stroke-opacity: 0.3; stroke-linecap: round; }
+circle.seq-new { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.25; }
+path.seq-new { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linecap: round; }
+.seq-scope {
+  position: absolute; z-index: 2; transform: translate(-50%, 10px); pointer-events: none; white-space: nowrap;
+  font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--surface-elevated);
+  border: 1px solid var(--accent); border-radius: 999px; padding: 1px 8px; box-shadow: var(--shadow-node);
+}
+/* The selected message: a handle at each end, its bar, the field its label is typed in. */
+.seq-handle { fill: var(--surface-node); stroke: var(--accent); stroke-width: 1.75; cursor: grab; }
+.seq-handle:hover { fill: var(--accent); }
+.seq-field { position: absolute; z-index: 2; display: flex; height: 24px; cursor: text; }
+.seq-field .uml-name-input { width: 100%; height: 100%; font-size: 12px; font-weight: 400; text-align: center; border-radius: 6px; }
+/* A point of the drawing: the bar is centred on it, above it or below. */
+.seq-over { position: absolute; width: 0; display: flex; justify-content: center; }
+.seq-bar { flex: none; cursor: default; transform: translateY(6px); }
+.seq-over.above .seq-bar { transform: translateY(calc(-100% - 6px)); }
+.seq-bar button.active { background: var(--accent-soft-strong); color: var(--accent-text); }
+.seq-bar kbd { font: 600 9.5px/1 var(--sans); color: var(--text-tertiary); border: 0; padding: 0; background: none; }
+.seq-bar button.active kbd { color: var(--accent-text); }
+.seq-bar .bar-sep { align-self: stretch; width: 1px; margin: 4px 2px; background: var(--border-subtle); }
+.arrow-glyph { flex: none; }
 @media (prefers-reduced-motion: no-preference) {
   .seq-row { transition: fill 0.1s; }
   .seq-add circle, .seq-add path { transition: fill 0.1s, stroke 0.1s; }

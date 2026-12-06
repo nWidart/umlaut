@@ -17,8 +17,9 @@ export interface Naming {
 export const NamingContext = createContext<Naming>({ id: null, commit: () => true, cancel: () => {} });
 export const useNaming = () => useContext(NamingContext);
 
-/** Name field drawn in place of a new node's name: Enter renames, Escape keeps the name. */
-export function InlineName({ name }: { name: string }) {
+/** Name field drawn in place of a new node's name: Enter renames, Escape keeps the name. It names
+ *  other text too (`label`, a message's): with `breaks`, Shift+Enter writes a line break as `\n`. */
+export function InlineName({ name, label = 'Name', placeholder, breaks = false }: { name: string; label?: string; placeholder?: string; breaks?: boolean }) {
   const { commit, cancel, next } = useNaming();
   const input = useRef<HTMLInputElement>(null);
   /** Set once Enter or Escape closed the field, so the blur that follows does not commit again. */
@@ -33,22 +34,25 @@ export function InlineName({ name }: { name: string }) {
     <TextInput
       ref={input}
       className="uml-name-input nodrag nopan"
-      aria-label="Name"
+      aria-label={label}
+      placeholder={placeholder}
       defaultValue={name}
       spellCheck={false}
       onKeyDown={(e) => {
         // Keys belong to the field: no shortcuts, no moving the node with the arrows.
         e.stopPropagation();
-        if (e.key === 'Enter') {
+        const el = e.currentTarget;
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
           e.preventDefault();
-          done.current = commit(e.currentTarget.value, false);
+          if (breaks && e.shiftKey) el.setRangeText('\\n', el.selectionStart ?? el.value.length, el.selectionEnd ?? el.value.length, 'end');
+          else done.current = commit(el.value, false);
         } else if (e.key === 'Escape') {
           e.preventDefault();
           done.current = true;
           cancel();
         } else if (e.key === 'Tab' && !e.shiftKey && next) {
           e.preventDefault();
-          done.current = next(e.currentTarget.value);
+          done.current = next(el.value);
         }
       }}
       onBlur={(e) => { if (!done.current) commit(e.currentTarget.value, true); }}

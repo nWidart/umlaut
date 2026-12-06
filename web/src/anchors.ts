@@ -27,9 +27,12 @@ class Anchors {
 
   constructor(private prefix: string) {}
 
-  /** Follows one change to the text. A deleted anchor sticks to where its text was. */
+  /** Follows one change to the text. A deleted anchor sticks to where its text was; text
+   *  inserted where a statement starts (a line above it) pushes its anchor down. */
   map(changes: ChangeDesc) {
-    for (const [key, at] of this.anchors) this.anchors.set(key, changes.mapPos(at, -1));
+    const inserted = new Set<number>();
+    changes.iterChangedRanges((from, to) => { if (from === to) inserted.add(from); });
+    for (const [key, at] of this.anchors) this.anchors.set(key, changes.mapPos(at, inserted.has(at) ? 1 : -1));
   }
 
   /** The key of each statement of a fresh parse of `text`, given where each one is: the key

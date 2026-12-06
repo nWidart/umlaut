@@ -476,3 +476,148 @@ test('a participant moves along the strip by a drag, which shows where it drops,
   await undo(page);
   expect(await source(page)).toBe(ordered);
 });
+
+/** A frame between two messages. */
+const FRAMED = '@startuml\nAlice -> Bob : hello\nalt ok\n    Bob -> Carol : forward\nend\nCarol --> Alice : done\n@enduml\n';
+/** Declared participants: an edit of a message does not have to keep their order. */
+const DECLARED = '@startuml\nparticipant Alice\nparticipant Bob\nparticipant Carol\n\nAlice -> Bob : hello\nBob -> Carol : forward\n@enduml\n';
+const labelField = (page: Page) => page.locator('.seq-field').getByRole('textbox', { name: 'Label' });
+const lifeline = async (page: Page, id: string) => (await center(head(page, id))).x;
+/** The dot that shows on `id`'s lifeline with the pointer there at height `y`: where it is. */
+async function dotOn(page: Page, id: string, y: number) {
+  await page.mouse.move(await lifeline(page, id), y);
+  return center(page.locator('.seq-dot-mark'));
+}
+/** The bottom of the row of the message labelled `label`: the gap under it. */
+const under = async (page: Page, label: string) => {
+  const box = (await (await rowOf(page, label)).boundingBox())!;
+  return box.y + box.height;
+};
+
+test('a message is drawn from the dot on a lifeline, at the gap the pointer is at, to the lifeline it is released on or clicked next: an answer to the row above is a reply, one to its own lifeline a message to self, one past the last lifeline asks for a new participant; its label is typed over it, and each is one undo step', async ({ page }) => {
+  await openSequence(page, FRAMED);
+  const still = await view(page);
+
+  // Dragged from Bob to Alice right under Alice's call: the reply. The badge names the gap.
+  let dot = await dotOn(page, 'Bob', await under(page, 'hello'));
+  await page.mouse.move(dot.x, dot.y);
+  await page.mouse.down();
+  await page.mouse.move(await lifeline(page, 'Alice'), dot.y + 30, { steps: 8 });
+  await expect(page.locator('.seq-scope')).toHaveText('Top level');
+  expect(await view(page)).toEqual(still);
+  await page.mouse.up();
+  await expectSource(page, 'Alice -> Bob : hello\nBob --> Alice\nalt ok\n');
+  await expect(labelField(page)).toBeFocused();
+  await page.keyboard.type('hi');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Alice -> Bob : hello\nBob --> Alice : hi\nalt ok\n');
+  await expect(await rowOf(page, 'hi')).toHaveAttribute('aria-selected', 'true');
+  await undo(page);
+  expect(await source(page)).toBe(FRAMED);
+
+  // Last in the frame, by two clicks: Escape gives up before the second; the message is
+  // written with the frame's indent, and Escape in its field leaves it without a label.
+  dot = await dotOn(page, 'Alice', await under(page, 'forward'));
+  await page.mouse.click(dot.x, dot.y);
+  await expect(page.locator('.seq-scope')).toHaveText('Inside alt [ok]');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.seq-scope')).toHaveCount(0);
+  await page.mouse.click(dot.x, dot.y);
+  await page.mouse.click(await lifeline(page, 'Carol'), dot.y + 40);
+  await expect(labelField(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(labelField(page)).toHaveCount(0);
+  await expectSource(page, '    Bob -> Carol : forward\n    Alice -> Carol\nend\n');
+
+  // Released on its own lifeline, to the right: a message to self.
+  dot = await dotOn(page, 'Bob', await under(page, 'done'));
+  await drag(page, dot, { x: dot.x + 30, y: dot.y });
+  await page.keyboard.type('think');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Carol --> Alice : done\nBob -> Bob : think\n@enduml');
+
+  // Released past the last lifeline: the participant is named and declared with the message.
+  const before = await source(page);
+  dot = await dotOn(page, 'Carol', await under(page, 'think'));
+  const add = (await page.getByRole('button', { name: 'Add participant' }).boundingBox())!;
+  await drag(page, dot, { x: add.x + add.width + 30, y: dot.y });
+  const quick = page.getByRole('dialog', { name: 'New participant, with a message from Carol' });
+  await quick.getByLabel('Name').fill('Dave');
+  await quick.getByTitle('Database').click();
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'participant Carol\ndatabase Dave\n', 'Bob -> Bob : think\nCarol -> Dave\n@enduml');
+  await page.keyboard.type('store');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'Carol -> Dave : store\n@enduml');
+  await expect(heads(page)).toHaveText(['Alice', 'Bob', 'Carol', 'Dave']);
+  await undo(page);
+  expect(await source(page)).toBe(before);
+});
+
+test('the selected message has a bar and keys for its arrow and its ends, a handle at each end to drag to another lifeline, a field over it for its label and its fields in the inspector; its menu and Backspace delete it', async ({ page }) => {
+  await openSequence(page, DECLARED);
+  const line = async (text: string) => {
+    await expectSource(page, `participant Carol\n\n${text}\nBob -> Carol : forward\n`);
+    await expect(selectedRows(page)).toHaveCount(1);
+  };
+  const bar = page.getByRole('toolbar', { name: 'Message actions' });
+  await (await rowOf(page, 'hello')).click();
+
+  // The arrow: keys, then the bar's buttons, which show the one in use.
+  for (const [key, text] of [['2', 'Alice ->> Bob : hello'], ['3', 'Alice --> Bob : hello'], ['4', 'Alice -> Bob : hello'], ['s', 'Bob -> Alice : hello']]) {
+    await page.keyboard.press(key);
+    await line(text);
+  }
+  for (const [name, text] of [['Async', 'Bob ->> Alice : hello'], ['Dashed', 'Bob -->> Alice : hello'], ['Reply', 'Bob --> Alice : hello'], ['Swap ends', 'Alice --> Bob : hello']]) {
+    await bar.getByRole('button', { name }).click();
+    await line(text);
+  }
+  await expect(bar.getByRole('button', { pressed: true })).toHaveText(['Reply3', 'Dashed4']);
+
+  // An end dragged to another lifeline.
+  await drag(page, await center(page.locator('.seq-handle[data-end="to"]')), { x: await lifeline(page, 'Carol'), y: 400 });
+  await line('Alice --> Carol : hello');
+  await drag(page, await center(page.locator('.seq-handle[data-end="from"]')), { x: await lifeline(page, 'Bob'), y: 400 });
+  await line('Bob --> Carol : hello');
+
+  // The label: Enter, F2 or a double-click open its field. Shift+Enter breaks the line, Escape
+  // leaves the label as it was, and an empty one leaves no colon.
+  const opens: [() => Promise<unknown>, () => Promise<unknown>, string][] = [
+    [() => page.keyboard.press('Enter'), async () => { await page.keyboard.type('hi'); await page.keyboard.press('Shift+Enter'); await page.keyboard.type('there'); await page.keyboard.press('Enter'); }, 'Bob --> Carol : hi\\nthere'],
+    [() => page.keyboard.press('F2'), async () => { await page.keyboard.type('dropped'); await page.keyboard.press('Escape'); }, 'Bob --> Carol : hi\\nthere'],
+    [async () => selectedRows(page).dblclick(), async () => { await labelField(page).fill(''); await page.keyboard.press('Enter'); }, 'Bob --> Carol'],
+  ];
+  for (const [open, type, text] of opens) {
+    await open();
+    await expect(labelField(page)).toBeFocused();
+    await type();
+    await expect(labelField(page)).toHaveCount(0);
+    await line(text);
+  }
+
+  // The inspector: each field is its own edit.
+  const fields = inspector(page);
+  await fields.getByLabel('From').selectOption('Alice');
+  await line('Alice --> Carol');
+  await fields.getByLabel('To', { exact: true }).selectOption('Bob');
+  await fields.getByLabel('Label').fill('ping');
+  await fields.getByLabel('Label').press('Enter');
+  await line('Alice --> Bob : ping');
+  await fields.getByRole('radiogroup', { name: 'Line' }).getByText('Solid').click();
+  await fields.getByRole('radiogroup', { name: 'Arrow' }).getByText('Async').click();
+  await line('Alice ->> Bob : ping');
+  await expect(fields.getByRole('radio', { name: 'Async' })).toBeChecked();
+
+  // Its menu, then the key.
+  const before = await source(page);
+  await selectedRows(page).click({ button: 'right' });
+  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit label↵', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Swap endsS', 'Show in source', 'Delete⌫']);
+  await menu(page).locator('.ctx-item', { hasText: 'Delete' }).click();
+  await expectSource(page, 'participant Carol\n\nBob -> Carol : forward\n');
+  await expect(selectedRows(page)).toHaveCount(0);
+  await undo(page);
+  expect(await source(page)).toBe(before);
+  await (await rowOf(page, 'ping')).click();
+  await page.keyboard.press('Backspace');
+  await expectSource(page, 'participant Carol\n\nBob -> Carol : forward\n');
+});
