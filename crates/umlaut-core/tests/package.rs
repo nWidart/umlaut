@@ -77,7 +77,7 @@ fn add_package_inside_a_blockless_package_qualifies_it() {
 #[test]
 fn add_package_rejects_clashes_and_bad_names() {
     let err = umlaut_core::add_package(FIXTURE, Some(P), "entity", None).unwrap_err();
-    assert!(err.0.contains("already exists"), "{err}");
+    assert!(err.message.contains("already exists"), "{err}");
     assert!(umlaut_core::add_package(FIXTURE, Some(P), "a b", None).is_err());
     assert!(umlaut_core::add_package(FIXTURE, Some(P), "a.b", None).is_err());
     assert!(umlaut_core::add_package(FIXTURE, Some("nope"), "x", None).is_err());
@@ -154,7 +154,7 @@ package a {
 #[test]
 fn rename_package_rejects_clashes() {
     let err = umlaut_core::rename_package(FIXTURE, &format!("{P}.entity"), "service").unwrap_err();
-    assert!(err.0.contains("already exists"), "{err}");
+    assert!(err.message.contains("already exists"), "{err}");
     assert!(umlaut_core::rename_package(FIXTURE, &format!("{P}.entity"), "x.y").is_err());
     assert_eq!(
         umlaut_core::rename_package(FIXTURE, &format!("{P}.entity"), "entity").unwrap(),
@@ -269,7 +269,7 @@ fn move_package_rejects_impossible_targets() {
         umlaut_core::add_package(FIXTURE, None, "entity", None),
     );
     let err = umlaut_core::move_package(&src, &id, None).unwrap_err();
-    assert!(err.0.contains("already exists"), "{err}");
+    assert!(err.message.contains("already exists"), "{err}");
 }
 
 #[test]
@@ -295,8 +295,8 @@ fn delete_dotted_empty_package_and_its_nested_packages() {
 #[test]
 fn delete_refuses_packages_with_content() {
     let err = umlaut_core::delete_package(FIXTURE, &format!("{P}.entity")).unwrap_err();
-    assert!(err.0.contains("not empty"), "{err}");
+    assert!(err.message.contains("not empty"), "{err}");
     let src = "@startuml\nclass A\nclass B\npackage x {\n    A --> B\n}\n@enduml\n";
     let err = umlaut_core::delete_package(src, "x").unwrap_err();
-    assert!(err.0.contains("still contains"), "{err}");
+    assert!(err.message.contains("still contains"), "{err}");
 }

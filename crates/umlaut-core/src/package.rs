@@ -16,7 +16,7 @@ use crate::refactor::{
 use crate::syntax::SyntaxKind::{NAME, PACKAGE};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
-    Err(EditError(msg.into()))
+    Err(EditError::new(msg))
 }
 
 /// `id` is `pkg` itself or something inside it.

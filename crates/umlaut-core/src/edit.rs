@@ -38,19 +38,66 @@ impl TextEdit {
     }
 }
 
+/// A refused command: why, in words that can follow a colon, and what refused it when the canvas
+/// can name it or offer a way past it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EditError(pub String);
+pub struct EditError {
+    pub message: String,
+    pub cause: Option<Cause>,
+}
+
+impl EditError {
+    pub fn new(message: impl Into<String>) -> Self {
+        EditError {
+            message: message.into(),
+            cause: None,
+        }
+    }
+
+    pub fn because(message: impl Into<String>, cause: Cause) -> Self {
+        EditError {
+            message: message.into(),
+            cause: Some(cause),
+        }
+    }
+}
 
 impl std::fmt::Display for EditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
 impl std::error::Error for EditError {}
 
+/// What refused a command, for the canvas to name it or offer the edit that lets it through.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Cause {
+    /// The `order` of these participants (ids) fixes the places: once it is removed (see
+    /// `sequence::remove_participant_orders`), the command goes through.
+    Order { ids: Vec<String> },
+    /// The `return` that starts at `at` would answer another message.
+    Return { at: u32 },
+    /// A participant is named `id` already.
+    Taken { id: String },
+    /// The statement that starts at `at` says something only its text can change: a `return`
+    /// takes its ends from the message it answers; the canvas does not write the diagram's edge.
+    Source { at: u32 },
+}
+
+impl Cause {
+    pub fn into_utf16(self, map: &Utf16Map) -> Self {
+        match self {
+            Cause::Return { at } => Cause::Return { at: map.offset(at) },
+            Cause::Source { at } => Cause::Source { at: map.offset(at) },
+            other => other,
+        }
+    }
+}
+
 fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
-    Err(EditError(msg.into()))
+    Err(EditError::new(msg))
 }
 
 /// Applies sorted, non-overlapping edits (byte offsets).
@@ -223,7 +270,7 @@ pub fn set_relation_kind(
 /// The relation `r` refers to, or an error saying it is gone.
 pub(crate) fn relation<'m>(model: &'m Model, r: &RelationRef) -> Result<&'m Relation, EditError> {
     model.relation(r).ok_or_else(|| {
-        EditError(format!(
+        EditError::new(format!(
             "the relation between `{}` and `{}` is no longer there",
             crate::model::short_name(&r.from),
             crate::model::short_name(&r.to)

@@ -8,9 +8,9 @@ pub mod parser;
 
 pub use edit::{
     ParticipantDelete, ParticipantEdit, Removed, add_participant, declare_participant,
-    delete_participant, move_participant, remove_participant_orders, rename_participant,
-    set_participant_alias, set_participant_color, set_participant_kind, set_participant_order,
-    set_participant_stereotypes, statement,
+    delete_participant, move_participant, participant_collateral, remove_participant_orders,
+    rename_participant, set_participant_alias, set_participant_color, set_participant_kind,
+    set_participant_order, set_participant_stereotypes, statement,
 };
 pub use messages::{MessageEdit, MessageSpec, Slot, add_message, delete_message, update_message};
 pub use model::{

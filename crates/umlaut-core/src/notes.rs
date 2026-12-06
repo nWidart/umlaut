@@ -19,7 +19,7 @@ use crate::refactor::{
 };
 
 fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
-    Err(EditError(msg.into()))
+    Err(EditError::new(msg))
 }
 
 pub const SIDES: [&str; 4] = ["top", "bottom", "left", "right"];
@@ -262,7 +262,7 @@ fn add_links(mut text: String, start: usize, links: &[String]) -> Result<String,
     let mut after_note = None;
     for target in links {
         let model = analyze(&text);
-        let el = note_at(&model, start).ok_or_else(|| EditError("lost the note".into()))?;
+        let el = note_at(&model, start).ok_or_else(|| EditError::new("lost the note"))?;
         let id = el.id.clone();
         if link_relations(&model, &id)
             .iter()
@@ -316,7 +316,7 @@ fn add_links(mut text: String, start: usize, links: &[String]) -> Result<String,
             .ok()
         });
         text = found.ok_or_else(|| {
-            EditError(format!("cannot link the note to `{target}` unambiguously"))
+            EditError::new(format!("cannot link the note to `{target}` unambiguously"))
         })?;
         if later.is_none() {
             after_note = Some(here + text.len() - before);
@@ -337,7 +337,7 @@ fn insert_attached(src: &str, spec: &NoteSpec, att: &Attach) -> Result<(String, 
         ),
         None => insert_point(src, &model, target.package.as_deref())
             .or_else(|| insert_point(src, &model, None))
-            .ok_or_else(|| EditError("no place for the note".into()))?,
+            .ok_or_else(|| EditError::new("no place for the note"))?,
     };
     let lead = if at > 0 && !src[..at].ends_with('\n') {
         "\n"
@@ -385,7 +385,7 @@ pub fn add_note(
         None => {
             let (at, indent) = insert_point(src, &model, package)
                 .or_else(|| insert_point(src, &model, None))
-                .ok_or_else(|| EditError("no place for the note".into()))?;
+                .ok_or_else(|| EditError::new("no place for the note"))?;
             let lead = if at > 0 && !src[..at].ends_with('\n') {
                 "\n"
             } else {
@@ -414,7 +414,7 @@ pub fn add_note(
     let new = analyze(&text);
     let id = note_at(&new, start)
         .map(|n| n.id.clone())
-        .ok_or_else(|| EditError("lost the note".into()))?;
+        .ok_or_else(|| EditError::new("lost the note"))?;
     let mut text = renumber(&model, text, &[], Some(&id), &|_| false);
     if let Some(p) = position {
         text = apply(&text, &set_positions(&text, &[(id.clone(), p)].into()));
@@ -524,7 +524,7 @@ pub fn update_note(src: &str, id: &str, spec: &NoteSpec) -> Result<NoteEdit, Edi
     let mid = analyze(&text);
     let mid_id = note_at(&mid, new_start)
         .map(|n| n.id.clone())
-        .ok_or_else(|| EditError("lost the note".into()))?;
+        .ok_or_else(|| EditError::new("lost the note"))?;
     // 3. A new alias for a named note renames it everywhere.
     let mut text = text;
     let mut new_id = mid_id.clone();

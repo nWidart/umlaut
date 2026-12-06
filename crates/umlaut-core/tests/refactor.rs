@@ -84,7 +84,7 @@ fn move_rejects_name_clash() {
     let err =
         umlaut_core::move_element(FIXTURE, &id, Some("org.example.harbor.integration.customs"))
             .unwrap_err();
-    assert!(err.0.contains("already exists"), "{err}");
+    assert!(err.message.contains("already exists"), "{err}");
 }
 
 #[test]
@@ -570,5 +570,5 @@ fn refused_moves_say_why() {
     // after its first use.
     let id = format!("{P}.entity.Vessel");
     let e = umlaut_core::move_element(FIXTURE, &id, Some(&format!("{P}.service"))).unwrap_err();
-    assert!(e.0.contains("declare it before its first use"), "{e}");
+    assert!(e.message.contains("declare it before its first use"), "{e}");
 }

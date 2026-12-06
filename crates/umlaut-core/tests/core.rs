@@ -278,7 +278,7 @@ fn relations_are_addressed_by_their_place_in_the_text_and_their_ends() {
     assert!(apply(&src2, &edits).contains("A ..> B\nA --> B\nB ..> A\n"));
     // A stale reference (unmapped, or to a relation whose ends changed) is refused, not misapplied.
     let err = umlaut_core::set_relation_kind(&src2, &second, RelationKind::Dependency).unwrap_err();
-    assert!(err.0.contains("no longer there"), "{}", err.0);
+    assert!(err.message.contains("no longer there"), "{}", err.message);
     let wrong = umlaut_core::RelationRef {
         from: "B".into(),
         to: "B".into(),

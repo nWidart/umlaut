@@ -10,7 +10,7 @@ use crate::model::{Element, ElementKind, Origin, Range, analyze, join, parent_of
 use crate::refactor::{Added, Rebuilder, diff, element, last_segment, verify_adding, whole_lines};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
-    Err(EditError(msg.into()))
+    Err(EditError::new(msg))
 }
 
 /// Result of `duplicate_elements`: the edits and the copies' ids, in the order asked for.

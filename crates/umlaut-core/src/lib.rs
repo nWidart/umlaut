@@ -17,7 +17,7 @@ pub mod types;
 pub use diagram::{Diagram, DiagramKind, detect, read, read_as};
 pub use diff::{Diff, diff};
 pub use duplicate::{Duplicate, duplicate_elements};
-pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
+pub use edit::{Cause, EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
 pub use model::{ElementKind, Lookup, Model, RelationKind, RelationRef, analyze};
 pub use notes::{Attach, NoteEdit, NoteSpec, add_note, note_spec, update_note};
 pub use package::{add_package, delete_package, move_package, rename_package};
