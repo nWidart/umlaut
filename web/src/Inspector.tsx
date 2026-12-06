@@ -5,7 +5,7 @@ import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
 import { ActionButtons, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
 import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, SwapIcon } from './icons';
-import { EDITABLE_KINDS, type Element, type Model, type Package, type Relation } from './model';
+import { EDITABLE_KINDS, type Element, type ClassModel, type Package, type Relation } from './model';
 import { join, parentOf, plural, shortName, tail, within } from './names';
 import type { RelationRef } from './relationIds';
 import type { Place } from './geometry';
@@ -46,7 +46,7 @@ export function selectionKey({ relation, package: pkg, elements }: Pick<ActionCo
 }
 
 export interface InspectorProps {
-  context: ActionContext & { model: Model };
+  context: ActionContext & { model: ClassModel };
   getText(): string;
   /** How the core addresses relation `key` in the current text. */
   relationRef(key: string): RelationRef | null;
@@ -128,7 +128,7 @@ export function InspectorRail({ onOpen, selected }: { onOpen(): void; selected: 
 const describe = (rel: Relation) => sentenceText(relationSentence(rel, shortName));
 
 /** Elements a relation or note can point at, by short name. */
-function useTargets(model: Model) {
+function useTargets(model: ClassModel) {
   return useMemo(() => model.elements
     .filter((e) => e.kind !== 'note')
     .sort((a, b) => shortName(a.id).localeCompare(shortName(b.id)) || a.id.localeCompare(b.id)), [model]);
@@ -392,7 +392,7 @@ function SelectionFields({ elements, context }: { elements: Element[]; context: 
   );
 }
 
-function DiagramFields({ model }: { model: Model }) {
+function DiagramFields({ model }: { model: ClassModel }) {
   const counts = new Map<string, number>();
   for (const e of model.elements) counts.set(KIND_LABELS[e.kind], (counts.get(KIND_LABELS[e.kind]) ?? 0) + 1);
   const relations = model.relations.filter((r) => !r.hidden).length;

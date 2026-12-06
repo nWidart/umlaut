@@ -1,6 +1,6 @@
 // Export of the diagram as a picture: a standalone SVG drawn from the model and the layout the
-// canvas computed (box sizes, package frames, routed edges), not a screenshot of the page, so it
-// is crisp at any size and needs nothing from the app. PNG is that SVG rasterised at a chosen scale.
+// canvas computed (box sizes, package frames, routed edges; a sequence diagram's columns and
+// rows), not a screenshot of the page, so it is crisp at any size and needs nothing from the app. PNG is that SVG rasterised at a chosen scale.
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { DASH, Markers, nearEnd } from './edges';
@@ -13,9 +13,15 @@ import { GLYPHS } from './icons';
 import type { Element, Head, Member, Relation } from './model';
 import { SEPARATOR, VISIBILITY, memberParts } from './nodes';
 import { midpoint, roundedPath, type Pt } from './routing';
+import { SeqDrawing } from './SeqDrawing';
+import type { SeqLayout } from './seqLayout';
+import { FRAME_FILLS, baseline, fill, paint, sansFont, stroke, type Tokens } from './svgPaint';
 
-/** What the export draws: the canvas's elements, frames and visible relations, as laid out. */
-export interface Scene {
+/** What the export draws: a class diagram's part, or a sequence diagram, as laid out. */
+export type Scene = ClassScene | { sequence: SeqLayout };
+
+/** The class canvas's elements, frames and visible relations. */
+export interface ClassScene {
   elements: { el: Element; rect: Rect }[];
   frames: (PackageFrame & { empty: boolean })[];
   relations: { rel: Relation; route: Pt[] }[];
@@ -36,30 +42,12 @@ export interface ExportOptions {
 
 const PAD = 24;
 
-/** Reads the tokens of styles.css (colours, font stacks) by name. */
-type Tokens = (name: string) => string;
-
-/** SVG paint for a CSS colour: `rgba()` split into colour and opacity, which every SVG reader
- *  understands. */
-function paint(color: string, opacity = 1): [string, number | undefined] {
-  const m = color.match(/^rgba\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)[\s,/]+([\d.]+)\s*\)$/);
-  const [c, a] = m ? [`rgb(${m[1]}, ${m[2]}, ${m[3]})`, Number(m[4])] : [color, 1];
-  return [c, a * opacity === 1 ? undefined : +(a * opacity).toFixed(3)];
-}
-const fill = (color: string, opacity?: number) => {
-  const [c, o] = paint(color, opacity);
-  return { fill: c, fillOpacity: o };
-};
-const stroke = (color: string, opacity?: number) => {
-  const [c, o] = paint(color, opacity);
-  return { stroke: c, strokeOpacity: o };
-};
-
-/** Baseline of a line of `size` px text centred on `y` (the bundled fonts' metrics). */
-const baseline = (y: number, size: number) => y + size * 0.36;
-
 /** Bounds of everything drawn: boxes, frames, edges and their labels. */
 function bounds(scene: Scene): Rect {
+  if ('sequence' in scene) {
+    const { x0, width, height } = scene.sequence;
+    return { x: x0 - PAD, y: -PAD, width: width + 2 * PAD, height: height + 2 * PAD };
+  }
   const rects = [...scene.elements.map((e) => e.rect), ...scene.frames.map((f) => f.rect)];
   const points = scene.relations.flatMap((r) => r.route);
   const xs = [...rects.flatMap((r) => [r.x, r.x + r.width]), ...points.map((p) => p.x)];
@@ -79,18 +67,20 @@ const labelWidth = (text: string) => textWidth(text, FONTS.label) + 16;
 
 function Diagram({ scene, background, t }: { scene: Scene; background: Background; t: Tokens }) {
   const view = bounds(scene);
+  const canvas = background !== 'transparent' && <rect x={view.x} y={view.y} width={view.width} height={view.height} {...fill(t('bg-canvas'))} />;
+  const svg = { xmlns: 'http://www.w3.org/2000/svg', width: view.width, height: view.height, viewBox: `${view.x} ${view.y} ${view.width} ${view.height}` };
+  if ('sequence' in scene) return <svg {...svg}>{canvas}<SeqDrawing layout={scene.sequence} t={t} part="all" /></svg>;
   const kindTint = parseFloat(t('kind-tint')) / 100;
   // Hollow arrowheads are filled with what is behind them, so the edge does not show through.
   const markerBg = background === 'transparent' ? t('surface-node') : t('bg-canvas');
   const routed = scene.relations.filter((r) => r.route.length >= 2);
-  const sans = (size: number, weight?: number, italic?: boolean) =>
-    ({ fontFamily: t('sans'), fontSize: size, fontWeight: weight, fontStyle: italic ? 'italic' : undefined });
+  const sans = sansFont(t);
   const mono = (size: number) => ({ fontFamily: t('mono'), fontSize: size });
 
-  const frame = (f: Scene['frames'][number]) => {
+  const frame = (f: ClassScene['frames'][number]) => {
     const { rect: r } = f;
     const tab = tabRect(f);
-    const fillToken = ['package-fill', 'package-fill-1', 'package-fill-2'][f.depth % 3];
+    const fillToken = FRAME_FILLS[f.depth % 3];
     return (
       <g key={`pkg:${f.pkg.id}`} data-package={f.pkg.id}>
         <rect x={r.x + 0.5} y={r.y + 0.5} width={r.width - 1} height={r.height - 1} rx={10} {...fill(t(fillToken))} {...stroke(t('package-border'))} />
@@ -204,7 +194,7 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
     );
   };
 
-  const edge = ({ rel, route }: Scene['relations'][number]) => {
+  const edge = ({ rel, route }: ClassScene['relations'][number]) => {
     const marker = (h: Head) => (h === 'none' ? undefined : `url(#head-${h})`);
     return (
       <path
@@ -215,7 +205,7 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
     );
   };
 
-  const labels = ({ rel, route }: Scene['relations'][number]) => {
+  const labels = ({ rel, route }: ClassScene['relations'][number]) => {
     const n = route.length;
     const card = (text: string, p: Pt, key: string) => (
       <text key={key} x={p.x} y={baseline(p.y, 11)} textAnchor="middle" {...mono(11)} fill={t('text-primary')}>{text}</text>
@@ -237,11 +227,11 @@ function Diagram({ scene, background, t }: { scene: Scene; background: Backgroun
   };
 
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" width={view.width} height={view.height} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}>
+    <svg {...svg}>
       <defs>
         <Markers id={(h) => `head-${h}`} color={paint(t('edge'))[0]} bg={paint(markerBg)[0]} />
       </defs>
-      {background !== 'transparent' && <rect x={view.x} y={view.y} width={view.width} height={view.height} {...fill(t('bg-canvas'))} />}
+      {canvas}
       {[...scene.frames].sort((a, b) => a.depth - b.depth).map(frame)}
       {routed.map(edge)}
       {scene.elements.map(({ el, rect }, i) => (el.kind === 'note' ? note(el, rect, i) : box(el, rect, i)))}

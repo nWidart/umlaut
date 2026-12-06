@@ -2,7 +2,7 @@
 // diagram as an SVG drawn from the model and layout, a PNG of it, or the PlantUML source.
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, node, open, P, segment, source, test } from './helpers';
+import { CHECKOUT, expect, node, open, openSample, P, segment, source, test } from './helpers';
 
 test.beforeEach(async ({ context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -111,6 +111,35 @@ test('pictures: the SVG draws every class, relation and package on the chosen ba
   // Exporting never edits the text.
   expect(await source(page)).toBe(text);
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+});
+
+test('a sequence diagram exports as the drawing of its canvas, in resolved colours, and as a PNG of it', async ({ page }) => {
+  await openSample(page, CHECKOUT);
+  const model = await page.evaluate(() => window.__umlaut.sequence()!);
+  await exportMenu(page, 'Copy as SVG');
+  await expect(page.getByRole('status')).toHaveText('Copied the diagram as SVG.');
+  const svg = await clipboard(page);
+  const picture = await page.evaluate((svg) => {
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+    return {
+      parsed: doc.documentElement.tagName === 'svg' && !doc.querySelector('parsererror'),
+      participants: [...doc.querySelectorAll('[data-participant] text')].map((t) => t.textContent),
+      messages: doc.querySelectorAll('[data-message]').length,
+      bars: doc.querySelectorAll('[data-bar]').length,
+      size: [Number(doc.documentElement.getAttribute('width')), Number(doc.documentElement.getAttribute('height'))],
+    };
+  }, svg);
+  expect(picture.parsed).toBe(true);
+  expect(picture.participants).toEqual(model.participants.map((p) => p.label));
+  expect(picture.messages).toBe(15);
+  expect(picture.bars).toBe(model.activations.length);
+  // A file of its own: no colour is left to the page's theme, nothing takes clicks.
+  expect(svg).not.toContain('var(--');
+  expect(svg).not.toContain('seq-row');
+
+  const png = await download(page, () => exportMenu(page, 'Download PNG'));
+  expect(png.name).toBe('Harbor.png');
+  expect(pngSize(png.bytes)).toEqual(picture.size.map((n) => 2 * n));
 });
 
 test('source: Copy PlantUML and Download .puml hand over the exact text', async ({ page }) => {

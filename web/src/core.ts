@@ -9,6 +9,7 @@ export function loadCore(): Promise<unknown> {
   return ready;
 }
 
+/** The model of `text`: a class diagram's or a sequence diagram's, as the text asks. */
 export const parse = (text: string): Model => JSON.parse(wasm.parse(text));
 
 export const setPositions = (text: string, positions: Record<string, [number, number]>): TextEdit[] =>

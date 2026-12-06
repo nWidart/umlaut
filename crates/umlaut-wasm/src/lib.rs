@@ -35,9 +35,10 @@ fn edits(
     Ok(edits_json(src, result?))
 }
 
+/// The model of `src`, tagged with its diagram type (`diagram`: `class` or `sequence`).
 #[wasm_bindgen]
 pub fn parse(src: &str) -> String {
-    to_json(&umlaut_core::analyze(src).into_utf16(src))
+    to_json(&umlaut_core::read(src).into_utf16(src))
 }
 
 /// `positions`: JSON object `{ "<element id>": [x, y] }`.

@@ -3,7 +3,7 @@ import { actionById, hintOf, isEnabled, labelOf, matchesKey, type Action, type A
 import type { Lookup } from './core';
 import { Chevron, CloseIcon, KindIcon } from './icons';
 import type { Selection, SelectionTarget } from './interaction';
-import type { ElementKind, Model, Package } from './model';
+import type { ElementKind, ClassModel, Package } from './model';
 import { ELEMENT_KINDS, plural, tail } from './names';
 import { TextArea, TextInput } from './TextInput';
 import type { Step } from './textEdits';
@@ -504,7 +504,7 @@ export function ActionButtons({ ids, context }: { ids: string[]; context: Action
 }
 
 export interface FieldsProps {
-  context: ActionContext & { model: Model };
+  context: ActionContext & { model: ClassModel };
   getText(): string;
 }
 

@@ -625,11 +625,13 @@ function Matched({ name, symbols, onOpenAt }: { name: string; symbols: string[];
   );
 }
 
-/** "3 errors" or "12 classes"; null while the preview is not drawn or for an empty diagram. */
+/** "3 errors", "12 classes" or "4 participants"; null while the preview is not drawn or for an
+ *  empty diagram. */
 function summary(preview: Preview | null | undefined): string | null {
   if (!preview) return null;
   if (preview.errors) return plural(preview.errors, 'error');
-  return preview.count ? plural(preview.count, 'class', 'classes') : null;
+  if (!preview.count) return null;
+  return preview.sequence ? plural(preview.count, 'participant') : plural(preview.count, 'class', 'classes');
 }
 
 function DiagramCard(props: ItemProps & { showFolder: boolean }) {

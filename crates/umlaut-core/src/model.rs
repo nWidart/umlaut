@@ -544,17 +544,17 @@ pub(crate) fn short_name(id: &str) -> &str {
     id.rsplit('.').next().unwrap_or(id)
 }
 
-fn unquote(s: &str) -> &str {
+pub(crate) fn unquote(s: &str) -> &str {
     s.strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
         .unwrap_or(s)
 }
 
-fn child(node: &SyntaxNode, kind: crate::syntax::SyntaxKind) -> Option<SyntaxNode> {
+pub(crate) fn child(node: &SyntaxNode, kind: crate::syntax::SyntaxKind) -> Option<SyntaxNode> {
     node.children().find(|n| n.kind() == kind)
 }
 
-fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
+pub(crate) fn tokens(node: &SyntaxNode) -> impl Iterator<Item = SyntaxToken> {
     node.children_with_tokens().filter_map(|e| e.into_token())
 }
 

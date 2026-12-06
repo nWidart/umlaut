@@ -1,7 +1,7 @@
 // Inline SVG icons: one glyph per element kind (drawn in its kind colour on a tinted square), and
 // the 16px chrome icons. All are monoline, stroked with the current text colour.
 import type { CSSProperties, ReactNode } from 'react';
-import type { ElementKind } from './model';
+import type { ElementKind, ParticipantKind } from './model';
 
 /** Element kinds, plus packages (which are not elements but are created from the same menus). */
 export type IconKind = ElementKind | 'package';
@@ -49,6 +49,29 @@ export const GLYPHS: Record<IconKind, ReactNode> = {
   diamond: <path d="M8 2.5 13.5 8 8 13.5 2.5 8z" />,
   note: <path d="M3.5 2.5h6l3 3v8h-9zM9.5 2.5v3h3" />,
   package: <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1V12c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" />,
+};
+
+export const PARTICIPANT_LABELS: Record<ParticipantKind, string> = {
+  participant: 'Participant', actor: 'Actor', boundary: 'Boundary', control: 'Control', entity: 'Entity',
+  database: 'Database', collections: 'Collections', queue: 'Queue',
+};
+
+/** Participant kinds of sequence diagrams, in the same 16px monoline style. */
+export const PARTICIPANT_GLYPHS: Record<ParticipantKind, ReactNode> = {
+  participant: <><rect x="3" y="2.5" width="10" height="5" rx="1.2" /><path d="M8 7.5v6.5" strokeDasharray="1.6 1.8" /></>,
+  actor: <><circle cx="8" cy="3.8" r="2" /><path d="M8 5.8v4.7M4.5 7.6h7M8 10.5l-3 3.5M8 10.5l3 3.5" /></>,
+  boundary: <><path d="M2.5 4v8M2.5 8h3" /><circle cx="9.5" cy="8" r="4" /></>,
+  control: <><circle cx="8" cy="9" r="4.5" /><path d="M9 2.5 7 4.5l2 2" /></>,
+  entity: <><circle cx="8" cy="7" r="4.5" /><path d="M3.5 13.5h9" /></>,
+  database: GLYPHS.entity,
+  collections: <><rect x="2.5" y="5.5" width="9" height="8" rx="1" /><path d="M5 5.5V3h8.5v8h-2" /></>,
+  queue: <><path d="M4.5 4h7c1.1 0 2 1.8 2 4s-.9 4-2 4h-7c-1.1 0-2-1.8-2-4s.9-4 2-4z" /><path d="M11.5 4c-1.1 0-2 1.8-2 4s.9 4 2 4" /></>,
+};
+
+/** The colour token of a participant kind: the kind colours, shared with class diagrams. */
+export const PARTICIPANT_COLORS: Record<ParticipantKind, ElementKind> = {
+  participant: 'class', actor: 'interface', boundary: 'struct', control: 'enum', entity: 'entity',
+  database: 'record', collections: 'abstract_class', queue: 'protocol',
 };
 
 /** A kind's glyph on a tinted rounded square of `size` px (20 in node headers, 16 in menu rows).

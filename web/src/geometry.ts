@@ -97,7 +97,7 @@ export const compartmentHeight = (lines: number) => 1 + 2 * COMP_PAD + lines * L
 /** Height of a class's header: accent strip, stereotypes and title. */
 export const headerHeight = (el: Element) => ACCENT_H + (el.stereotypes.length ? STEREO_H : 0) + TITLE_H;
 
-export const stereoText = (el: Element) => (el.stereotypes.length ? `«${el.stereotypes.join(', ')}»` : '');
+export const stereoText = (el: { stereotypes: string[] }) => (el.stereotypes.length ? `«${el.stereotypes.join(', ')}»` : '');
 
 /** Interfaces and abstract classes have italic names. */
 export const italicName = (el: Element) => el.kind === 'interface' || el.kind === 'abstract_class';
@@ -253,6 +253,7 @@ export function firstInReadingOrder(boxes: Iterable<[string, Rect]>): string | u
 
 /** A step that moves the new box `id` to the spot `place` gives for its final size: none without `place`. */
 export const placed = (id: string, place?: Place): Step[] => (place ? [(t) => {
-  const el = core.parse(t).elements.find((e) => e.id === id);
+  const read = core.parse(t);
+  const el = read.diagram === 'class' ? read.elements.find((e) => e.id === id) : undefined;
   return el ? core.setPositions(t, { [id]: place(elementSize(el)) }) : [];
 }] : []);

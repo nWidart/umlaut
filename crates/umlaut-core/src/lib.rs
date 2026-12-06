@@ -1,5 +1,7 @@
-//! PlantUML class-diagram core: lossless parsing, semantic model, and canvas edits as text edits.
+//! PlantUML core: lossless parsing and semantic models of class and sequence diagrams, and canvas
+//! edits of class diagrams as text edits.
 
+pub mod diagram;
 pub mod duplicate;
 pub mod edit;
 pub mod model;
@@ -7,9 +9,11 @@ pub mod notes;
 pub mod package;
 pub mod parser;
 pub mod refactor;
+pub mod sequence;
 pub mod syntax;
 pub mod types;
 
+pub use diagram::{Diagram, DiagramKind, detect, read};
 pub use duplicate::{Duplicate, duplicate_elements};
 pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
 pub use model::{ElementKind, Lookup, Model, RelationKind, RelationRef, analyze};
@@ -21,4 +25,5 @@ pub use refactor::{
     rename_element, set_element_kind, set_generics, set_member, set_members, set_stereotypes,
     set_supertypes, update_relation,
 };
+pub use sequence::SequenceModel;
 pub use types::{generic_refs, member_refs};

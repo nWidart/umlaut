@@ -12,7 +12,7 @@ import { FOCUS_STEPS } from './focus';
 import type { Direction } from './geometry';
 import type { IconKind } from './icons';
 import type { Interaction } from './interaction';
-import { EDITABLE_KINDS, type Element, type ElementKind, type Model, type Package, type Range, type Relation } from './model';
+import { EDITABLE_KINDS, type ClassModel, type Element, type ElementKind, type Package, type Range, type Relation, type SequenceModel } from './model';
 import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -28,7 +28,7 @@ export const isTyping = (t: EventTarget | null) =>
 /** What the app can do, implemented in App.tsx. Actions call these; they never edit text themselves. */
 export interface AppCommands extends Interaction {
   /** Runs core edits as one undoable step (a refusal is shown as a toast). */
-  runEdit(steps: Step | Step[]): Model | null;
+  runEdit(steps: Step | Step[]): ClassModel | null;
   /** Creates an element at `at`, or in a free spot, and opens the name field on its node. */
   newElement(kind: ElementKind, at: CanvasPoint | null): void;
   /** Creates a note at `at` (or in a free spot), attached to `attachTo` if given, and shows its
@@ -127,7 +127,12 @@ export interface CanvasPoint {
 
 /** What an action acts on: the current selection, or the target of a right-click. */
 export interface ActionContext {
-  model: Model | null;
+  /** The class diagram; null while it loads and on a sequence diagram, which nothing here edits. */
+  model: ClassModel | null;
+  /** The sequence diagram, when the text is one. */
+  sequence: SequenceModel | null;
+  /** Whether something is selected on the sequence canvas. */
+  sequenceSelected: boolean;
   /** Selected elements (one for actions that need a single target). */
   elements: Element[];
   relation: Relation | null;
@@ -196,7 +201,7 @@ const hasRelations = (c: ActionContext, id: string | undefined) =>
 
 /** What `from` can be connected to with "Connect to…": the other elements but notes, which are
  *  linked from their own editor. */
-export const connectTargets = (model: Model | null, from: string) =>
+export const connectTargets = (model: ClassModel | null, from: string) =>
   (model?.elements ?? []).filter((e) => e.id !== from && e.kind !== 'note');
 
 /** Whether an element can be copied: a declared class, not a note. */
@@ -454,7 +459,7 @@ export const ACTIONS: ActionSource[] = [
       : c.app.newPackage(c.at)),
   },
   { id: 'diagram.autoLayout', group: 'Diagram', label: 'Auto layout', enabled: (c) => c.model !== null, run: (c) => c.app.autoLayout() },
-  { id: 'view.fit', group: 'View', label: 'Fit view', run: (c) => c.app.fit() },
+  { id: 'view.fit', group: 'View', label: 'Fit view', enabled: (c) => !c.sequence, run: (c) => c.app.fit() },
   {
     id: 'view.focus', group: 'View', keys: ['F'],
     label: (c) => (!c.focus ? 'Focus on related elements' : c.focus < FOCUS_STEPS ? `Widen focus to ${c.focus + 1} steps` : 'Exit focus'),
@@ -464,6 +469,7 @@ export const ACTIONS: ActionSource[] = [
   {
     id: 'view.minimap', group: 'View',
     label: (c) => (c.minimap ? 'Hide minimap' : 'Show minimap'),
+    enabled: (c) => !c.sequence,
     checked: (c) => c.minimap,
     run: (c) => c.app.toggleMinimap(),
   },
@@ -477,11 +483,12 @@ export const ACTIONS: ActionSource[] = [
   {
     id: 'view.toggleInspector', group: 'View', keys: ['Mod+I'], whileTyping: true,
     label: (c) => (c.inspectorShown ? 'Hide inspector' : 'Show inspector'),
+    enabled: (c) => !c.sequence,
     run: (c) => c.app.toggleInspector(),
   },
   {
     id: 'selection.clear', group: 'Selection', label: 'Clear selection', keys: ['Escape'],
-    enabled: (c) => c.elements.length > 0 || !!c.relation || !!c.package,
+    enabled: (c) => c.elements.length > 0 || !!c.relation || !!c.package || c.sequenceSelected,
     run: (c) => c.app.clearSelection(),
   },
   {
@@ -510,12 +517,12 @@ export const ACTIONS: ActionSource[] = [
       return subject ? `${verb} ${subject} as ${type}` : label;
     },
     // A picture of nothing is no use.
-    enabled: (c) => !!c.model && c.model.elements.length + c.model.packages.length > 0,
+    enabled: (c) => (!!c.model && c.model.elements.length + c.model.packages.length > 0) || !!c.sequence?.participants.length,
     run: (c) => c.app.exportDiagram(format, exportScope(c)),
   })),
   ...([['copy-puml', 'Copy PlantUML'], ['puml', 'Download .puml']] as const).map(([format, label]): Action => ({
     id: `export.${format}`, group: 'Export', label,
-    enabled: (c) => !!c.model,
+    enabled: (c) => !!c.model || !!c.sequence,
     run: (c) => c.app.exportDiagram(format, { kind: 'all' }),
   })),
   ...BACKGROUNDS.map(([background, name]): Action => ({

@@ -53,7 +53,7 @@ export const EDITABLE_KINDS: RelationKind[] = [
 ];
 
 export interface Relation {
-  index: number; // position in Model.relations (shifts when relations are added or removed)
+  index: number; // position in ClassModel.relations (shifts when relations are added or removed)
   /** Stable identity assigned by the web app (relationIds.ts); survives edits elsewhere. */
   key: string;
   from: string; // element id written on the left in the source
@@ -78,12 +78,131 @@ export interface Diagnostic {
   range: Range;
 }
 
-export interface Model {
+export interface ClassModel {
+  diagram: 'class';
   elements: Element[];
   packages: Package[];
   relations: Relation[];
   diagnostics: Diagnostic[];
 }
+
+export type ParticipantKind = 'participant' | 'actor' | 'boundary' | 'control' | 'entity' | 'database' | 'collections' | 'queue';
+
+export interface Participant {
+  id: string; // the name messages use: the alias when there is one
+  label: string; // the text drawn; a literal `\n` breaks its lines
+  kind: ParticipantKind;
+  declared: boolean; // false = only messages or notes mention it
+  color: string | null; // as written, e.g. "#red"
+  order: number | null; // `order N`
+  box: number | null; // index into SequenceModel.boxes
+  stereotypes: string[];
+  range: Range; // the declaration, or the first mention
+  created: string | null; // key of the item that creates it: its lifeline starts there
+  destroyed: string | null; // key of the item that destroys it: its lifeline ends there
+}
+
+export interface ParticipantBox {
+  title: string | null;
+  color: string | null;
+  range: Range;
+}
+
+/** Where a message starts or ends: a participant, or an edge of the diagram (`[`, `]`; `short`
+ *  for `?`, an arrow that stops near its participant). */
+export type SeqEnd = { id: string } | { edge: 'left' | 'right'; short: boolean };
+
+/** `half_*`: only the barb above (`up`) or below the line. */
+export type SeqHead = 'none' | 'filled' | 'open' | 'half_up' | 'half_down' | 'open_half_up' | 'open_half_down' | 'cross';
+
+export interface SeqNote {
+  key: string;
+  range: Range;
+  placement: 'left' | 'right' | 'over' | 'across';
+  over: string[]; // the participants it is beside or over; none on a message or across
+  shape: 'note' | 'hnote' | 'rnote';
+  text: string;
+  color: string | null;
+  aligned: boolean; // `/ note`: on the same level as the note before it
+}
+
+export interface Message {
+  type: 'message';
+  key: string;
+  range: Range; // the message with the lines that depend on it (its notes, `activate`...)
+  from: SeqEnd; // the sender and the receiver, whichever way the arrow is written
+  to: SeqEnd;
+  reversed: boolean; // written receiver first: `B <- A`
+  arrow: string; // as written; "return" for a `return` statement
+  head: SeqHead; // at `to`
+  tail: SeqHead; // at `from`
+  headCircle: boolean;
+  tailCircle: boolean;
+  dashed: boolean;
+  color: string | null;
+  label: string | null; // as written: a literal `\n` breaks its lines
+  number: string | null; // from `autonumber`
+  isReturn: boolean;
+  activate: boolean; // activates its receiver
+  deactivate: boolean; // deactivates its sender
+  create: boolean; // creates its receiver
+  destroy: boolean; // destroys its receiver
+  notes: SeqNote[]; // bare `note left` / `note right` lines right after it
+}
+
+export type GroupKind = 'alt' | 'opt' | 'loop' | 'par' | 'break' | 'critical' | 'group' | 'partition';
+
+export interface Section {
+  label: string | null;
+  headRange: Range; // the `alt ...` or `else ...` line
+  items: SeqItem[];
+}
+
+export interface Group {
+  type: 'group';
+  key: string;
+  range: Range;
+  kind: GroupKind;
+  sections: Section[]; // the part under the head line, then one per `else`
+}
+
+type Row<T extends string, More = object> = { type: T; key: string; range: Range } & More;
+
+/** One statement of a sequence diagram's body. `key` is unique within one parse. */
+export type SeqItem =
+  | Message
+  | (SeqNote & { type: 'note' })
+  | Group
+  | Row<'divider', { label: string | null }>
+  | Row<'delay', { label: string | null }>
+  | Row<'space', { px: number | null }>
+  | Row<'ref', { over: string[]; text: string }>
+  /** An `activate` / `deactivate` / `destroy` / `create` line that is not part of a message. */
+  | Row<'lifecycle', { op: 'activate' | 'deactivate' | 'destroy' | 'create'; id: string }>
+  /** A statement that is not drawn: its text, as written. */
+  | Row<'raw', { text: string }>;
+
+/** An activation bar on a participant's lifeline, between two items (by key). */
+export interface Activation {
+  participant: string;
+  from: string;
+  to: string | null; // null: nothing deactivates it
+  level: number; // how many bars of the participant it is nested in
+  color: string | null;
+}
+
+export interface SequenceModel {
+  diagram: 'sequence';
+  participants: Participant[]; // in display order
+  boxes: ParticipantBox[];
+  items: SeqItem[]; // the body, in text order
+  activations: Activation[];
+  autonumber: boolean;
+  diagnostics: Diagnostic[];
+}
+
+/** What the core reads a text as: the text alone decides the diagram type. */
+export type Model = ClassModel | SequenceModel;
 
 // Non-overlapping, sorted, relative to the text passed in.
 export interface TextEdit {

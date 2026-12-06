@@ -1,0 +1,41 @@
+@startuml
+' Every message arrow: heads, dashed lines, circles, crosses, colours and the diagram's edges.
+participant Alice
+participant Bob
+Alice -> Bob : sync
+Alice ->> Bob : async
+Alice --> Bob : dashed
+Alice -->> Bob : dashed async
+Alice <- Bob : reversed
+Alice <-- Bob : reversed dashed
+Alice <<- Bob : reversed async
+Alice -\ Bob : upper half
+Alice -/ Bob : lower half
+Alice -\\ Bob : upper half open
+Alice -// Bob : lower half open
+Alice /- Bob : reversed upper half
+Alice \\- Bob : reversed lower half open
+Alice ->x Bob : lost
+Alice x-> Bob : cross at start
+Alice ->o Bob : circle at end
+Alice o-> Bob : circle at start
+Alice o->o Bob : circles
+Alice <-> Bob : both ways
+Alice <<-->> Bob : both ways dashed
+Alice -[#red]> Bob : coloured
+Alice -[#0000FF]-> Bob : coloured dashed
+Alice->Bob:no spaces
+Alice -> Alice : self
+Alice -> x : to a participant named x
+[-> Alice : from the left edge
+[<- Alice : to the left edge
+[o-> Alice : circle at the edge
+Bob ->] : to the right edge
+Bob <-] : from the right edge
+?-> Alice : short incoming
+Bob ->? : short outgoing
+"Carol Smith" as Carol -> Bob : declared in place
+Bob -> Dave as "Dave Jones" : alias first
+Carol -> "Erin Neil" : quoted name
+Alice ->(20) Bob : slanted
+@enduml

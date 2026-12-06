@@ -20,7 +20,9 @@ pub enum SyntaxKind {
     COLOR,      // #red, #line:blue
     COLON,
     COMMA,
-    TEXT, // raw text: member line, label, note line, unknown statement
+    TEXT,   // raw text: member line, label, note line, unknown statement
+    GATE,   // sequence: the diagram's edge as a message end: `[`, `]`, `?`
+    SUFFIX, // sequence: lifeline shortcut after a message's target: `++`, `--`, `**`, `!!`
 
     // Nodes
     ROOT,
@@ -37,6 +39,19 @@ pub enum SyntaxKind {
     CARD,     // cardinality "1"
     LABEL,    // : label text
     OTHER,    // statement preserved but not interpreted
+    // Sequence diagrams (sequence/parser.rs). They share NOTE, NAME, ALIAS, NAME_REF and LABEL.
+    PARTICIPANT, // participant / actor / database ... declaration
+    BOX,         // box ... end box
+    MESSAGE,
+    RETURN,
+    GROUP,     // alt / opt / loop ... end, made of sections
+    SECTION,   // a group's head line (or an `else` line) and the statements under it
+    DIVIDER,   // == text ==
+    DELAY,     // ... or ...text...
+    SPACE,     // ||| or ||45||
+    REF,       // ref over A, B : text
+    LIFECYCLE, // activate / deactivate / destroy / create
+    AUTONUMBER,
     ERROR,
 }
 
