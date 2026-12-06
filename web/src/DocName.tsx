@@ -11,7 +11,8 @@ const SAVE_LABELS: Record<SaveState, [string, string]> = {
   unsaved: ['Unsaved', 'Changes not saved yet'],
 };
 
-export function DocName({ host }: { host: Host }) {
+/** `locked`: the name cannot be changed meanwhile (while comparing versions). */
+export function DocName({ host, locked = false }: { host: Host; locked?: boolean }) {
   const doc = useSyncExternalStore(host.subscribe, host.document);
   const [value, setValue] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +29,7 @@ export function DocName({ host }: { host: Host }) {
     return (
       <>
         {doc.renamable ? (
-          <button className="doc-name" title={`${doc.name}: click to rename`} onClick={() => { open.current = true; setValue(name); setError(null); }}>
+          <button className="doc-name" disabled={locked} title={`${doc.name}: click to rename`} onClick={() => { open.current = true; setValue(name); setError(null); }}>
             {name}<span className="doc-ext">{ext}</span>
           </button>
         ) : (

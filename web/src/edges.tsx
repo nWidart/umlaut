@@ -187,7 +187,7 @@ function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sen
     if (el.offsetWidth !== size.w || el.offsetHeight !== size.h) setSize({ w: el.offsetWidth, h: el.offsetHeight });
     const flowEl = el.closest('.react-flow')!;
     const flow = flowEl.getBoundingClientRect();
-    const next = [...flowEl.parentElement!.querySelectorAll('[data-canvas-control]')].map((c): Rect => {
+    const next = [...flowEl.closest('.canvas')!.querySelectorAll('[data-canvas-control]')].map((c): Rect => {
       const r = c.getBoundingClientRect();
       return { x: r.left - flow.left, y: r.top - flow.top, w: r.width, h: r.height };
     });

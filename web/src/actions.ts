@@ -89,6 +89,9 @@ export interface AppCommands extends Interaction {
   saveNow?(): void;
   /** Opens the versions panel, with the keyboard at its release form or at its list. */
   showVersions(release: boolean): void;
+  /** Shows the timeline of versions over the canvas, to compare them there; with `pin`, that
+   *  version (by id) compared with the one before it. */
+  compareVersions(pin?: string): void;
   /** Declares a participant of a sequence diagram, last in the order, and opens the name field
    *  on its head. */
   newParticipant(kind: ParticipantKind): void;
@@ -782,6 +785,7 @@ export const ACTIONS: ActionSource[] = [
   },
   { id: 'versions.release', group: 'Versions', label: 'Release version', run: (c) => c.app.showVersions(true) },
   { id: 'versions.show', group: 'Versions', label: 'Show versions', run: (c) => c.app.showVersions(false) },
+  { id: 'versions.compare', group: 'Versions', label: 'Compare versions on canvas', run: (c) => c.app.compareVersions() },
   { id: 'palette.open', group: 'View', label: 'Command palette', keys: ['Mod+K'], whileTyping: true, run: (c) => c.app.openPalette() },
 ];
 

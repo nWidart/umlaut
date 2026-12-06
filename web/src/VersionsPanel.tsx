@@ -2,7 +2,7 @@
 // and notes), and list them newest first, each with what it changed and what can be done with it.
 // The host keeps them (host.ts); the workspace restores and duplicates (App.tsx).
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
-import { describe, summarize, type Glyph } from './changes';
+import { GLYPH_CLASS, describe, summarize } from './changes';
 import { diff } from './core';
 import type { Versions } from './host';
 import { Chevron, CloseIcon } from './icons';
@@ -24,10 +24,12 @@ interface Props {
   onRestore(version: Version, text: string): void;
   /** Creates a library diagram from a version's text and opens it; rejects with a message. */
   onDuplicate(version: Version, text: string): Promise<void>;
+  /** Shows what a version changed on the canvas; the panel closes first. */
+  onCompare(version: Version): void;
   onClose(): void;
 }
 
-export function VersionsPanel({ versions, text, release, onRestore, onDuplicate, onClose }: Props) {
+export function VersionsPanel({ versions, text, release, onRestore, onDuplicate, onCompare, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const tagInput = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -116,6 +118,7 @@ export function VersionsPanel({ versions, text, release, onRestore, onDuplicate,
               snapshots={snapshots}
               onRestore={(text) => onRestore(v, text)}
               onDuplicate={(text) => onDuplicate(v, text)}
+              onCompare={() => onCompare(v)}
               onChanged={reload}
               onDeleted={async () => {
                 await reload();
@@ -236,10 +239,9 @@ function useChanges(load: (() => Promise<Diff | null>) | undefined, key: string)
   return state?.key === key ? state.diff : undefined;
 }
 
-const GLYPH_CLASS: Record<Glyph, string> = { '+': 'added', '−': 'removed', '~': 'changed' };
-
-/** A diff's summary; a button that shows its list of changes when there are any. */
-function Changes({ diff: d }: { diff: Diff | null | undefined }) {
+/** A diff's summary; a button that shows its list of changes when there are any. With `onPick`,
+ *  each change is a button, which picks it (by its index in `describe`). */
+export function Changes({ diff: d, onPick }: { diff: Diff | null | undefined; onPick?(line: number): void }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   if (d === undefined) return <p className="changes-summary" aria-hidden="true">&nbsp;</p>;
@@ -256,7 +258,7 @@ function Changes({ diff: d }: { diff: Diff | null | undefined }) {
           {describe(d).map((l, k) => (
             <li key={k} className={`change change-${GLYPH_CLASS[l.glyph]}`}>
               <span className="change-glyph" aria-hidden="true">{l.glyph}</span>
-              <span>{l.text}</span>
+              {onPick ? <button type="button" className="change-pick" onClick={() => onPick(k)}>{l.text}</button> : <span>{l.text}</span>}
             </li>
           ))}
         </ul>
@@ -265,7 +267,7 @@ function Changes({ diff: d }: { diff: Diff | null | undefined }) {
   );
 }
 
-function VersionItem({ version: v, previous, all, versions, snapshots, onRestore, onDuplicate, onChanged, onDeleted }: {
+function VersionItem({ version: v, previous, all, versions, snapshots, onRestore, onDuplicate, onCompare, onChanged, onDeleted }: {
   version: Version;
   /** The version released before it; none for the first. */
   previous: Version | undefined;
@@ -274,6 +276,7 @@ function VersionItem({ version: v, previous, all, versions, snapshots, onRestore
   snapshots: ReturnType<typeof useSnapshots>;
   onRestore(text: string): void;
   onDuplicate(text: string): Promise<void>;
+  onCompare(): void;
   onChanged(): Promise<void>;
   onDeleted(): Promise<void>;
 }) {
@@ -330,6 +333,7 @@ function VersionItem({ version: v, previous, all, versions, snapshots, onRestore
             ) : (
               <div className="version-actions">
                 <button type="button" className="btn" aria-label={`Restore ${v.tag}`} title="Replace the current text with this version (undoable)" onClick={() => void withText(onRestore)}>Restore</button>
+                <button type="button" className="btn" aria-label={`Compare ${v.tag} on canvas`} title="Show on the canvas what this version changed" onClick={onCompare}>Compare</button>
                 <button type="button" className="btn" aria-label={`Duplicate ${v.tag} as new diagram`} title="Copy this version into a new diagram" onClick={() => void withText(onDuplicate)}>Duplicate</button>
                 <button type="button" className="btn" ref={editButton} aria-label={`Edit details of ${v.tag}`} onClick={() => setMode('edit')}>Edit</button>
                 <button type="button" className="btn" aria-label={`Delete ${v.tag}`} onClick={() => setMode('delete')}>Delete</button>
