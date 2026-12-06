@@ -45,6 +45,11 @@ On the desktop the library is a folder (`~/Documents/umlaut` by default) whose s
 `.puml` files are the library's folders and diagrams, so it works with git or a sync folder.
 In the browser it lives in IndexedDB.
 
+A diagram's released versions are kept beside it, in a hidden `.umlaut/` folder in its own folder
+(`.umlaut/<file name>/`: an `index.json` and one `.puml` per version), for library diagrams and
+files opened from anywhere alike. Whether to commit that folder or ignore it is your choice; umlaut
+does not touch `.gitignore`.
+
 ## Generate a diagram from Java
 
 ```sh

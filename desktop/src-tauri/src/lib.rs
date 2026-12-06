@@ -10,6 +10,7 @@ mod json_file;
 mod library;
 mod recent;
 mod updates;
+mod versions;
 mod watch;
 
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
 use document::{Document, Loaded};
 use library::{Library, Listing};
 use recent::Recent;
+use versions::{Details, Version};
 use watch::FileWatch;
 
 const WINDOW: &str = "main";
@@ -216,6 +218,42 @@ fn library_set_starred(app: AppHandle, path: String, starred: bool) -> Result<()
 fn library_open(app: AppHandle, path: String) -> Result<Loaded, String> {
     let file = with_library(&app, |l| l.resolve(&path))?;
     open_path(&app, &file)
+}
+
+/// The open file, whose versions the web app shows.
+fn versioned(app: &AppHandle) -> Result<PathBuf, String> {
+    lock(app)
+        .doc
+        .path()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "Save the diagram to release versions of it.".into())
+}
+
+/// Versions of the open file, oldest first; none for an untitled one.
+#[tauri::command]
+fn versions_list(app: AppHandle) -> Vec<Version> {
+    versioned(&app).map_or_else(|_| Vec::new(), |f| versions::list(&f))
+}
+
+#[tauri::command]
+fn versions_read(app: AppHandle, id: String) -> Result<String, String> {
+    versions::read(&versioned(&app)?, &id).map_err(|e| e.to_string())
+}
+
+/// Releases the open file as it is saved on disk (the web app saves it first).
+#[tauri::command]
+fn versions_release(app: AppHandle, details: Details) -> Result<Version, String> {
+    versions::release(&versioned(&app)?, details).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn versions_update(app: AppHandle, id: String, details: Details) -> Result<Version, String> {
+    versions::update(&versioned(&app)?, &id, details).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn versions_delete(app: AppHandle, id: String) -> Result<(), String> {
+    versions::delete(&versioned(&app)?, &id).map_err(|e| e.to_string())
 }
 
 fn open_path<R: Runtime>(app: &AppHandle<R>, path: &Path) -> Result<Loaded, String> {
@@ -476,7 +514,12 @@ pub fn run() {
             library_rename,
             library_trash,
             library_set_starred,
-            library_open
+            library_open,
+            versions_list,
+            versions_read,
+            versions_release,
+            versions_update,
+            versions_delete
         ])
         .setup(|app| {
             let handle = app.handle();
