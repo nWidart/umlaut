@@ -21,7 +21,7 @@ pub struct TextEdit {
 }
 
 impl TextEdit {
-    fn insert(at: usize, text: String) -> Self {
+    pub(crate) fn insert(at: usize, text: String) -> Self {
         TextEdit {
             start: at as u32,
             end: at as u32,
