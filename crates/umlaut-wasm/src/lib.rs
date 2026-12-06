@@ -390,3 +390,47 @@ pub fn delete_participant(src: &str, id: &str) -> Result<String, JsError> {
         to_json(&r.removed)
     ))
 }
+
+/// Declares a participant that only messages name, where the order stays.
+#[wasm_bindgen]
+pub fn declare_participant(src: &str, id: &str) -> Result<String, JsError> {
+    edits(src, umlaut_core::sequence::declare_participant(src, id))
+}
+
+/// `color`: a name or a hex code, with or without `#`; empty removes it.
+#[wasm_bindgen]
+pub fn set_participant_color(src: &str, id: &str, color: &str) -> Result<String, JsError> {
+    edits(
+        src,
+        umlaut_core::sequence::set_participant_color(src, id, color),
+    )
+}
+
+/// `stereotypes`: JSON array of names.
+#[wasm_bindgen]
+pub fn set_participant_stereotypes(
+    src: &str,
+    id: &str,
+    stereotypes: &str,
+) -> Result<String, JsError> {
+    let names: Vec<String> = serde_json::from_str(stereotypes)?;
+    edits(
+        src,
+        umlaut_core::sequence::set_participant_stereotypes(src, id, &names),
+    )
+}
+
+/// `order`: the whole number after `order`; empty removes it.
+#[wasm_bindgen]
+pub fn set_participant_order(src: &str, id: &str, order: &str) -> Result<String, JsError> {
+    edits(
+        src,
+        umlaut_core::sequence::set_participant_order(src, id, order),
+    )
+}
+
+/// Removes every `order`, keeping the participants' places.
+#[wasm_bindgen]
+pub fn remove_participant_orders(src: &str) -> Result<String, JsError> {
+    edits(src, umlaut_core::sequence::remove_participant_orders(src))
+}

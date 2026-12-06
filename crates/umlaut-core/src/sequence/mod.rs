@@ -6,8 +6,10 @@ pub mod model;
 pub mod parser;
 
 pub use edit::{
-    ParticipantDelete, ParticipantEdit, Removed, add_participant, delete_participant,
-    move_participant, rename_participant, set_participant_alias, set_participant_kind, statement,
+    ParticipantDelete, ParticipantEdit, Removed, add_participant, declare_participant,
+    delete_participant, move_participant, remove_participant_orders, rename_participant,
+    set_participant_alias, set_participant_color, set_participant_kind, set_participant_order,
+    set_participant_stereotypes, statement,
 };
 pub use model::{
     Activation, End, Group, GroupKind, Item, LifecycleOp, Message, Note, NoteShape, Participant,

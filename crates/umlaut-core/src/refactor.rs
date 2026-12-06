@@ -880,20 +880,26 @@ pub fn set_generics(src: &str, id: &str, generics: &str) -> Result<Vec<TextEdit>
     }])
 }
 
+/// The names to write as stereotypes: trimmed, without the empty ones.
+pub(crate) fn stereotype_names(stereotypes: &[String]) -> Result<Vec<&str>, EditError> {
+    let names: Vec<&str> = stereotypes
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if names.iter().any(|s| s.contains(['<', '>', '\n', '\r'])) {
+        return err("a stereotype cannot contain `<`, `>` or line breaks");
+    }
+    Ok(names)
+}
+
 /// Replaces the stereotypes (`<<Entity>>`) of a declaration.
 pub fn set_stereotypes(
     src: &str,
     id: &str,
     stereotypes: &[String],
 ) -> Result<Vec<TextEdit>, EditError> {
-    let names: Vec<&str> = stereotypes
-        .iter()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if names.iter().any(|s| s.contains(['<', '>', '\n'])) {
-        return err("a stereotype cannot contain `<`, `>` or line breaks");
-    }
+    let names = stereotype_names(stereotypes)?;
     let model = analyze(src);
     let (el, d) = declared(&model, id)?;
     if el
