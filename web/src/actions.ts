@@ -204,6 +204,9 @@ export interface Action {
   checked?(c: ActionContext): boolean;
   /** Whether the action applies now: the palette hides it and menus disable it otherwise. */
   enabled?(c: ActionContext): boolean;
+  /** Why the action cannot run on what it applies to, when the model tells in advance: it is
+   *  disabled then, with this as its tooltip. */
+  blocked?(c: ActionContext): string | null;
   run(c: ActionContext): void;
 }
 
@@ -389,9 +392,17 @@ export const MESSAGE_STYLES: { id: string; label: string; arrow: string; head: S
   { id: 'reply', label: 'Reply', arrow: '-->', head: 'filled', dashed: true },
 ];
 
-/** The selected message, when its ends and its arrow are its own: a `return` takes them from the
- *  message it answers. */
-const drawn = (c: ActionContext) => (c.message && !c.message.isReturn ? c.message : undefined);
+/** Why the selected message's arrow cannot change here (what the core would refuse). */
+export const fixedArrow = (c: ActionContext) =>
+  c.message?.isReturn ? 'A `return` takes its ends and its arrow from the message it answers: only its label changes here' : null;
+
+/** Why the selected message's ends cannot swap. */
+export function fixedEnds(c: ActionContext): string | null {
+  const m = c.message;
+  if (!m) return null;
+  if (!('id' in m.from) || !('id' in m.to)) return "A message from or to the diagram's edge is written in the source";
+  return fixedArrow(c) ?? (m.from.id === m.to.id ? 'A message to itself has nothing to swap' : null);
+}
 
 const messageStyleActions = MESSAGE_STYLES.map(({ id, label, arrow, head, dashed }, i): Action => {
   const checked = (c: ActionContext) => c.message?.head === head && c.message.dashed === dashed;
@@ -401,7 +412,8 @@ const messageStyleActions = MESSAGE_STYLES.map(({ id, label, arrow, head, dashed
     label: `${label} (${arrow})`,
     keys: [String(i + 1)],
     checked,
-    enabled: (c) => !!drawn(c) && !checked(c),
+    enabled: (c) => !!c.message && !checked(c),
+    blocked: fixedArrow,
     run: (c) => c.app.updateMessage(c.message!.key, { head, dashed }),
   };
 });
@@ -417,16 +429,14 @@ const messageActions: Action[] = [
   {
     id: 'message.dashed', group: 'Message', label: 'Dashed line', keys: ['4'],
     checked: (c) => !!c.message?.dashed,
-    enabled: (c) => !!drawn(c),
+    enabled: (c) => !!c.message,
+    blocked: fixedArrow,
     run: (c) => c.app.updateMessage(c.message!.key, { dashed: !c.message!.dashed }),
   },
   {
     id: 'message.swap', group: 'Message', label: 'Swap ends', keys: ['S'],
-    // Not a message to self, nor one from or to the diagram's edge.
-    enabled: (c) => {
-      const m = drawn(c);
-      return !!m && 'id' in m.from && 'id' in m.to && m.from.id !== m.to.id;
-    },
+    enabled: (c) => !!c.message,
+    blocked: fixedEnds,
     run: (c) => c.app.updateMessage(c.message!.key, { from: c.message!.to, to: c.message!.from }),
   },
   {
@@ -726,7 +736,7 @@ export function actionsFor(c: ActionContext): Action[] {
   return ACTIONS.flatMap((a) => (typeof a === 'function' ? a(c) : [a]));
 }
 
-export const isEnabled = (a: Action, c: ActionContext) => a.enabled?.(c) ?? true;
+export const isEnabled = (a: Action, c: ActionContext) => (a.enabled?.(c) ?? true) && !a.blocked?.(c);
 export const labelOf = (a: Action, c: ActionContext) => (typeof a.label === 'function' ? a.label(c) : a.label);
 
 const fixed = new Map(ACTIONS.flatMap((a) => (typeof a === 'function' ? [] : [[a.id, a] as const])));
@@ -865,6 +875,7 @@ export function buildMenu(spec: MenuSpec[], c: ActionContext): MenuItem[] {
       danger: a.danger,
       icon: a.icon,
       disabled: !isEnabled(a, c),
+      title: a.blocked?.(c) ?? undefined,
       action: () => a.run(c),
     };
   });

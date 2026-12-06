@@ -3,11 +3,11 @@
 
 use umlaut_core::sequence::{
     self, ParticipantKind, Removed, StatementRef, add_participant, declare_participant,
-    delete_participant, move_participant, remove_participant_orders, rename_participant,
-    set_participant_alias, set_participant_color, set_participant_kind, set_participant_order,
-    set_participant_stereotypes, statement,
+    delete_participant, move_participant, participant_collateral, remove_participant_orders,
+    rename_participant, set_participant_alias, set_participant_color, set_participant_kind,
+    set_participant_order, set_participant_stereotypes, statement,
 };
-use umlaut_core::{EditError, TextEdit, apply};
+use umlaut_core::{Cause, EditError, TextEdit, apply};
 
 /// A diagram with declarations in a box and out of it, comments, an alias both ways and every
 /// kind of statement that names a participant.
@@ -52,7 +52,11 @@ fn edited(src: &str, edits: Result<Vec<TextEdit>, EditError>) -> String {
 }
 
 fn refusal<T: std::fmt::Debug>(result: Result<T, EditError>) -> String {
-    result.unwrap_err().0
+    result.unwrap_err().message
+}
+
+fn cause<T: std::fmt::Debug>(result: Result<T, EditError>) -> Option<Cause> {
+    result.unwrap_err().cause
 }
 
 /// The participants of `src` as `id=label:kind`, in the order they show.
@@ -140,8 +144,9 @@ fn add_pins_the_participants_messages_name_so_the_new_one_is_last() {
 
 #[test]
 fn add_refuses_a_taken_name_a_keyword_and_an_empty_name() {
-    let taken = refusal(add_participant(SHOP, ParticipantKind::Actor, "Bob"));
-    assert_eq!(taken, "a participant named `Bob` is already there");
+    let taken = add_participant(SHOP, ParticipantKind::Actor, "Bob").unwrap_err();
+    assert_eq!(taken.message, "a participant named `Bob` is already there");
+    assert_eq!(taken.cause, Some(Cause::Taken { id: "Bob".into() }));
     // An alias counts: messages name `Orders`.
     assert!(refusal(add_participant(SHOP, ParticipantKind::Actor, "Orders")).contains("Orders"));
     assert_eq!(
@@ -530,7 +535,7 @@ fn declare_writes_a_plain_declaration_where_the_order_stays() {
 #[test]
 fn removing_every_order_moves_the_ordered_declarations_so_the_places_stay() {
     // Orders shows last by its `order 5`: its declaration goes under the last one.
-    let text = edited(SHOP, remove_participant_orders(SHOP));
+    let text = edited(SHOP, remove_participant_orders(SHOP, &ids(SHOP)));
     assert_eq!(
         changed(SHOP, &text),
         (
@@ -543,12 +548,15 @@ fn removing_every_order_moves_the_ordered_declarations_so_the_places_stay() {
     // The move an `order` refused now works.
     let moved = edited(&text, move_participant(&text, "Alice", 3));
     assert_eq!(ids(&moved), ["Bob", "Events", "Orders", "Alice"]);
-    assert_eq!(remove_participant_orders(&text).unwrap(), vec![]);
+    assert_eq!(
+        remove_participant_orders(&text, &ids(&text)).unwrap(),
+        vec![]
+    );
 
     // Those that only messages name are declared before the ones an `order` put after them.
     let src =
         "@startuml\n' sorted\nparticipant A order 2\nparticipant B order 1\nA -> C\n@enduml\n";
-    let text = edited(src, remove_participant_orders(src));
+    let text = edited(src, remove_participant_orders(src, &ids(src)));
     assert_eq!(
         text,
         "@startuml\n' sorted\nparticipant C\nparticipant B\nparticipant A\nA -> C\n@enduml\n"
@@ -629,9 +637,40 @@ fn move_pins_the_participants_messages_name() {
 
 #[test]
 fn move_refuses_a_place_the_text_fixes() {
-    // Orders has `order 5`: no declaration order puts another participant after it.
-    let why = refusal(move_participant(SHOP, "Alice", 3));
-    assert!(why.contains("fixes the place of `Alice`"), "{why}");
+    // Orders has `order 5`: no declaration order puts another participant after it, until that
+    // `order` is removed.
+    let refused = move_participant(SHOP, "Alice", 3).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "the `order` of `Orders` fixes the places: remove it to move `Alice` there"
+    );
+    let Some(Cause::Order { ids: blocking }) = refused.cause else {
+        panic!("{refused:?}");
+    };
+    assert_eq!(blocking, ["Orders"]);
+    let text = edited(SHOP, remove_participant_orders(SHOP, &blocking));
+    let moved = edited(&text, move_participant(&text, "Alice", 3));
+    assert_eq!(ids(&moved), ["Bob", "Events", "Orders", "Alice"]);
+
+    // Only the `order`s in the way are named: those of the moved one and of those it passes.
+    // Without its `order`, Bob stays in his box; the others keep theirs.
+    let boxed = "@startuml\nparticipant Alice\nbox Back\n  participant Bob order 5\n  participant Carol order 5\nend box\nparticipant Dave order 9\nAlice -> Bob\n@enduml\n";
+    let blocking = |id: &str, to: usize| match cause(move_participant(boxed, id, to)) {
+        Some(Cause::Order { ids }) => ids,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(blocking("Bob", 0), ["Bob"]);
+    let text = edited(boxed, remove_participant_orders(boxed, &["Bob".into()]));
+    assert!(text.contains("box Back\n  participant Bob\n  participant Carol order 5\nend box\nparticipant Dave order 9\n"), "{text}");
+    assert_eq!(ids(&text), ids(boxed));
+    // Carol cannot lose her `order` alone and stay after Bob: every one goes.
+    assert_eq!(blocking("Dave", 2), ["Bob", "Carol", "Dave"]);
+    let text = edited(
+        boxed,
+        remove_participant_orders(boxed, &blocking("Dave", 2)),
+    );
+    let moved = edited(&text, move_participant(&text, "Dave", 2));
+    assert_eq!(ids(&moved), ["Alice", "Bob", "Dave", "Carol"]);
     assert!(refusal(move_participant(SHOP, "Nobody", 0)).contains("no longer there"));
 }
 
@@ -717,7 +756,16 @@ fn delete_refuses_when_a_return_would_answer_another_message() {
     // An `activate` line of its own keeps the message before it open: without it the first
     // `return` would answer `ask`.
     let src = "@startuml\nAlice -> Bob ++ : ask\nBob -> Carol : forward\nactivate Dave\nreturn done\nreturn ok\n@enduml\n";
-    assert!(refusal(delete_participant(src, "Dave")).contains("delete it in the source"));
+    let refused = delete_participant(src, "Dave").unwrap_err();
+    assert_eq!(
+        refused.message,
+        "`Dave` cannot be deleted, as `return done` would answer another message: write it as an arrow in the source first"
+    );
+    let at = src.find("return done").unwrap() as u32;
+    assert_eq!(refused.cause, Some(Cause::Return { at }));
+    // Its count does not try the delete.
+    let counted = participant_collateral(src, "Dave").unwrap();
+    assert_eq!((counted.messages, counted.others), (0, 1));
 }
 
 #[test]
@@ -743,6 +791,6 @@ fn a_statement_is_found_by_where_it_starts_and_its_type() {
 
     // The text there is another statement now, or none starts there.
     let wrong = statement(&model, &r(at("alt paid"), "message")).unwrap_err();
-    assert_eq!(wrong.0, "the message is no longer there");
+    assert_eq!(wrong.message, "the message is no longer there");
     assert!(statement(&model, &r(at("Bob ->> Events") + 1, "message")).is_err());
 }

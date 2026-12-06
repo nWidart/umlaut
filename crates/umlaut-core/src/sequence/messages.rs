@@ -9,12 +9,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::edit::{
-    Ctx, Entry, end, err, joined, keeps, listed, message_entry, read, replace, same, shape, start,
-    statement, texts, written,
+    Broken, Ctx, Entry, end, err, joined, listed, message_entry, read, replace, same, shape, start,
+    statement, verdict, written,
 };
 use super::model::{End, Item, Message, Participant, SeqHead, StatementRef, split_arrow};
 use super::parser::RIGHT_HEADS;
-use crate::edit::{EditError, TextEdit, line_start, next_line};
+use crate::edit::{Cause, EditError, TextEdit, line_start, next_line};
 use crate::model::{Range, child, tokens};
 use crate::refactor::{removal_edits, whole_lines};
 use crate::syntax::{SyntaxKind::*, SyntaxNode};
@@ -152,7 +152,7 @@ fn message<'c>(ctx: &'c Ctx, r: &StatementRef) -> Result<(&'c Message, SyntaxNod
     let mut nodes = ctx.root.descendants();
     let node = nodes.find(|n| matches!(n.kind(), MESSAGE | RETURN) && start(n) == at);
     node.map(|n| (m, n))
-        .ok_or_else(|| EditError("the message is no longer there".into()))
+        .ok_or_else(|| EditError::new("the message is no longer there"))
 }
 
 /// The blanks one level of nesting adds: what the first statement in a group has more than the
@@ -192,7 +192,7 @@ fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, EditError> 
         outline
             .iter()
             .position(found)
-            .ok_or_else(|| EditError("the place for the message is no longer there".into()))
+            .ok_or_else(|| EditError::new("the place for the message is no longer there"))
     };
     let mut apart = false;
     let (at, indent, entry) = match slot {
@@ -255,29 +255,13 @@ fn entry_at(outline: &[Entry], at: u32) -> usize {
 fn checked(
     ctx: &Ctx,
     edits: Vec<TextEdit>,
-    expect: &[String],
+    expect: &[Entry],
 ) -> Result<(Vec<TextEdit>, Vec<Entry>), EditError> {
     let keep: Vec<&Participant> = ctx.model.participants.iter().collect();
     let (edits, after) = ctx.pinned(edits, &keep)?;
-    let outline = shape(&after, &same, None);
-    let mut pairs = expect.iter().zip(&outline);
-    let reason = match pairs.find(|(want, got)| **want != got.text) {
-        Some((want, _)) if want.starts_with("return ") => {
-            "a `return` below would answer another message: write it as an arrow in the source first"
-        }
-        _ if expect.len() != outline.len() => {
-            "a line that depends on a message (a note, an `activate`) would go to another one: move it in the source first"
-        }
-        Some(_) => "another statement would read differently: edit it in the source",
-        None => {
-            let participants: Vec<_> = keep.into_iter().map(listed).collect();
-            if keeps(ctx, &after, &participants) {
-                return Ok((edits, outline));
-            }
-            "the participants would not stay as they are: edit it in the source"
-        }
-    };
-    err(reason)
+    let participants: Vec<_> = keep.into_iter().map(listed).collect();
+    let outline = verdict(ctx, &after, &participants, expect).map_err(Broken::alone)?;
+    Ok((edits, outline))
 }
 
 /// Writes a message into `slot`, with the blanks of the statement beside it (in a group that
@@ -333,8 +317,15 @@ pub fn add_message(src: &str, slot: &Slot, spec: &MessageSpec) -> Result<Message
         destroy: false,
         notes: Vec::new(),
     };
-    let mut expect = texts(&outline);
-    expect.insert(place.entry, message_entry(&new, &same));
+    let mut expect = outline;
+    let entry = message_entry(&new, &same);
+    expect.insert(
+        place.entry,
+        Entry {
+            at: u32::MAX,
+            text: entry,
+        },
+    );
     let (edits, outline) = checked(&ctx, vec![TextEdit::insert(place.at, text)], &expect)?;
     Ok(MessageEdit {
         edits,
@@ -353,10 +344,15 @@ pub fn update_message(
     let ctx = read(src)?;
     let (m, node) = message(&ctx, r)?;
     let label = label_of(spec)?;
+    // What only the message's text can change.
+    let source = |message: &str| {
+        let at = m.range.start;
+        Err(EditError::because(message, Cause::Source { at }))
+    };
     let mut edits: Vec<TextEdit> = Vec::new();
     if m.is_return {
         if (&spec.from, &spec.to, spec.head, spec.dashed) != (&m.from, &m.to, m.head, m.dashed) {
-            return err(
+            return source(
                 "a `return` takes its ends and its arrow from the message it answers: only its label changes here",
             );
         }
@@ -375,7 +371,7 @@ pub fn update_message(
                 continue;
             }
             let (Some(name), End::Participant { id }) = (written_end.as_node(), want) else {
-                return err(NOT_AN_EDGE);
+                return source(NOT_AN_EDGE);
             };
             ctx.participant(id)?;
             edits.push(TextEdit {
@@ -403,8 +399,8 @@ pub fn update_message(
     };
     let outline = shape(&ctx.model, &same, None);
     let entry = entry_at(&outline, m.range.start);
-    let mut expect = texts(&outline);
-    expect[entry] = message_entry(&want, &same);
+    let mut expect = outline;
+    expect[entry].text = message_entry(&want, &same);
     let (edits, outline) = checked(&ctx, edits, &expect)?;
     Ok(MessageEdit {
         edits,
@@ -418,8 +414,8 @@ pub fn delete_message(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, Edit
     let ctx = read(src)?;
     let (m, _) = message(&ctx, r)?;
     let outline = shape(&ctx.model, &same, None);
-    let mut expect = texts(&outline);
-    expect.remove(entry_at(&outline, m.range.start));
+    let mut expect = outline;
+    expect.remove(entry_at(&expect, m.range.start));
     let edits = removal_edits(vec![whole_lines(src, m.range)]);
     Ok(checked(&ctx, edits, &expect)?.0)
 }

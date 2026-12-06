@@ -119,7 +119,7 @@ fn canvas_links_to_notes_are_plain_and_need_a_name() {
     assert!(analyze(&out).element(&id).unwrap().anonymous);
     for (from, to) in [("C", id.as_str()), (id.as_str(), "C")] {
         let e = add_relation(&out, from, to, RelationKind::Association).unwrap_err();
-        assert!(e.0.contains("make it a floating note"), "{e:?}");
+        assert!(e.message.contains("make it a floating note"), "{e:?}");
     }
 }
 
@@ -251,7 +251,7 @@ fn deleting_a_class_drops_its_attached_notes() {
 
 #[test]
 fn invalid_notes_are_refused() {
-    let err = |r: Result<umlaut_core::NoteEdit, umlaut_core::EditError>| r.unwrap_err().0;
+    let err = |r: Result<umlaut_core::NoteEdit, umlaut_core::EditError>| r.unwrap_err().message;
     assert!(
         err(add_note(SRC, None, &floating("  \n ", None, &[]), None)).contains("needs some text")
     );

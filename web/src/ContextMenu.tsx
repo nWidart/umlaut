@@ -12,6 +12,8 @@ export type MenuItem =
       action?(): void;
       items?: MenuItem[];
       disabled?: boolean;
+      /** Tooltip: why a disabled item cannot run. */
+      title?: string;
       checked?: boolean;
       danger?: boolean;
     };
@@ -138,6 +140,7 @@ export function ContextMenu({ x, y, items, title, onClose, onBack, onPointerInsi
               aria-expanded={item.items ? sub?.index === i : undefined}
               className={`ctx-item${i === active ? ' active' : ''}${item.danger ? ' danger' : ''}`}
               disabled={item.disabled}
+              title={item.title}
               onPointerEnter={() => {
                 setActive(i);
                 if (item.items && !item.disabled) {

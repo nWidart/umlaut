@@ -22,7 +22,7 @@ use crate::parser::{is_word_char, line_end};
 use crate::syntax::SyntaxKind::{CLAUSE, COMMA, NAME_REF, WHITESPACE};
 
 fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
-    Err(EditError(msg.into()))
+    Err(EditError::new(msg))
 }
 
 /// Builds a new text from pieces of the old one, remembering where old offsets ended up.
@@ -302,7 +302,7 @@ pub(crate) fn element<'m>(
 ) -> Result<&'m crate::model::Element, EditError> {
     model
         .element(id)
-        .ok_or_else(|| EditError(format!("unknown element `{id}`")))
+        .ok_or_else(|| EditError::new(format!("unknown element `{id}`")))
 }
 
 pub(crate) fn check_name(name: &str) -> Result<(), EditError> {
@@ -621,7 +621,7 @@ pub fn delete_element(src: &str, id: &str) -> Result<Vec<TextEdit>, EditError> {
             Origin::Clause if r.to == id => {
                 ranges.push(
                     clause_ref_removal(src, r.range)
-                        .ok_or_else(|| EditError("unsupported clause".into()))?,
+                        .ok_or_else(|| EditError::new("unsupported clause"))?,
                 );
             }
             Origin::Clause => {} // inside the declaration being removed
@@ -660,7 +660,7 @@ pub fn delete_relation(src: &str, rel: &RelationRef) -> Result<Vec<TextEdit>, Ed
     let range = match rel.origin {
         Origin::Statement => whole_lines(src, rel.range),
         Origin::Clause => clause_ref_removal(src, rel.range)
-            .ok_or_else(|| EditError("unsupported clause".into()))?,
+            .ok_or_else(|| EditError::new("unsupported clause"))?,
         Origin::NoteOf => return err("this link is part of the note; delete the note instead"),
     };
     let text = apply(src, &removal_edits(vec![range]));

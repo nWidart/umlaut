@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { MESSAGE_STYLES, hintOf, type ActionContext } from './actions';
+import { MESSAGE_STYLES, fixedArrow, fixedEnds, hintOf, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
@@ -500,17 +500,19 @@ function MessageFields({ m, participants, context, statementRef }: { m: Message;
     const ref = statementRef(m);
     return [core.messageUpdate(ref, m, change, (a) => { at = a; })];
   };
+  /** Why the ends cannot change here: a `return` takes them from the message it answers. */
+  const fixed = fixedArrow(context);
   const end = (name: 'from' | 'to', label: string) => {
     const now: SeqEnd = m[name];
     return (
       <div className="field">
         <label htmlFor={`${id}-${name}`}>{label}</label>
         {'id' in now ? (
-          <select id={`${id}-${name}`} value={now.id} disabled={m.isReturn} onChange={(e) => apply(steps({ [name]: { id: e.target.value } }), select)}>
+          <select id={`${id}-${name}`} value={now.id} disabled={!!fixed} title={fixed ?? undefined} onChange={(e) => apply(steps({ [name]: { id: e.target.value } }), select)}>
             {participants.map((p) => <option key={p.id} value={p.id}>{p.label.replace(/\\n/g, ' ')}</option>)}
           </select>
         ) : (
-          <select id={`${id}-${name}`} disabled><option>{`The diagram's ${now.edge} edge`}</option></select>
+          <select id={`${id}-${name}`} disabled title={fixedEnds(context) ?? undefined}><option>{`The diagram's ${now.edge} edge`}</option></select>
         )}
       </div>
     );

@@ -5,7 +5,7 @@ use umlaut_core::sequence::{
     self, End, Item, MessageSpec, SeqHead, Slot, StatementRef, add_message, delete_message,
     update_message,
 };
-use umlaut_core::{EditError, apply};
+use umlaut_core::{Cause, EditError, apply};
 
 /// Declared participants and one only messages name, a message with a bar and a note, an arrow
 /// written backwards with a colour, groups with and without statements, a comment.
@@ -96,7 +96,11 @@ fn said(src: &str, label: &str) -> MessageSpec {
 }
 
 fn refusal<T: std::fmt::Debug>(result: Result<T, EditError>) -> String {
-    result.unwrap_err().0
+    result.unwrap_err().message
+}
+
+fn cause<T: std::fmt::Debug>(result: Result<T, EditError>) -> Option<Cause> {
+    result.unwrap_err().cause
 }
 
 /// The lines `after` has that `before` has not, and the reverse.
@@ -406,6 +410,12 @@ fn a_return_only_takes_a_label() {
         refusal(update_message(bare, &at(&answer), &spec)),
         "a `return` takes its ends and its arrow from the message it answers: only its label changes here"
     );
+    // The canvas can show the statement in the source, where it is edited.
+    let at_return = bare.find("return").unwrap() as u32;
+    assert_eq!(
+        cause(update_message(bare, &at(&answer), &spec)),
+        Some(Cause::Source { at: at_return })
+    );
 }
 
 #[test]
@@ -455,7 +465,7 @@ fn delete_takes_the_lines_that_depend_on_the_message_and_nothing_else() {
 #[test]
 fn an_edit_that_would_change_another_statement_is_refused() {
     let returns =
-        "a `return` below would answer another message: write it as an arrow in the source first";
+        "`return done` would answer another message: write it as an arrow in the source first";
     let depends = "a line that depends on a message (a note, an `activate`) would go to another one: move it in the source first";
     let src = "\
 @startuml
@@ -476,6 +486,11 @@ A -> D : make
 
     // The `return` answers the message above it.
     assert_eq!(refusal(delete_message(src, &find(src, "call"))), returns);
+    let at_return = src.find("return").unwrap() as u32;
+    assert_eq!(
+        cause(delete_message(src, &find(src, "call"))),
+        Some(Cause::Return { at: at_return })
+    );
     let mut other = said(src, "call");
     other.to = end("C");
     assert_eq!(

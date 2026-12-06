@@ -40,11 +40,11 @@ import { ThemeToggle } from './ThemeToggle';
 import { SequenceCanvas, type SequenceHandlers } from './SequenceCanvas';
 import { answers, findItem, itemAt, layoutSequence, mapSlot, messageIn, type SeqSlot } from './seqLayout';
 import { useTheme } from './theme';
-import { useToast } from './toast';
+import { useToast, type ToastAction } from './toast';
 import { VersionsPanel } from './VersionsPanel';
 import { useRoutes } from './useRoutes';
 import { RelationIds, SequenceIds, type RelationRef } from './anchors';
-import { diffEdit, errorMessage, mapOffset, mapThrough, reason, sequence, withAt, withId, type Step } from './textEdits';
+import { diffEdit, mapOffset, mapThrough, reason, sequence, withAt, withId, type Step } from './textEdits';
 import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
@@ -112,14 +112,17 @@ function refusal(attempt: () => unknown): string | null {
 /** A core refusal shown on its own: phrased to follow a colon, it starts a sentence here. */
 const sentence = (why: string) => why.charAt(0).toUpperCase() + why.slice(1);
 
-/** What deleting participant `id` from `text` takes with it; null when the core refuses. */
+/** What deleting participant `id` from `text` takes with it; null when it is not in `text`. */
 function collateralOf(text: string, id: string): core.Collateral | null {
   try {
-    return core.deleteParticipant(text, id).removed;
+    return core.participantCollateral(text, id);
   } catch {
     return null;
   }
 }
+
+/** Whether `attempt` gave a refusal rather than the edited model. */
+const isRefused = (r: ClassModel | core.Refused): r is core.Refused => 'cause' in r;
 
 /** Moves focus out of a text field (the source editor), so the canvas shortcuts work. */
 function blurEditor() {
@@ -330,10 +333,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   }, [host, reparse, mapPositions]);
 
   /** Runs core commands on the live text as one undoable edit and re-parses immediately. Returns
-   *  the new model, or the core's message when a command refused.
+   *  the new model, or the core's refusal.
    *  `nudge`: a move by arrow keys, naming the boxes moved (see EditorHandle.applyEdits). */
-  const attempt = useCallback((steps: Step | Step[], nudge?: string): ClassModel | string => {
-    if (!ready || !editor.current) return 'The diagram is still loading';
+  const attempt = useCallback((steps: Step | Step[], nudge?: string): ClassModel | core.Refused => {
+    if (!ready || !editor.current) return { message: 'The diagram is still loading', cause: null };
     try {
       const before = modelRef.current;
       const { batches, text } = sequence(editor.current.getText(), Array.isArray(steps) ? steps : [steps]);
@@ -341,22 +344,50 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       clearTimeout(pending.current);
       pending.current = undefined;
       const m = reparse(text);
-      if (!m) return 'The edit left the diagram unreadable';
+      if (!m) return { message: 'The edit left the diagram unreadable', cause: null };
       // Elements without a written place keep the one layout gave them when the edit renames them.
       if (before) setFallback((f) => carryPlaces(f, before, m, batches));
       return m;
     } catch (e) {
-      return errorMessage(e);
+      return core.refusedBy(e);
     }
   }, [ready, reparse]);
+
+  const select = useCallback((r: Range) => editor.current?.select(r), []);
+  const showInSource = useCallback((r: Range) => { showPane(); select(r); }, [showPane, select]);
+
+  /** Shows refusal `r` of `steps` as a toast, offering what lets them through: removing the
+   *  `order` that fixes the places, then `steps` again and `done`; or the statement to edit in
+   *  the source. */
+  const refuse = useCallback((r: core.Refused, steps: Step | Step[], done?: () => void) => {
+    const { cause } = r;
+    const s = seqRef.current;
+    let action: ToastAction | undefined;
+    if (cause?.type === 'order') {
+      const names = cause.ids.map((id) => s?.participants.find((p) => p.id === id)?.label ?? id);
+      const unordered = [(t: string) => core.removeParticipantOrders(t, cause.ids), ...[steps].flat()];
+      action = {
+        label: `Remove order of ${new Intl.ListFormat('en').format(names)}`,
+        run: () => {
+          const again = attempt(unordered);
+          if (isRefused(again)) showToast(sentence(again.message));
+          else done?.();
+        },
+      };
+    } else if (cause?.type === 'return' || cause?.type === 'source') {
+      const item = s && itemAt(s.items, cause.at);
+      if (item) action = { label: 'Show in source', run: () => showInSource(item.range) };
+    }
+    showToast(sentence(r.message), action);
+  }, [attempt, showToast, showInSource]);
 
   /** `attempt`, showing a refusal as a toast; null when refused. */
   const runEdit = useCallback((steps: Step | Step[], nudge?: string): ClassModel | null => {
     const r = attempt(steps, nudge);
-    if (typeof r !== 'string') return r;
-    showToast(sentence(r));
+    if (!isRefused(r)) return r;
+    refuse(r, steps);
     return null;
-  }, [attempt, showToast]);
+  }, [attempt, refuse]);
 
   // ELK places elements that have no "' @pos" line yet.
   useEffect(() => {
@@ -890,8 +921,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
 
   const seqCanvas = useRef<{ fit(): void }>(null);
   const fit = useCallback(() => { if (seqRef.current) seqCanvas.current?.fit(); else fitView({ ...FIT, duration: 200 }); }, [fitView]);
-  const select = useCallback((r: Range) => editor.current?.select(r), []);
-  const showInSource = useCallback((r: Range) => { showPane(); select(r); }, [showPane, select]);
 
   const getText = useCallback(() => editor.current?.getText() ?? '', []);
 
@@ -975,13 +1004,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
 
   const moveParticipant = useCallback((id: string, to: number) => {
     const move: Step = (t) => core.moveParticipant(t, id, to);
-    const why = attempt(move);
-    if (typeof why !== 'string') return setSeqPick({ participant: id });
-    // Where an `order` fixes the places, the move works once every `order` is gone.
-    const unordered = [core.removeParticipantOrders, move];
-    const offer = !refusal(() => sequence(getText(), unordered));
-    showToast(sentence(why), offer ? { label: 'Remove order', run: () => { if (runEdit(unordered)) setSeqPick({ participant: id }); } } : undefined);
-  }, [attempt, runEdit, getText, showToast]);
+    const picked = () => setSeqPick({ participant: id });
+    const r = attempt(move);
+    if (isRefused(r)) refuse(r, move, picked);
+    else picked();
+  }, [attempt, refuse]);
 
   const deleteParticipant = useCallback((id: string) => {
     if (runEdit((t) => core.deleteParticipant(t, id).edits)) setSeqPick(null);
@@ -1431,7 +1458,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     check: (steps) => refusal(() => sequence(getText(), steps)),
     commit: (steps, select?: SelectionTarget) => {
       const r = attempt(steps);
-      if (typeof r === 'string') return reason(r);
+      if (isRefused(r)) return reason(r.message);
       const target = typeof select === 'function' ? select() : select;
       if (target && 'element' in target) selectOnly([target.element]);
       else if (target && 'participant' in target) setSeqPick(target);

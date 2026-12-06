@@ -11,18 +11,19 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::model::{
-    self, End, Item, Message, Participant, ParticipantKind, SequenceModel, naming, order_tokens,
+    self, End, Item, Message, Participant, ParticipantKind, SequenceModel, StatementRef, naming,
+    order_tokens,
 };
 use super::parser::{self, is_name_char};
 use crate::diagram::DiagramKind;
-use crate::edit::{EditError, TextEdit, apply, line_start, next_line};
+use crate::edit::{Cause, EditError, TextEdit, apply, line_start, next_line};
 use crate::model::{Range, Severity, child, tokens};
-use crate::parser::skip_ws;
+use crate::parser::{line_end, skip_ws};
 use crate::refactor::{diff, removal_edits, stereotype_names, whole_lines};
 use crate::syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 pub(super) fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
-    Err(EditError(msg.into()))
+    Err(EditError::new(msg))
 }
 
 /// An edit that gives a participant its id: the name messages use for it.
@@ -255,11 +256,6 @@ pub(super) struct Entry {
     pub text: String,
 }
 
-/// The text of each line of an outline.
-pub(super) fn texts(outline: &[Entry]) -> Vec<String> {
-    outline.iter().map(|e| e.text.clone()).collect()
-}
-
 /// A message's line in the outline: its ends, its label and how it is drawn, but not what the
 /// statements around it decide (its number, the bar it starts).
 pub(super) fn message_entry(m: &Message, rename: &dyn Fn(&str) -> String) -> String {
@@ -349,16 +345,93 @@ pub(super) fn keeps(ctx: &Ctx, after: &SequenceModel, expect: &[Listed]) -> bool
     listed.eq(expect.iter().cloned()) && errors(after) <= errors(&ctx.model)
 }
 
-/// Whether `after` keeps the participants `expect` (see `keeps`) and the same body (see `shape`).
+/// What an edit would change that it does not mean to: why, what to do about it, and the cause
+/// the canvas can act on.
+pub(super) struct Broken {
+    why: String,
+    fix: &'static str,
+    cause: Option<Cause>,
+}
+
+impl Broken {
+    /// The refusal on its own: "why: fix".
+    pub(super) fn alone(self) -> EditError {
+        let message = format!("{}: {}", self.why, self.fix);
+        EditError {
+            message,
+            cause: self.cause,
+        }
+    }
+
+    /// The refusal of `what` ("the kind of `Bob` cannot be changed"), saying why.
+    fn of(self, what: &str) -> EditError {
+        let message = format!("{what}, as {}: {}", self.why, self.fix);
+        EditError {
+            message,
+            cause: self.cause,
+        }
+    }
+}
+
+/// Whether the edited diagram `after` has the participants `expect` (see `keeps`) and the body
+/// `outline` (see `shape`, `at` where each statement is before the edit): its outline then; else
+/// what it changes.
+pub(super) fn verdict(
+    ctx: &Ctx,
+    after: &SequenceModel,
+    expect: &[Listed],
+    outline: &[Entry],
+) -> Result<Vec<Entry>, Broken> {
+    let now = shape(after, &same, None);
+    // A `return` of the diagram before the edit, at `at`.
+    let is_return = |at: u32| {
+        let r = StatementRef {
+            at,
+            kind: "message".into(),
+        };
+        matches!(ctx.model.item(&r), Some(Item::Message(m)) if m.is_return)
+    };
+    let mut pairs = outline.iter().zip(&now);
+    let (why, fix, cause) = match pairs.find(|(want, got)| want.text != got.text) {
+        Some((want, _)) if is_return(want.at) => {
+            let at = want.at as usize;
+            let line = ctx.src[at..line_end(ctx.src, at)].trim();
+            (
+                format!("`{line}` would answer another message"),
+                "write it as an arrow in the source first",
+                Some(Cause::Return { at: want.at }),
+            )
+        }
+        _ if outline.len() != now.len() => (
+            "a line that depends on a message (a note, an `activate`) would go to another one"
+                .to_string(),
+            "move it in the source first",
+            None,
+        ),
+        Some(_) => (
+            "another statement would read differently".to_string(),
+            "edit it in the source",
+            None,
+        ),
+        None if !keeps(ctx, after, expect) => (
+            "the participants would not stay as they are".to_string(),
+            "edit it in the source",
+            None,
+        ),
+        None => return Ok(now),
+    };
+    Err(Broken { why, fix, cause })
+}
+
+/// Whether `after` keeps the participants `expect` and the same body (see `verdict`).
 fn holds(
     ctx: &Ctx,
     after: &SequenceModel,
     expect: &[Listed],
     rename: &dyn Fn(&str) -> String,
     drop: Option<&str>,
-) -> bool {
-    keeps(ctx, after, expect)
-        && texts(&shape(&ctx.model, rename, drop)) == texts(&shape(after, &same, None))
+) -> Result<(), Broken> {
+    verdict(ctx, after, expect, &shape(&ctx.model, rename, drop)).map(|_| ())
 }
 
 pub(super) fn same(id: &str) -> String {
@@ -368,7 +441,7 @@ pub(super) fn same(id: &str) -> String {
 impl<'a> Ctx<'a> {
     pub(super) fn participant(&self, id: &str) -> Result<&Participant, EditError> {
         let found = self.model.participant(id);
-        found.ok_or_else(|| EditError(format!("the participant `{id}` is no longer there")))
+        found.ok_or_else(|| EditError::new(format!("the participant `{id}` is no longer there")))
     }
 
     /// The diagram as `edits` leave it.
@@ -499,7 +572,8 @@ impl<'a> Ctx<'a> {
         refused: &str,
     ) -> Result<Vec<TextEdit>, EditError> {
         let after = self.edited(&edits);
-        if holds(self, &after, expect, &same, None) && after.participant(id).is_some_and(ok) {
+        holds(self, &after, expect, &same, None).map_err(|b| b.of(refused))?;
+        if after.participant(id).is_some_and(ok) {
             Ok(edits)
         } else {
             err(format!("{refused} here: edit it in the source"))
@@ -725,7 +799,8 @@ fn fresh_alias(model: &SequenceModel, label: &str, own: Option<&str>) -> String 
 }
 
 fn taken(id: &str) -> EditError {
-    EditError(format!("a participant named `{id}` is already there"))
+    let message = format!("a participant named `{id}` is already there");
+    EditError::because(message, Cause::Taken { id: id.to_string() })
 }
 
 /// Declares a participant of `kind` named `name`, last in the order: under the last declaration,
@@ -758,9 +833,8 @@ pub fn add_participant(
         at.unwrap_or(all.len()),
         (id.clone(), name.to_string(), kind),
     );
-    if !holds(&ctx, &ctx.edited(&edits), &expect, &same, None) {
-        return err(format!("`{name}` cannot be a participant's name here"));
-    }
+    holds(&ctx, &ctx.edited(&edits), &expect, &same, None)
+        .map_err(|_| EditError::new(format!("`{name}` cannot be a participant's name here")))?;
     Ok(ParticipantEdit { edits, id })
 }
 
@@ -816,10 +890,10 @@ fn rename(ctx: &Ctx, id: &str, label: &str, new_id: &str) -> Result<ParticipantE
         }
     };
     let expect = ctx.listed_with(id, (new_id.to_string(), label.to_string(), p.kind));
-    if !holds(ctx, &ctx.edited(&edits), &expect, &renamed, None) {
+    holds(ctx, &ctx.edited(&edits), &expect, &renamed, None).map_err(|_| {
         let name = if aliased { new_id } else { label };
-        return err(format!("`{name}` cannot be a participant's name here"));
-    }
+        EditError::new(format!("`{name}` cannot be a participant's name here"))
+    })?;
     Ok(ParticipantEdit {
         edits,
         id: new_id.to_string(),
@@ -1000,34 +1074,44 @@ pub fn set_participant_stereotypes(
     ctx.settled(joined(edits), id, &ctx.all(), same_names, &refused)
 }
 
-/// Removes every `order` and moves the declarations that had one to where it put their
-/// participants, so that all keep their places: after it the text alone places them, and each
-/// can move.
-pub fn remove_participant_orders(src: &str) -> Result<Vec<TextEdit>, EditError> {
+/// `ids` written for a message: "`A`", "`A` and `B`", "`A`, `B` and `C`".
+fn listing(ids: &[String]) -> String {
+    let quoted: Vec<String> = ids.iter().map(|id| format!("`{id}`")).collect();
+    match quoted.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => quoted.concat(),
+    }
+}
+
+/// Removes the `order` of the participants `ids` and moves their declarations to where it put
+/// them, so that all keep their places: after it the text alone places them, and each can move.
+pub fn remove_participant_orders(src: &str, ids: &[String]) -> Result<Vec<TextEdit>, EditError> {
     let ctx = read(src)?;
-    let orders = ctx.declarations().filter_map(|m| order_tokens(&m.node));
+    let removed = |id: &String| ids.contains(id);
+    let own = ctx.declarations().filter(|m| removed(&m.id));
+    let orders = own.filter_map(|m| order_tokens(&m.node));
     let cut: Vec<Range> = orders.map(|(word, n)| ctx.part(&word, &n)).collect();
     if cut.is_empty() {
         return Ok(Vec::new());
     }
     let refused = || {
-        EditError(
-            "without `order` the participants cannot keep their places: remove it in the source"
-                .into(),
-        )
+        EditError::new(format!(
+            "without the `order` of {} the participants cannot keep their places: remove it in the source",
+            listing(ids)
+        ))
     };
     let mut text = apply(src, &removal_edits(cut));
     // Each goes after the one it shows after; those before it are in place already.
     let mut now = read(&text)?.ids();
     let mut before: Option<&str> = None;
     for p in &ctx.model.participants {
-        if p.order.is_some() {
+        if removed(&p.id) && p.order.is_some() {
             now.retain(|x| *x != p.id);
             let to = match before {
                 Some(b) => now.iter().position(|x| x == b).ok_or_else(refused)? + 1,
                 None => 0,
             };
-            let moves = move_participant(&text, &p.id, to).map_err(|_| refused())?;
+            let moves = move_to(&text, &p.id, to).map_err(|_| refused())?;
             text = apply(&text, &moves);
             now.insert(to, p.id.clone());
         }
@@ -1035,16 +1119,57 @@ pub fn remove_participant_orders(src: &str) -> Result<Vec<TextEdit>, EditError> 
     }
     let edits = diff(src, &text);
     let after = ctx.edited(&edits);
-    let placed = holds(&ctx, &after, &ctx.all(), &same, None);
-    if !placed || after.participants.iter().any(|p| p.order.is_some()) {
+    holds(&ctx, &after, &ctx.all(), &same, None).map_err(|_| refused())?;
+    if after
+        .participants
+        .iter()
+        .any(|p| removed(&p.id) && p.order.is_some())
+    {
         return Err(refused());
     }
     Ok(edits)
 }
 
 /// Moves a participant to place `to` of the order (0 is the first) by moving its declaration;
-/// participants that only messages name are declared where the order needs it.
+/// participants that only messages name are declared where the order needs it. Where an `order`
+/// fixes the places, the refusal names the participants whose `order` to remove (see
+/// `remove_participant_orders`) for the move to go through.
 pub fn move_participant(src: &str, id: &str, to: usize) -> Result<Vec<TextEdit>, EditError> {
+    move_to(src, id, to).map_err(|refused| match orders_in_the_way(src, id, to) {
+        Some(ids) => EditError::because(
+            format!(
+                "the `order` of {} fixes the places: remove it to move `{id}` there",
+                listing(&ids)
+            ),
+            Cause::Order { ids },
+        ),
+        None => refused,
+    })
+}
+
+/// The participants whose `order` keeps `id` from place `to`, when removing it lets the move
+/// through: those of `id` and of the participants it passes, else all of them.
+fn orders_in_the_way(src: &str, id: &str, to: usize) -> Option<Vec<String>> {
+    let model = super::analyze(src);
+    let all = &model.participants;
+    if all.iter().all(|p| p.order.is_none()) {
+        return None;
+    }
+    let from = all.iter().position(|p| p.id == id)?;
+    let to = to.min(all.len() - 1);
+    let ordered = |ps: &[Participant]| -> Vec<String> {
+        let ordered = ps.iter().filter(|p| p.order.is_some());
+        ordered.map(|p| p.id.clone()).collect()
+    };
+    let mut tries = vec![ordered(&all[from.min(to)..=from.max(to)]), ordered(all)];
+    tries.dedup();
+    tries.into_iter().filter(|ids| !ids.is_empty()).find(|ids| {
+        let unordered = remove_participant_orders(src, ids);
+        unordered.is_ok_and(|edits| move_to(&apply(src, &edits), id, to).is_ok())
+    })
+}
+
+fn move_to(src: &str, id: &str, to: usize) -> Result<Vec<TextEdit>, EditError> {
     let ctx = read(src)?;
     let p = ctx.participant(id)?;
     let current = ctx.ids();
@@ -1055,7 +1180,7 @@ pub fn move_participant(src: &str, id: &str, to: usize) -> Result<Vec<TextEdit>,
         return Ok(Vec::new());
     }
     let fixed = || {
-        EditError(format!(
+        EditError::new(format!(
             "the text fixes the place of `{id}` (an `order`, or a declaration under a message): move it in the source"
         ))
     };
@@ -1083,24 +1208,21 @@ pub fn move_participant(src: &str, id: &str, to: usize) -> Result<Vec<TextEdit>,
         .arrange(&named, Some(id), None, &HashMap::new())
         .map_err(|_| fixed())?;
     let expect: Vec<Listed> = desired.iter().map(|x| listed(by_id[x.as_str()])).collect();
-    if !holds(&ctx, &ctx.edited(&edits), &expect, &same, None) {
-        return Err(fixed());
-    }
+    holds(&ctx, &ctx.edited(&edits), &expect, &same, None)
+        .map_err(|b| b.of(&format!("`{id}` cannot move there")))?;
     Ok(edits)
 }
 
-/// Deletes a participant: its declarations and every statement that is only about it (its
-/// messages with the lines that depend on them, its notes, its `activate`... lines). A note or a
-/// `ref` over several participants only loses its name. The others keep their place: one that
-/// the deleted statements named first is declared.
-pub fn delete_participant(src: &str, id: &str) -> Result<ParticipantDelete, EditError> {
+/// What deleting participant `id` takes with it (see `delete_participant`), counted.
+pub fn participant_collateral(src: &str, id: &str) -> Result<Removed, EditError> {
     let ctx = read(src)?;
     ctx.participant(id)?;
-    let mut ranges: Vec<Range> = Vec::new();
-    let mut removed = Removed::default();
-    for d in ctx.decls().iter().filter(|d| d.id == id) {
-        ranges.push(whole_lines(src, d.node.text_range().into()));
-    }
+    Ok(collateral(&ctx, id).1)
+}
+
+/// The statements about participant `id` that go with it (see `delete_participant`): the parts of
+/// the text to cut, and what they are.
+fn collateral(ctx: &Ctx, id: &str) -> (Vec<Range>, Removed) {
     /// The part to cut from a list of names (`note over A, B`) for the name `name`, with its
     /// comma.
     fn in_list(name: &SyntaxNode) -> Option<Range> {
@@ -1156,7 +1278,23 @@ pub fn delete_participant(src: &str, id: &str) -> Result<ParticipantDelete, Edit
             }
         }
     }
-    walk(&ctx, &ctx.model.items, id, &mut ranges, &mut removed);
+    let mut ranges: Vec<Range> = Vec::new();
+    let mut removed = Removed::default();
+    walk(ctx, &ctx.model.items, id, &mut ranges, &mut removed);
+    (ranges, removed)
+}
+
+/// Deletes a participant: its declarations and every statement that is only about it (its
+/// messages with the lines that depend on them, its notes, its `activate`... lines). A note or a
+/// `ref` over several participants only loses its name. The others keep their place: one that
+/// the deleted statements named first is declared.
+pub fn delete_participant(src: &str, id: &str) -> Result<ParticipantDelete, EditError> {
+    let ctx = read(src)?;
+    ctx.participant(id)?;
+    let (mut ranges, removed) = collateral(&ctx, id);
+    for d in ctx.decls().iter().filter(|d| d.id == id) {
+        ranges.push(whole_lines(src, d.node.text_range().into()));
+    }
     // The others stay, in their order: those the deleted statements named first are declared.
     let rest: Vec<&Participant> = ctx
         .model
@@ -1166,11 +1304,8 @@ pub fn delete_participant(src: &str, id: &str) -> Result<ParticipantDelete, Edit
         .collect();
     let (edits, result) = ctx.pinned(removal_edits(ranges), &rest)?;
     let expect: Vec<Listed> = rest.into_iter().map(listed).collect();
-    if !holds(&ctx, &result, &expect, &same, Some(id)) {
-        return err(format!(
-            "without `{id}` another statement would read differently (a `return`, an `order`): delete it in the source"
-        ));
-    }
+    holds(&ctx, &result, &expect, &same, Some(id))
+        .map_err(|b| b.of(&format!("`{id}` cannot be deleted")))?;
     Ok(ParticipantDelete { edits, removed })
 }
 
@@ -1180,5 +1315,5 @@ pub fn statement<'m>(
     r: &model::StatementRef,
 ) -> Result<&'m Item, EditError> {
     let found = model.item(r);
-    found.ok_or_else(|| EditError(format!("the {} is no longer there", r.kind)))
+    found.ok_or_else(|| EditError::new(format!("the {} is no longer there", r.kind)))
 }

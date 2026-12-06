@@ -460,18 +460,19 @@ test('a participant moves along the strip by a drag, which shows where it drops,
   await expect(heads(page)).toHaveText(['Alice', 'Bob']);
   await expectSource(page, 'Alice -> Bob : hello\n@enduml');
 
-  const ordered = '@startuml\nparticipant Alice\nparticipant Bob order 5\nAlice -> Bob : hello\n@enduml\n';
+  // Only the `order` in the way goes: Carol keeps hers.
+  const ordered = '@startuml\nparticipant Alice\nparticipant Bob order 5\nparticipant Carol order 5\nAlice -> Bob : hello\n@enduml\n';
   await page.evaluate((text) => window.__umlaut.setText(text), ordered);
-  await expect(heads(page)).toHaveText(['Alice', 'Bob']);
+  await expect(heads(page)).toHaveText(['Alice', 'Bob', 'Carol']);
   await head(page, 'Bob').click();
   await page.keyboard.press('Alt+ArrowLeft');
   const toast = page.locator('.toast');
-  await expect(toast).toContainText('The text fixes the place of `Bob`');
+  await expect(toast).toContainText('The `order` of `Bob` fixes the places: remove it to move `Bob` there');
   expect(await source(page)).toBe(ordered);
-  await toast.getByRole('button', { name: 'Remove order' }).click();
+  await toast.getByRole('button', { name: 'Remove order of Bob' }).click();
   await expect(toast).toHaveCount(0);
-  await expectSource(page, '@startuml\nparticipant Bob\nparticipant Alice\nAlice -> Bob : hello\n');
-  await expect(heads(page)).toHaveText(['Bob', 'Alice']);
+  await expectSource(page, '@startuml\nparticipant Bob\nparticipant Alice\nparticipant Carol order 5\nAlice -> Bob : hello\n');
+  await expect(heads(page)).toHaveText(['Bob', 'Alice', 'Carol']);
   await expect(head(page, 'Bob')).toHaveAttribute('aria-selected', 'true');
   await undo(page);
   expect(await source(page)).toBe(ordered);
@@ -620,4 +621,26 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   await (await rowOf(page, 'ping')).click();
   await page.keyboard.press('Backspace');
   await expectSource(page, 'participant Carol\n\nBob -> Carol : forward\n');
+
+  // A `return` takes its ends and its arrow from the message it answers: their controls say so.
+  const answered = '@startuml\nAlice -> Bob : call\nreturn done\n@enduml\n';
+  await page.evaluate((text) => window.__umlaut.setText(text), answered);
+  await (await rowOf(page, 'done')).click();
+  const fixed = 'A `return` takes its ends and its arrow from the message it answers: only its label changes here';
+  for (const name of ['Sync', 'Async', 'Swap ends']) {
+    const button = bar.getByRole('button', { name, exact: true });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAttribute('title', fixed);
+  }
+  await expect(fields.getByLabel('From')).toHaveAttribute('title', fixed);
+  // Deleting the message it answers would leave it answering another: the toast names it and
+  // shows it in the source. (The bar of the selected `return` is over the row above.)
+  await page.keyboard.press('Escape');
+  await (await rowOf(page, 'call')).click();
+  await page.keyboard.press('Backspace');
+  const toast = page.locator('.toast');
+  await expect(toast).toHaveText('`return done` would answer another message: write it as an arrow in the source firstShow in source');
+  expect(await source(page)).toBe(answered);
+  await toast.getByRole('button', { name: 'Show in source' }).click();
+  await expect(activeLine(page)).toHaveText('return done');
 });
