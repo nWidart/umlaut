@@ -88,7 +88,7 @@ test('release, see what each version and the current text changed, compare one o
   await expect(summary(version(page, 'v1'))).toHaveText('First version');
   await expect(summary(current(page))).toHaveText('No changes');
 
-  // Compared on the canvas: a class diagram's version is drawn as it is, its changes listed in the panel.
+  // Compared on the canvas (class-compare.spec below has the marks).
   await panel(page).getByRole('button', { name: 'Compare v2 on canvas' }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(stop(page, 'v2')).toHaveAttribute('aria-pressed', 'true');
@@ -98,13 +98,6 @@ test('release, see what each version and the current text changed, compare one o
   await expect(kinds(page, 'v1')).toHaveCount(0);
   await expect(kinds(page, 'v2')).toHaveClass(['added', 'changed']);
   await expect(kinds(page, 'Current')).toHaveClass(['none']);
-  // Nothing is marked on a class diagram to step through.
-  await expect(compareLine(page).getByRole('button', { name: 'Next change' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Changes are listed in Versions' }).click();
-  await expect(panel(page)).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(panel(page)).toHaveCount(0);
-  await expect(timeline(page)).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(timeline(page)).toHaveCount(0);
   await page.getByRole('button', { name: 'Versions' }).click();
@@ -161,6 +154,190 @@ test('release, see what each version and the current text changed, compare one o
   await expect.poll(() => source(page)).toBe(HARBOR);
   await page.getByRole('button', { name: 'Versions' }).click();
   await expect(panel(page).getByText('A version is a snapshot of this diagram')).toBeVisible();
+});
+
+/** A class diagram before and after: a package and its class removed, one added with its class,
+ *  members added, removed (two alike) and changed, a class renamed (same place), one only moved, a
+ *  relation added and one removed, a package left empty, and two packages one in the other and a
+ *  class added without a place in a diagram whose boxes have theirs. */
+const CLASSES_BEFORE = `@startuml
+package legacy {
+  class Old
+}
+package archive {
+  class Gone
+}
+class Order {
+  +id: int
+  +total(): int
+  -purge()
+  -purge()
+}
+class Customer
+class Cart
+class Line
+Customer --> Order
+Cart --> Order : holds
+' @pos legacy.Old 420 0
+' @pos Order 0 0
+' @pos Customer 420 240
+' @pos Cart 0 240
+' @pos Line 840 0
+' @pos archive.Gone 0 420
+@enduml
+`;
+const CLASSES_AFTER = `@startuml
+package billing {
+  class Invoice
+}
+package archive {
+}
+package shop {
+  package cart {
+    class Basket
+  }
+}
+class Fresh
+class Order {
+  +id: long
+  +total(): int
+  +place()
+}
+class Client
+class Cart
+class Line
+Client --> Order
+Order --> Invoice
+' @pos billing.Invoice 840 420
+' @pos Order 0 0
+' @pos Client 420 240
+' @pos Cart 0 240
+' @pos Line 840 120
+@enduml
+`;
+
+test('compare a class diagram on the canvas: added, removed (where it was) and changed boxes, members, relations and packages marked, a class laid out off the saved ones, a move shown when stepped to, every change stepped to in reading order and from its line of the list, the words for a change on hover, Clean and Space without marks in the same view, identical versions unmarked, the step kept while a version comes and goes', async ({ page }) => {
+  await openSample(page, CLASSES_BEFORE);
+  await release(page);
+  await setText(page, CLASSES_AFTER);
+  await page.getByRole('button', { name: 'Compare' }).click();
+  await expect(compared(page)).toHaveText(['v1 → Current', '7 added, 2 changed, 4 removed, 1 moved']);
+  await expect(compareLine(page).getByText('Changes are listed in Versions')).toHaveCount(0);
+
+  const box = (id: string) => comparison(page).locator(`[data-element="${id}"]`);
+  const mark = (selector: string) => comparison(page).locator(selector).getAttribute('data-change');
+  for (const [selector, status] of [
+    ['[data-element="billing.Invoice"]', 'added'], ['[data-package="billing"]', 'added'], ['[data-change-id="l:a:1"]', 'added'],
+    ['[data-element="legacy.Old"]', 'removed'], ['[data-package="legacy"]', 'removed'], ['[data-change-id="l:b:1"]', 'removed'],
+    ['[data-element="Order"]', 'changed'], ['[data-element="Client"]', 'changed'], ['[data-element="Line"]', 'moved'],
+    // A frame for two packages, one in the other, both added.
+    ['[data-package="shop.cart"]', 'added'],
+  ]) expect(await mark(selector), selector).toBe(status);
+  // Unchanged things are not marked.
+  await expect(box('Cart')).not.toHaveAttribute('data-change');
+  // Marked relations have a badge; a removed one keeps its solid line, faded.
+  for (const key of ['a:1', 'b:1']) await expect(comparison(page).locator(`[data-words="l:${key}"] .change-badge`)).toHaveCount(1);
+  await expect(comparison(page).locator('[data-relation="b:1"]')).not.toHaveAttribute('stroke-dasharray');
+  await expect(comparison(page).locator('[data-change-id="l:b:1"]')).toHaveAttribute('opacity', '0.7');
+  // The removed box is drawn where it was: above the renamed one, saved at the same x.
+  const [old, client] = [(await box('legacy.Old').boundingBox())!, (await box('Client').boundingBox())!];
+  expect(Math.abs(old.x - client.x)).toBeLessThan(2);
+  expect(old.y).toBeLessThan(client.y);
+  // The classes without a saved place are laid out clear of the boxes that have one.
+  const outlines = await comparison(page).locator('[data-element] [data-outline]').evaluateAll((rs) => rs.map((r) => {
+    const b = r.getBoundingClientRect();
+    return { id: r.closest('[data-element]')!.getAttribute('data-element'), x: b.x, y: b.y, right: b.right, bottom: b.bottom };
+  }));
+  for (const fresh of outlines.filter((o) => o.id === 'Fresh' || o.id === 'shop.cart.Basket')) {
+    for (const o of outlines.filter((o) => o !== fresh)) {
+      expect(fresh.x >= o.right || o.x >= fresh.right || fresh.y >= o.bottom || o.y >= fresh.bottom, `${fresh.id} over ${o.id}`).toBe(true);
+    }
+  }
+  // The renamed box shows its old name struck through; members are marked in place.
+  await expect(box('Client').locator('[data-old-name]')).toHaveText('Customer');
+  const members = box('Order').locator('[data-member-change]');
+  await expect(members).toHaveText(['+id: long~', '-purge()−', '-purge()−', '+place()+']);
+  expect(await members.evaluateAll((ms) => ms.map((m) => m.getAttribute('data-member-change')))).toEqual(['changed', 'removed', 'removed', 'added']);
+  // Hovering a member says what changed about it, until the drawing changes (Space held).
+  const tip = comparison(page).getByRole('list', { name: 'What changed' });
+  await comparison(page).click({ position: { x: 5, y: 5 } });
+  await members.first().hover();
+  await expect(tip).toHaveText('~Order: changed member +id: int to +id: long');
+  await page.keyboard.down('Space');
+  await expect(tip).toHaveCount(0);
+  await page.keyboard.up('Space');
+  // Where the moved box was shows only when it is stepped to.
+  const trail = comparison(page).locator('.move-trail');
+  await expect(trail).toHaveCSS('opacity', '0');
+
+  // The stepper goes through packages, boxes in reading order, then relations; the frame of two
+  // packages once for each.
+  const order = [
+    'k:legacy', 'k:shop.cart', 'k:shop.cart', 'k:billing', 'e:Fresh', 'e:Order', 'e:legacy.Old', 'e:Line', 'e:shop.cart.Basket', 'e:Client',
+    'e:archive.Gone', 'e:billing.Invoice', 'l:b:1', 'l:a:1',
+  ];
+  for (const [k, id] of order.entries()) {
+    await page.keyboard.press('n');
+    await expect(count(page)).toHaveText(`${k + 1} / ${order.length}`);
+    await expect(focused(page)).toHaveAttribute('data-focus', id);
+    if (id === 'e:Line') await expect(trail).toHaveCSS('opacity', '1');
+  }
+  // Every line of the list steps to its change, the second of two alike too.
+  await compareLine(page).locator('.changes-toggle').click();
+  const picks = compareLine(page).getByRole('list', { name: 'Changes' }).getByRole('button');
+  const lines = await picks.allTextContents();
+  expect(lines.length).toBeGreaterThan(order.length);
+  /** The step a line of the list is, by what it names. */
+  const stepOf = (line: string) => {
+    const pkg = line.match(/ package (\S+)$/)?.[1];
+    if (pkg) return pkg === 'shop' ? order.indexOf('k:shop.cart') : order.lastIndexOf(`k:${pkg}`);
+    if (line.includes(' relation ')) return order.indexOf(line.includes('Invoice') ? 'l:a:1' : 'l:b:1');
+    const name = line.match(/^Renamed \w+ to (\w+)/)?.[1] ?? line.match(/^(\w+):/)?.[1] ?? line.match(/ (\w+)( on the canvas)?$/)![1];
+    return order.findIndex((id) => id === `e:${name}` || id.endsWith(`.${name}`));
+  };
+  for (const [k, line] of lines.entries()) {
+    await page.keyboard.press('n');
+    await picks.nth(k).click();
+    await expect(count(page), line).toHaveText(`${stepOf(line) + 1} / ${order.length}`);
+  }
+  await picks.getByText('Renamed Customer to Client').click();
+  await expect(focused(page)).toHaveAttribute('data-focus', 'e:Client');
+
+  // Clean, and Space held, show the after side without marks or what was removed, in the same
+  // view: the package left empty too.
+  const view = async () => [await comparison(page).locator('svg').first().getAttribute('viewBox'), await box('Cart').locator('[data-outline]').boundingBox()];
+  const changes = await view();
+  await expect(box('archive.Gone')).toHaveCount(1);
+  await page.getByRole('radio', { name: 'Clean' }).click();
+  await expect(box('Order')).toBeVisible();
+  await expect(comparison(page).locator('[data-change]')).toHaveCount(0);
+  await expect(box('legacy.Old')).toHaveCount(0);
+  await expect(comparison(page).locator('[data-package="archive"]')).toBeVisible();
+  expect(await view()).toEqual(changes);
+  await page.getByRole('radio', { name: 'Changes' }).click();
+  await comparison(page).click({ position: { x: 5, y: 5 } });
+  await page.keyboard.down('Space');
+  await expect(comparison(page).locator('[data-change]')).toHaveCount(0);
+  expect(await view()).toEqual(changes);
+  await page.keyboard.up('Space');
+  await expect(box('legacy.Old')).toHaveAttribute('data-change', 'removed');
+
+  // The current text released as it is: identical to it, nothing is marked, dimmed or stepped.
+  await page.getByRole('button', { name: 'Versions' }).click();
+  await panel(page).getByRole('button', { name: 'Release' }).click();
+  await expect(tags(page)).toHaveText(['v2', 'v1']);
+  await panel(page).getByRole('button', { name: 'Close versions' }).click();
+  await expect(compared(page)).toHaveText(['v2 → Current', 'No changes']);
+  await expect(comparison(page).locator('[data-change], [style*="opacity"]')).toHaveCount(0);
+  await expect(compareLine(page).locator('.compare-steps, .compare-toggle')).toHaveCount(0);
+  // Deleted again, the comparison before it comes back at the change it was stepped to.
+  await page.getByRole('button', { name: 'Versions' }).click();
+  await panel(page).getByRole('button', { name: 'Delete v2' }).click();
+  await version(page, 'v2').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(tags(page)).toHaveText(['v1']);
+  await panel(page).getByRole('button', { name: 'Close versions' }).click();
+  await expect(compared(page)).toHaveText(['v1 → Current', '7 added, 2 changed, 4 removed, 1 moved']);
+  await expect(count(page)).toHaveText(`${order.indexOf('e:Client') + 1} / ${order.length}`);
 });
 
 test('the library shows the latest tag of a diagram with versions, which follow it through renames, moves and deletion', async ({ page }) => {

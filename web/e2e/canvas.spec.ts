@@ -313,11 +313,21 @@ test('dropping a connection on empty canvas names a new element; Enter or Create
 
   // Dropped by the bottom-right corner: on screen with the error line shown and after a resize.
   await page.setViewportSize({ width: 1100, height: 700 });
-  const corner = await page.evaluate(() => {
-    const b = document.querySelector('.react-flow__pane')!.getBoundingClientRect();
-    // Just past xyflow's auto-pan margin (40px), so the view holds still under the drag.
+  const corner = await page.evaluate(async () => {
+    // The source pane narrows with the window a render later, moving the canvas: wait for it.
+    const pane = document.querySelector('.react-flow__pane')!;
+    for (let left = NaN; left !== pane.getBoundingClientRect().left;) {
+      left = pane.getBoundingClientRect().left;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    }
+    const b = pane.getBoundingClientRect();
+    // Just past xyflow's auto-pan margin (40px), so the view holds still under the drag, and clear
+    // of every box by more than its connection radius (20px), so the drop connects to none.
+    const free = (x: number, y: number) => document.elementFromPoint(x, y)?.classList.contains('react-flow__pane');
+    const around = [[0, 0], [32, 0], [-32, 0], [0, 32], [0, -32], [32, 32], [-32, -32], [32, -32], [-32, 32]];
     for (let d = 48; d < 400; d += 8) {
-      if (document.elementFromPoint(b.right - d, b.bottom - d)?.classList.contains('react-flow__pane')) return { x: b.right - d, y: b.bottom - d };
+      const x = b.right - d, y = b.bottom - d;
+      if (around.every(([dx, dy]) => free(x + dx, y + dy))) return { x, y };
     }
     throw new Error('no empty corner');
   });

@@ -31,8 +31,8 @@ interface Props {
   /** Shown above the timeline (the workspace's toast). */
   toast: ReactNode;
   onRestore(version: Version, text: string): void;
-  /** Opens the versions panel, at its release form or its list. */
-  onShowVersions(release: boolean): void;
+  /** Opens the versions panel at its release form. */
+  onRelease(): void;
   onClose(): void;
 }
 
@@ -45,7 +45,8 @@ interface Pin {
 
 const single = (id: string): Pin => ({ anchor: id, end: id });
 const samePair = (a: Pair | null, b: Pair | null) => a?.before === b?.before && a?.after === b?.after;
-const pairKey = (p: Pair | null) => (p ? `${p.before}>${p.after}` : '');
+/** A pair by the ids of its stops, which hold while versions are released or deleted. */
+const pairKey = (stops: Stop[], p: Pair | null) => (p ? `${p.before === null ? '' : stops[p.before].id}>${stops[p.after].id}` : '');
 
 /** `v2 → v3`, or `v1` for the first version alone. */
 const pairName = (stops: Stop[], p: Pair) => (p.before === null ? stops[p.after].tag : `${stops[p.before].tag} → ${stops[p.after].tag}`);
@@ -64,16 +65,16 @@ function kindsOf(c: Comparison | undefined): string[] {
 }
 
 /** Which change of `changes` the `k`th line of `describe(diff)` is: the one with the same words,
- *  in the same order among those. */
+ *  in the same order among those (a change may hold the same words twice). */
 function targetOf(diff: Comparison['diff'] | undefined, changes: ChangeTarget[], k: number): number {
   if (!diff) return -1;
   const lines = describe(diff);
   const same = (l: ChangeLine) => (m: ChangeLine) => m.glyph === l.glyph && m.text === l.text;
   const nth = lines.slice(0, k).filter(same(lines[k])).length;
-  return changes.map((c, i) => (c.lines.some(same(lines[k])) ? i : -1)).filter((i) => i >= 0)[nth] ?? -1;
+  return changes.flatMap((c, i) => c.lines.filter(same(lines[k])).map(() => i))[nth] ?? -1;
 }
 
-export function Timeline({ versions, current, pin, request, panelOpen, toast, onRestore, onShowVersions, onClose }: Props) {
+export function Timeline({ versions, current, pin, request, panelOpen, toast, onRestore, onRelease, onClose }: Props) {
   const [list, setList] = useState<Version[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const stops = useMemo(() => stopsOf(list ?? []), [list]);
@@ -133,7 +134,7 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
   const comparison = shown ? cmp.get(...stopsOfPair(shown)) : undefined;
 
   // The comparison shown, made if it is not yet; a failure shows until the pair changes or Retry.
-  const shownKey = pairKey(shown);
+  const shownKey = pairKey(stops, shown);
   const [retries, setRetries] = useState(0);
   useEffect(() => {
     setError(null);
@@ -159,13 +160,15 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
   const stepSummary = (k: number) => summaryOf(cmp.get(k ? stops[k - 1] : null, stops[k]));
 
   const pinnedComparison = pinnedPair ? cmp.get(...stopsOfPair(pinnedPair)) : undefined;
-  const marking = !!comparison?.marked && !clean;
+  // Clean holds only while its toggle shows (the pinned comparison has marks): a preview of
+  // another stop is never left without its marks and the toggle that hides them.
+  const marking = !!comparison?.marked && !(clean && !!pinnedComparison?.marked);
   const drawing = comparison && (marking && !peek ? comparison.marked! : comparison.plain);
 
   // The change stepped to, in the comparison shown; `tick` highlights it again.
   const changes = comparison?.changes ?? [];
   const [step, setStep] = useState<{ key: string; at: number; tick: number } | null>(null);
-  const at = step?.key === shownKey ? step.at : null;
+  const at = step?.key === shownKey && changes.length ? Math.min(step.at, changes.length - 1) : null;
   const goTo = (to: number) => {
     if (!changes.length || to < 0) return;
     setClean(false);
@@ -242,16 +245,13 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
         : list.length === 0 ? (
           <>
             <span className="compare-what">No versions yet: release one to compare with it later.</span>
-            <button type="button" onClick={() => onShowVersions(true)}>Release…</button>
+            <button type="button" onClick={onRelease}>Release…</button>
           </>
         ) : shown && (
           <>
             {previewing && <span className="compare-preview">Preview</span>}
             <span className="compare-what">{pairName(stops, shown)}</span>
             <Changes diff={diff} onPick={comparison?.marked ? (k) => goTo(targetOf(diff, changes, k)) : undefined} />
-            {comparison && !comparison.marked && diff?.diagram === 'class' && (
-              <button type="button" className="compare-link" onClick={() => onShowVersions(false)}>Changes are listed in Versions</button>
-            )}
             {diff?.diagram === 'kind_changed' && <span className="compare-note">{stops[shown.after].tag} is drawn as it is</span>}
           </>
         )}
@@ -357,13 +357,31 @@ const MIN_FIT = 0.45;
 /** How far (screen px) a press moves before it pans. */
 const DRAG_START = 3;
 
-/** A comparison's drawing over the canvas: read only, at the zoom that fits its width, fitted
- *  again when the canvas resizes; dragged or scrolled to pan. Hovering a change says what it is. */
+/** The part of `canvas` not under the compare line nor the timeline, in client coordinates. */
+function openArea(canvas: HTMLElement) {
+  const b = canvas.getBoundingClientRect();
+  const line = canvas.parentElement?.querySelector('.compare-line')?.getBoundingClientRect();
+  const timeline = canvas.parentElement?.querySelector('.timeline')?.getBoundingClientRect();
+  return { left: b.left, right: b.left + canvas.clientWidth, top: Math.max(b.top, line?.bottom ?? -Infinity), bottom: Math.min(b.top + canvas.clientHeight, timeline?.top ?? Infinity) };
+}
+
+/** The outline on the change stepped to: around its box (`rect`), or along its relation (`d`). */
+interface Outline {
+  tick: number;
+  rect?: DOMRect;
+  d?: string;
+}
+
+/** A comparison's drawing over the canvas: read only, at the zoom that fits its width (down to
+ *  MIN_FIT, then panned), fitted again when the canvas resizes; dragged or scrolled to pan.
+ *  Hovering a change says what it is. */
 function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: string; tick: number } | null }) {
   const el = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
+  const tip = useRef<HTMLUListElement>(null);
   const [room, setRoom] = useState<number | null>(null);
-  const [hover, setHover] = useState<{ lines: ChangeLine[]; x: number; y: number } | null>(null);
+  /** The change under the pointer: its words, its shape's id, and where the pointer is (client). */
+  const [hover, setHover] = useState<{ lines: ChangeLine[]; id?: string; x: number; y: number } | null>(null);
   const pan = useRef<{ x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const { theme } = useTheme();
   // Class drawings read the tint of their kinds as a number; everything else follows the theme
@@ -382,33 +400,63 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
     return () => ro.disconnect();
   }, []);
 
-  // The change stepped to: outlined for a moment, and scrolled into view.
-  const [outline, setOutline] = useState<DOMRect | null>(null);
+  // What the pointer was over is gone once another drawing shows.
+  useEffect(() => setHover(null), [drawing]);
+
+  // The change stepped to, once per step: outlined for a moment, and scrolled into the part of the
+  // canvas left open, unless it is there. Peeking at Clean and back neither scrolls nor replays it.
+  const [outline, setOutline] = useState<Outline | null>(null);
+  const handled = useRef<number | null>(null);
   useLayoutEffect(() => {
     const box = el.current!;
-    const shape = focus && svg.current?.querySelector<SVGGraphicsElement>(`[data-change-id="${CSS.escape(focus.id)}"]`);
-    setOutline(shape ? shape.getBBox() : null);
+    if (!focus || handled.current === focus.tick) return;
+    const shape = box.querySelector<SVGGraphicsElement>(`[data-change-id="${CSS.escape(focus.id)}"]`);
     if (!shape) return;
-    const s = shape.getBoundingClientRect(), b = box.getBoundingClientRect();
-    const inView = s.top >= b.top && s.bottom <= b.bottom && s.left >= b.left && s.right <= b.right;
-    if (inView) return;
+    handled.current = focus.tick;
+    // A box or a package by its outline (not its badge), a relation along its path.
+    const path = shape.querySelector<SVGPathElement>(':scope > path[data-relation]');
+    const target = shape.querySelector<SVGGraphicsElement>('[data-outline]') ?? path ?? shape;
+    setOutline(path ? { tick: focus.tick, d: path.getAttribute('d')! } : { tick: focus.tick, rect: target.getBBox() });
+    const s = target.getBoundingClientRect(), b = openArea(box);
+    if (s.top >= b.top && s.bottom <= b.bottom && s.left >= b.left && s.right <= b.right) return;
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;
     box.scrollBy({
-      left: s.left < b.left || s.right > b.right ? s.left + s.width / 2 - (b.left + b.width / 2) : 0,
-      top: s.top + s.height / 2 - (b.top + b.height / 2),
+      left: s.left < b.left || s.right > b.right ? s.left + s.width / 2 - (b.left + b.right) / 2 : 0,
+      top: s.top < b.top || s.bottom > b.bottom ? s.top + s.height / 2 - (b.top + b.bottom) / 2 : 0,
       behavior: smooth ? 'smooth' : 'instant',
     });
-  }, [focus?.id, focus?.tick, drawing, room]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [focus?.tick, drawing, room]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The words for a change: above the pointer (below it near the compare line), inside the part of
+  // the canvas left open.
+  useLayoutEffect(() => {
+    const box = el.current, list = tip.current;
+    if (!box || !list || !hover) return;
+    const area = openArea(box), b = box.getBoundingClientRect();
+    const w = list.offsetWidth, h = list.offsetHeight;
+    const above = hover.y - 12 - h;
+    const y = Math.max(area.top + 8, Math.min(above >= area.top + 8 ? above : hover.y + 18, area.bottom - 8 - h));
+    const x = Math.max(area.left + 8, Math.min(hover.x - w / 2, area.right - 8 - w));
+    list.style.left = `${x - b.left + box.scrollLeft}px`;
+    list.style.top = `${y - b.top + box.scrollTop}px`;
+  }, [hover]);
 
   const view = drawing.diagram === 'sequence'
     ? { x: drawing.layout.x0 - PAD - GUTTER, y: -PAD / 2, width: drawing.layout.width + 2 * PAD + GUTTER, height: drawing.layout.height + PAD }
-    : null;
-  const fit = room === null || !view ? 1 : Math.min(1, Math.max(MIN_FIT, room / view.width));
+    : drawing.view;
+  const fit = room === null ? 1 : Math.min(1, Math.max(MIN_FIT, room / view.width));
 
-  /** The words for the change under a point of the drawing: a participant's head, else the
-   *  innermost changed row or `else` line there. */
-  const changeAt = (x: number, y: number): ChangeLine[] | undefined => {
-    if (drawing.diagram !== 'sequence' || !drawing.marks) return;
+  /** The words for the change under the pointer. On a sequence diagram: a participant's head,
+   *  else the innermost changed row or `else` line there. On a class diagram: the innermost
+   *  marked shape (a member, else its box; a relation, a package). */
+  const changeAt = (e: PointerEvent): ChangeLine[] | undefined => {
+    if (drawing.diagram === 'class') {
+      const words = e.target instanceof Element && e.target.closest<SVGElement>('[data-words]')?.dataset.words;
+      return words ? drawing.marks?.words.get(words) : undefined;
+    }
+    const m = svg.current?.getScreenCTM();
+    if (!drawing.marks || !m) return;
+    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
     const { layout, marks } = drawing;
     const head = layout.columns.find((c) => x >= c.head.x && x <= c.head.x + c.head.width && y >= c.head.y && y <= c.head.y + c.head.height);
     if (head) return marks.participants.get(head.p.id)?.lines;
@@ -419,6 +467,21 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
     });
     return bands.findLast((b) => y >= b.y && y < b.y + b.h && b.lines?.length)?.lines;
   };
+
+  // Kept while hidden (Clean, Space held), so that it does not play again when shown again.
+  const ring = outline && { className: 'change-focus', 'data-focus': focus?.id, visibility: focus?.tick === outline.tick ? undefined : 'hidden' };
+  const focusRing = ring && (outline.d
+    ? <path key={outline.tick} {...ring} d={outline.d} />
+    : <rect key={outline.tick} {...ring} rx={6} x={outline.rect!.x - 4} y={outline.rect!.y - 4} width={outline.rect!.width + 8} height={outline.rect!.height + 8} />);
+  const shown = [focus?.id, hover?.id];
+  // Drawn again only when what it shows changes, not as the pointer moves over it. On the canvas's
+  // colour, which its hollow arrowheads are filled with.
+  const classDrawing = useMemo(
+    () => drawing.diagram === 'class' && (
+      <Diagram scene={drawing.scene} marks={drawing.marks} shown={shown} view={drawing.view} zoom={fit} background="light" t={t}>{focusRing}</Diagram>
+    ),
+    [drawing, t, fit, focus?.id, focus?.tick, hover?.id, outline], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -438,12 +501,9 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
       box.scrollTo(p.left - dx, p.top - dy);
       return;
     }
-    const m = svg.current?.getScreenCTM();
-    if (!m) return;
-    const at = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
-    const lines = changeAt(at.x, at.y);
-    const r = box.getBoundingClientRect();
-    setHover(lines?.length ? { lines, x: e.clientX - r.left + box.scrollLeft, y: e.clientY - r.top + box.scrollTop } : null);
+    const lines = changeAt(e);
+    const id = e.target instanceof Element ? e.target.closest<SVGElement>('[data-change-id]')?.dataset.changeId : undefined;
+    setHover(lines?.length ? { lines, id, x: e.clientX, y: e.clientY } : null);
   };
   const onRelease = () => { pan.current = null; };
 
@@ -454,23 +514,16 @@ function CompareCanvas({ drawing, focus }: { drawing: Drawing; focus: { id: stri
       onPointerLeave={() => { onRelease(); setHover(null); }}
       onLostPointerCapture={(e) => e.currentTarget.classList.remove('panning')}
     >
-      {room !== null && (view && drawing.diagram === 'sequence' ? (
+      {room !== null && (drawing.diagram === 'sequence' ? (
         <svg ref={svg} width={view.width * fit} height={view.height * fit} viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`} aria-label="Comparison">
           <SeqDrawing layout={drawing.layout} t={t} part="all" marks={drawing.marks} />
-          {outline && focus && (
-            <rect
-              key={focus.tick} className="change-focus" data-focus={focus.id} rx={6}
-              x={outline.x - 3} y={outline.y - 3} width={outline.width + 6} height={outline.height + 6}
-            />
-          )}
+          {focusRing}
         </svg>
       ) : drawing.diagram === 'class' && (
-        <div className="compare-class" aria-label="Comparison">
-          <Diagram scene={drawing.scene} background="transparent" t={t} />
-        </div>
+        <div className="compare-class" aria-label="Comparison">{classDrawing}</div>
       ))}
       {hover && (
-        <ul className="compare-tip changes-list" style={{ left: hover.x + 12, top: hover.y + 14 }} aria-label="What changed">
+        <ul className="compare-tip changes-list" ref={tip} aria-label="What changed">
           {hover.lines.map((l, k) => (
             <li key={k} className={`change change-${GLYPH_CLASS[l.glyph]}`}>
               <span className="change-glyph" aria-hidden="true">{l.glyph}</span>

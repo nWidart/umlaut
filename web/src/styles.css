@@ -1246,8 +1246,10 @@ dialog.versions-dialog:not([open]) { display: none; }
   background: var(--surface-sunken); border-bottom: 1px solid var(--border-subtle);
 }
 .compare-canvas > svg { flex: none; }
-.compare-class { width: 100%; display: flex; justify-content: center; }
-.compare-class > svg { width: auto; max-width: 100%; height: auto; }
+.compare-class { flex: none; display: flex; }
+/* Where a moved box was: shown while the box is hovered or stepped to. */
+.compare-class .move-trail { opacity: 0; transition: opacity 0.15s; }
+.compare-class .move-trail[data-shown] { opacity: 1; }
 .compare-tip {
   position: absolute; z-index: 1; max-width: 380px; margin: 0; padding: 8px 10px; pointer-events: none;
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop);
@@ -1277,7 +1279,6 @@ dialog.versions-dialog:not([open]) { display: none; }
 .compare-line button:hover { background: var(--surface-hover); }
 .compare-line button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .compare-line button.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-.compare-line button.compare-link { border-color: transparent; color: var(--accent); }
 .compare-steps { display: inline-flex; align-items: center; gap: 4px; }
 .compare-line .compare-steps button { width: 26px; padding: 0; }
 .compare-line .compare-steps button:disabled { opacity: 0.45; background: none; }
@@ -1287,6 +1288,8 @@ dialog.versions-dialog:not([open]) { display: none; }
 .compare-line .change-pick:focus-visible { outline: 2px solid var(--accent-ring); }
 /* The change stepped to: an outline that fades after a moment, or stays without motion. */
 .change-focus { fill: none; stroke: var(--accent); stroke-width: 2; pointer-events: none; animation: change-focus 1.6s ease-out forwards; }
+/* Along a relation: a wide halo under the pointer's reach. */
+path.change-focus { stroke-width: 8; stroke-opacity: 0.4; stroke-linecap: round; stroke-linejoin: round; }
 @keyframes change-focus { 0%, 20%, 45% { opacity: 1; } 10%, 32% { opacity: 0.3; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .change-focus { animation: none; } }
 .compare-toggle { display: inline-flex; padding: 2px; gap: 2px; border-radius: 9px; background: var(--surface-sunken); }

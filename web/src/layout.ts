@@ -1,5 +1,5 @@
 import type { ElkNode, ElkExtendedEdge } from 'elkjs/lib/elk.bundled.js';
-import type { Head, ClassModel, Relation } from './model';
+import type { Head, ClassModel, Element, Relation } from './model';
 import { EMPTY_PKG, elementSize, PKG_PAD, PKG_TAB, placeholderKey, type Size } from './geometry';
 
 // ELK is ~1.5 MB; load it on first layout.
@@ -84,7 +84,7 @@ async function arrange(id: string, blocks: Block[], relations: Relation[]): Prom
 
 // One package at a time from the innermost out: each package's contents are laid out alone, then
 // its frame is placed among its siblings. Suits large diagrams, whose packages stay compact.
-async function byPackage(model: ClassModel): Promise<Block> {
+async function byPackage(model: ClassModel, size: (el: Element) => Size): Promise<Block> {
   const known = new Set(model.packages.map((p) => p.id));
   const subpackages = new Map<string | null, string[]>();
   for (const p of model.packages) {
@@ -94,7 +94,7 @@ async function byPackage(model: ClassModel): Promise<Block> {
   const elements = new Map<string | null, Block[]>();
   for (const el of model.elements) {
     const pkg = el.package && known.has(el.package) ? el.package : null;
-    const block = { id: el.id, ...elementSize(el), at: new Map([[el.id, [0, 0] as [number, number]]]) };
+    const block = { id: el.id, ...size(el), at: new Map([[el.id, [0, 0] as [number, number]]]) };
     elements.set(pkg, [...(elements.get(pkg) ?? []), block]);
   }
 
@@ -123,7 +123,7 @@ async function byPackage(model: ClassModel): Promise<Block> {
 
 // The whole diagram in one layered pass, packages included. Suits small, well-connected diagrams:
 // a package's classes can share rows with their neighbours in other packages.
-async function whole(model: ClassModel): Promise<Block> {
+async function whole(model: ClassModel, size: (el: Element) => Size): Promise<Block> {
   const root: ElkNode = {
     id: '__root',
     children: [],
@@ -145,7 +145,7 @@ async function whole(model: ClassModel): Promise<Block> {
   const ids = new Set<string>();
   for (const el of model.elements) {
     ids.add(el.id);
-    const node: ElkNode = { id: el.id, ...elementSize(el) };
+    const node: ElkNode = { id: el.id, ...size(el) };
     ((el.package && pkgs.get(el.package)) || root).children!.push(node);
   }
   const edges: ElkExtendedEdge[] = [];
@@ -177,9 +177,9 @@ async function whole(model: ClassModel): Promise<Block> {
 
 // Layout of the model: the whole diagram at once or package by package, whichever fits a view
 // better. Returns absolute top-left positions of elements, and of the placeholders of empty
-// packages (keyed `pkg:<id>`).
-export async function elkLayout(model: ClassModel): Promise<Map<string, [number, number]>> {
-  const [a, b] = await Promise.all([whole(model), byPackage(model)]);
+// packages (keyed `pkg:<id>`). Boxes are `size` large (by default as the canvas draws them).
+export async function elkLayout(model: ClassModel, size: (el: Element) => Size = (el) => elementSize(el)): Promise<Map<string, [number, number]>> {
+  const [a, b] = await Promise.all([whole(model, size), byPackage(model, size)]);
   const { at } = spread(b) < spread(a) ? b : a;
   return new Map([...at].map(([key, [x, y]]) => [key, [Math.round(x), Math.round(y)]]));
 }

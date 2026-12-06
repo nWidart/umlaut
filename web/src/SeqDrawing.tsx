@@ -44,11 +44,23 @@ interface Props {
 
 /** A change's colour tokens (its text and marks, the band behind its row) and the glyph that says
  *  it without colour. */
-const CHANGE: Partial<Record<DiffStatus, { color: string; band: string; glyph: string }>> = {
+export const CHANGE: Partial<Record<DiffStatus, { color: string; band: string; glyph: string }>> = {
   added: { color: 'added-text', band: 'added-band', glyph: '+' },
   removed: { color: 'danger-text', band: 'removed-band', glyph: '−' },
   changed: { color: 'warning-text', band: 'changed-band', glyph: '~' },
 };
+/** A change's glyph in a badge `size` wide centred on (x, y). */
+export function changeBadge(t: Tokens, c: NonNullable<(typeof CHANGE)[DiffStatus]>, x: number, y: number, size = 18) {
+  const h = size / 2, font = Math.round(size * 0.72);
+  return (
+    <g className="change-badge" aria-hidden="true">
+      <rect x={x - h} y={y - h} width={size} height={size} rx={size * 0.28} {...fill(t('bg-canvas'))} />
+      <rect x={x - h} y={y - h} width={size} height={size} rx={size * 0.28} {...fill(t(c.band))} {...stroke(t(c.color), 0.6)} />
+      <text x={x} y={baseline(y, font)} textAnchor="middle" {...sansFont(t)(font, 700)} fill={t(c.color)}>{c.glyph}</text>
+    </g>
+  );
+}
+
 /** How far left of the drawing the glyphs of changed rows are (their centre). */
 export const GUTTER = 14;
 /** A changed row's band: the bar at its left edge. */
@@ -89,15 +101,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   /** What does not change on a comparison's drawing is dimmed, by the theme's amount. */
   const dim = { style: { opacity: t('compare-dim') } };
   type Change = NonNullable<ReturnType<typeof changeOf>>;
-  /** A glyph in a badge centred on (x, y); a row's is in the gutter, centred on its band. */
-  const glyph = (c: Change, x: number, y: number) => (
-    <g className="seq-glyph">
-      <rect x={x - 9} y={y - 9} width={18} height={18} rx={5} {...fill(t('bg-canvas'))} />
-      <rect x={x - 9} y={y - 9} width={18} height={18} rx={5} {...fill(t(c.band))} {...stroke(t(c.color), 0.6)} />
-      <text x={x} y={baseline(y, 13)} textAnchor="middle" {...sans(13, 700)} fill={t(c.color)}>{c.glyph}</text>
-    </g>
-  );
-  const rowGlyph = (c: Change, y: number, h: number) => glyph(c, x0 - GUTTER, y + h / 2);
+  /** A row's glyph is in the gutter, centred on its band. */
+  const rowGlyph = (c: Change, y: number, h: number) => changeBadge(t, c, x0 - GUTTER, y + h / 2);
   /** A band across the drawing behind a changed row, from `y` down `h`, with a bar at its left. */
   const changeBandAt = (id: string, c: Change, y: number, h: number) => (
     <g key={id} data-change-id={id}>
@@ -164,7 +169,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
             <tspan key={i} x={left + HEAD.icon + HEAD.gap} y={baseline(mid + (i - (c.lines.length - 1) / 2) * LINE, 13)}>{l}</tspan>
           ))}
         </text>
-        {change && glyph(change, r.x + 1, r.y + 1)}
+        {change && changeBadge(t, change, r.x + 1, r.y + 1)}
       </g>
     );
   };
