@@ -34,11 +34,16 @@ pub enum Diagram {
 
 /// Reads `src` as the diagram type it asks for; as a class diagram when it is undecided.
 pub fn read(src: &str) -> Diagram {
+    read_as(src, DiagramKind::Class)
+}
+
+/// Reads `src` as the diagram type it asks for; as `undecided` when nothing in it decides (an
+/// editor passes the type the text had before it was emptied).
+pub fn read_as(src: &str, undecided: DiagramKind) -> Diagram {
     let parse = sequence::parser::parse(src);
-    if parse.kind == Some(DiagramKind::Sequence) {
-        Diagram::Sequence(sequence::model::build(src, &parse))
-    } else {
-        Diagram::Class(analyze(src))
+    match parse.kind.unwrap_or(undecided) {
+        DiagramKind::Sequence => Diagram::Sequence(sequence::model::build(src, &parse)),
+        DiagramKind::Class => Diagram::Class(analyze(src)),
     }
 }
 

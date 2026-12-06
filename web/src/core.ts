@@ -9,8 +9,9 @@ export function loadCore(): Promise<unknown> {
   return ready;
 }
 
-/** The model of `text`: a class diagram's or a sequence diagram's, as the text asks. */
-export const parse = (text: string): Model => JSON.parse(wasm.parse(text));
+/** The model of `text`: a class diagram's or a sequence diagram's, as the text asks; of the type
+ *  `undecided` when nothing in the text decides (an empty diagram). */
+export const parse = (text: string, undecided: DiagramKind = 'class'): Model => JSON.parse(wasm.parse(text, undecided === 'sequence'));
 
 /** The diagram type `text` asks for; null when nothing in it decides (an empty diagram). */
 export const detect = (text: string): DiagramKind | null => JSON.parse(wasm.detect(text));

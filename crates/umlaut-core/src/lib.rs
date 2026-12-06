@@ -13,7 +13,7 @@ pub mod sequence;
 pub mod syntax;
 pub mod types;
 
-pub use diagram::{Diagram, DiagramKind, detect, read};
+pub use diagram::{Diagram, DiagramKind, detect, read, read_as};
 pub use duplicate::{Duplicate, duplicate_elements};
 pub use edit::{EditError, TextEdit, add_relation, apply, set_positions, set_relation_kind};
 pub use model::{ElementKind, Lookup, Model, RelationKind, RelationRef, analyze};
