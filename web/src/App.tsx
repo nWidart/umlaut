@@ -2192,7 +2192,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     : seqName
       ? seqName.fresh ? '↵ save · Tab save and add the next · Esc keeps the name' : '↵ save · Esc cancel'
     : labeling
-      ? `↵ save${seqItem?.type === 'message' ? ` · ${isMac ? '⇧↵' : 'Shift+↵'} line break` : ''} · Esc ${labeling.fresh ? 'leaves it without a label' : 'cancel'}`
+      ? `↵ save${seqItem?.type === 'message' || seqNote ? ` · ${isMac ? '⇧↵' : 'Shift+↵'} line break` : ''} · Esc ${!labeling.fresh ? 'cancel' : seqNote ? 'keeps the text' : 'leaves it without a label'}`
     : seqConnecting
       ? seqConnecting === 'drag'
         ? 'Release on a lifeline · right of its own for a message to self · past the last for a new participant · Esc cancels'
@@ -2200,11 +2200,13 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     : message
       ? message.isReturn
         ? `↵ label · ⌫ delete · ${more}`
-        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · X activate · R reply · drag an end to another lifeline · ⌫ delete`
+        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · X activate · R reply · N note · drag an end to another lifeline · ⌫ delete`
+    : seqNote
+      ? `↵ edit text · ${seqNote.on ? 'moves with its message' : `drag or ${ALT}+↑/↓ move`} · ⌫ delete`
     : isBand(seqItem)
       ? `↵ label · drag or ${ALT}+↑/↓ move · M message · D divider · . delay below · ⌫ delete`
     : participant
-      ? `←/→ select · ↓ rows · ↵ rename · drag or ${ALT}+←/→ move · M message · ⌫ delete`
+      ? `←/→ select · ↓ rows · ↵ rename · drag or ${ALT}+←/→ move · M message · N note · ⌫ delete`
     : inline
       ? inline.part === 'new-member' ? null : '↵ save · Esc cancel'
     : drop
