@@ -1,9 +1,9 @@
 // Menus on Base UI: the styled popup every menu uses, the items of a `MenuItem[]`, a menu opened
 // at a point (right-click, the menu key) and a menu opened by its trigger button.
 import { Menu } from '@base-ui/react/menu';
-import { useEffect, useEffectEvent, useMemo, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, type ReactElement, type ReactNode } from 'react';
 import { CheckIcon, ChevronRightIcon, KindIcon, type KindRef } from '../icons';
-import { inPopup, KEEP_EVENTS, popupRoot } from './popups';
+import { inPopup, KEEP_EVENTS, popupRoot, usePointAnchor, useReturnFocus } from './popups';
 
 export type MenuItem =
   | { separator: true }
@@ -105,7 +105,7 @@ function MenuEntry({ item }: { item: Entry }) {
 /** A menu at a viewport point, open while mounted: `onClose` unmounts it (an item ran, Escape,
  *  a press outside, a wheel or the window losing focus). */
 export function ContextMenu({ x, y, items, title, onClose }: MenuState & { onClose(): void }) {
-  const anchor = useMemo(() => ({ getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }), [x, y]);
+  const anchor = usePointAnchor(x, y);
   // The menu stands for a point under it: scrolling or zooming would move the point away.
   const close = useEffectEvent(onClose);
   useEffect(() => {
@@ -118,16 +118,8 @@ export function ContextMenu({ x, y, items, title, onClose }: MenuState & { onClo
       removeEventListener('blur', blur);
     };
   }, []);
-  // Closed, the menu gives the focus back to what had it (a participant's head the menu key opened
-  // it on, which Base UI would not focus: an SVG element), unless what it ran put the focus
-  // somewhere.
-  useEffect(() => {
-    const opener = document.activeElement;
-    return () => {
-      const back = opener instanceof HTMLElement || opener instanceof SVGElement ? opener : null;
-      if (document.activeElement === document.body && back?.isConnected) back.focus({ preventScroll: true });
-    };
-  }, []);
+  // The menu key opens it on a participant's head: an SVG element.
+  useReturnFocus();
   return (
     <Menu.Root open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
       <MenuPopup anchor={anchor} side="bottom" align="start" finalFocus={false}>

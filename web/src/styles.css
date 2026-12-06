@@ -683,16 +683,16 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .member-adder-hint { font-size: 11px; color: var(--text-tertiary); padding: 0 2px; }
 .member-adder .inline-error { box-shadow: none; }
 
-/* Every modal (the palette, the library's dialogs) dims and blurs what is behind it. */
-dialog::backdrop { backdrop-filter: blur(4px); }
+/* Every modal (ui/Dialog.tsx: the palette, the library's dialogs) dims and blurs what is behind it. */
+.ui-backdrop { position: fixed; inset: 0; background: var(--backdrop); backdrop-filter: blur(4px); }
+.ui-dialog {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 0;
+  border: 1px solid var(--border-node); box-shadow: var(--shadow-dialog); color: var(--text-primary); background: var(--surface-elevated);
+}
 
 /* Command palette */
-dialog.palette {
-  margin: 12vh auto auto; width: min(560px, calc(100vw - 32px)); padding: 0; overflow: hidden;
-  border: 1px solid var(--border-node); border-radius: 10px; background: var(--surface-elevated); color: var(--text-primary);
-  box-shadow: var(--shadow-dialog); font-size: 13px;
-}
-dialog.palette::backdrop { background: color-mix(in srgb, var(--backdrop) 60%, transparent); }
+.palette { top: 12vh; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); overflow: hidden; border-radius: 10px; font-size: 13px; }
+.ui-backdrop:has(~ .palette) { background: color-mix(in srgb, var(--backdrop) 60%, transparent); }
 .palette-search { display: flex; align-items: center; gap: 10px; padding: 0 14px; border-bottom: 1px solid var(--border-subtle); color: var(--text-secondary); }
 .palette-search svg { flex: none; }
 .palette-input { display: block; flex: 1; min-width: 0; border: 0; padding: 12px 0; font: inherit; font-size: 15px; outline: none; background: none; color: var(--text-primary); }
@@ -887,11 +887,7 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .lib-empty-actions { display: flex; justify-content: center; gap: 8px; margin-top: 18px; }
 
 /* The library's dialogs */
-dialog.lib-dialog {
-  width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border-node);
-  border-radius: 12px; box-shadow: var(--shadow-dialog); color: var(--text-primary); background: var(--surface-elevated);
-}
-dialog.lib-dialog::backdrop { background: var(--backdrop); }
+.lib-dialog { width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; border-radius: 12px; }
 .lib-dialog form { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 16px; font-size: 13px; }
 .dialog-head h1 { font-size: 16px; margin: 0; }
 .lib-dialog input[aria-invalid='true']:not(:focus) { border-color: var(--danger); background: var(--danger-soft); }
@@ -1100,7 +1096,7 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 
 /* Quick create: a connection dropped on empty canvas asks for the new element's name and kind */
 .quick-create {
-  position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 8px; width: 300px; padding: 8px;
+  display: flex; flex-direction: column; gap: 8px; width: 300px; padding: 8px;
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 10px; box-shadow: var(--shadow-pop);
   font-size: 13px; color: var(--text-primary);
 }
@@ -1240,8 +1236,7 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 
 /* The versions panel: a release form above the versions, newest first. Its fields are the library
    dialogs' (lib-dialog). */
-dialog.versions-dialog { width: min(560px, calc(100vw - 32px)); display: flex; flex-direction: column; overflow: hidden; }
-dialog.versions-dialog:not([open]) { display: none; }
+.versions-dialog { width: min(560px, calc(100vw - 32px)); display: flex; flex-direction: column; overflow: hidden; }
 .versions-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 0 20px; }
 .versions-head h1 { font-size: 16px; margin: 0; }
 .versions-dialog form { gap: 10px; }

@@ -1,7 +1,7 @@
 import { center, edgePoint, expect, expectNotInSource, expectSource, frame, nameField, node, open, P, paletteOption, relationKey, test } from './helpers';
 import type { Page } from '@playwright/test';
 
-const palette = (page: Page) => page.locator('dialog.palette[open]');
+const palette = (page: Page) => page.locator('.palette');
 const options = (page: Page) => palette(page).getByRole('option');
 const labels = (page: Page) => palette(page).locator('.palette-label');
 

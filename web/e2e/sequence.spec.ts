@@ -857,6 +857,12 @@ test('the heads are one tab stop, named by name and kind: the arrows go between 
     await expect(menu(page)).toHaveCount(0);
     await focused('Carol, participant');
   }
+  // So does the command palette.
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('dialog', { name: 'Command palette' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await focused('Carol, participant');
 
   // M drafts from the head; Escape drops the draft and goes back to the head.
   await page.keyboard.press('m');

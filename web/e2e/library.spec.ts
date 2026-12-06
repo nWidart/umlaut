@@ -204,7 +204,15 @@ test('rename, move and delete', async ({ page }) => {
   await expect(page.getByRole('status')).toHaveText('Moved “Greenhouse” to “archive”.');
   await expect(page.locator('.card-folder').first()).toHaveText('archive');
 
+  // Escape cancels a dialog and gives the focus back.
   await page.getByRole('treeitem', { name: 'archive' }).getByRole('button').click();
+  const deleteDialog = page.getByRole('dialog', { name: 'Delete “Greenhouse”?' });
+  await page.getByRole('button', { name: 'More actions for Greenhouse' }).click();
+  await page.getByText('Delete…').click();
+  await expect(deleteDialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(deleteDialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'More actions for Greenhouse' })).toBeFocused();
   await page.getByRole('button', { name: 'More actions for Greenhouse' }).click();
   await page.getByText('Delete…').click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();

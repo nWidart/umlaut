@@ -1,3 +1,4 @@
+import { flushSync } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { actionsFor, connectTargets, hintOf, isEnabled, labelOf, matchesKey, type ActionContext } from './actions';
 import { elementLabel, shortName } from './names';
@@ -5,6 +6,7 @@ import { fuzzyMatch } from './fuzzy';
 import { KindIcon, SearchIcon, type KindRef } from './icons';
 import type { Element } from './model';
 import { TextInput } from './TextInput';
+import { Dialog } from './ui/Dialog';
 
 interface Item {
   key: string;
@@ -41,13 +43,10 @@ function elementItems(elements: Element[], group: string, run: (id: string) => v
  *  with its group, together with the diagram's elements and packages ("Go to").
  *  With `connectFrom`, a picker of the elements to connect that element to. */
 export function CommandPalette({ context, connectFrom, onClose }: { context: ActionContext; connectFrom?: string; onClose(): void }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
-
-  useEffect(() => ref.current?.showModal(), []);
 
   const picker = connectFrom !== undefined;
   const all = useMemo((): Item[] => {
@@ -90,7 +89,8 @@ export function CommandPalette({ context, connectFrom, onClose }: { context: Act
 
   const run = (entry: Entry | undefined) => {
     if (!entry) return;
-    ref.current?.close();
+    // Closed first, the focus back where it was: then the entry may move it.
+    flushSync(onClose);
     entry.run();
   };
 
@@ -124,18 +124,16 @@ export function CommandPalette({ context, connectFrom, onClose }: { context: Act
   });
 
   return (
-    <dialog
-      ref={ref}
+    <Dialog
       className="palette"
       aria-label={picker ? 'Connect to' : 'Command palette'}
-      closedby="any"
+      dismissible
       onClose={onClose}
       onKeyDown={(e) => {
-        e.stopPropagation(); // not a global shortcut
         if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
         else if (e.key === 'Enter') { e.preventDefault(); run(entries[active]); }
-        else if (matchesKey(e.nativeEvent, 'Mod+K')) { e.preventDefault(); ref.current?.close(); }
+        else if (matchesKey(e.nativeEvent, 'Mod+K')) { e.preventDefault(); onClose(); }
       }}
     >
       <label className="palette-search">
@@ -172,7 +170,7 @@ export function CommandPalette({ context, connectFrom, onClose }: { context: Act
         <span><kbd>↵</kbd> run</span>
         <span><kbd>Esc</kbd> close</span>
       </div>
-    </dialog>
+    </Dialog>
   );
 }
 
