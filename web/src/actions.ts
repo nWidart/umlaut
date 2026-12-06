@@ -459,7 +459,7 @@ export const ACTIONS: ActionSource[] = [
       : c.app.newPackage(c.at)),
   },
   { id: 'diagram.autoLayout', group: 'Diagram', label: 'Auto layout', enabled: (c) => c.model !== null, run: (c) => c.app.autoLayout() },
-  { id: 'view.fit', group: 'View', label: 'Fit view', enabled: (c) => !c.sequence, run: (c) => c.app.fit() },
+  { id: 'view.fit', group: 'View', label: 'Fit view', run: (c) => c.app.fit() },
   {
     id: 'view.focus', group: 'View', keys: ['F'],
     label: (c) => (!c.focus ? 'Focus on related elements' : c.focus < FOCUS_STEPS ? `Widen focus to ${c.focus + 1} steps` : 'Exit focus'),

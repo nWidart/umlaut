@@ -943,7 +943,7 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
   position: absolute; inset: 12px 12px 14px; z-index: 20; pointer-events: none;
   display: grid; grid-template-columns: 1fr auto 1fr; align-items: end; gap: 8px;
 }
-.canvas-center { position: relative; }
+.canvas-center { position: relative; grid-column: 2; }
 /* Toast and hint pill float above the dock, centred on it. */
 .canvas-above {
   position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
@@ -995,11 +995,11 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 .viewport-pill button { padding: 4px 8px; }
 .viewport-pill .zoom-level { min-width: 52px; justify-content: center; font-variant-numeric: tabular-nums; }
 /* Too narrow for the labelled dock (with a recent kind and "Wrap (n)") beside the pill: the pill
-   moves to the top left. */
+   moves to the top left. Without a dock (a sequence diagram) it stays at the bottom. */
 @container (max-width: 909px) {
   .canvas-chrome { grid-template-columns: 1fr; }
   .canvas-chrome > * { grid-area: 1 / 1; }
-  .viewport-pill { align-self: start; }
+  .canvas-chrome:has(.canvas-dock) .viewport-pill { align-self: start; }
   .canvas-center { justify-self: center; }
 }
 
@@ -1068,10 +1068,12 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
 
 /* ---- Sequence canvas (SequenceCanvas.tsx): a scrolling sheet, the participants' strip pinned ---- */
 .seq-canvas {
-  position: absolute; inset: 0; overflow: auto; padding: 0 0 76px; user-select: none;
-  background-color: var(--bg-canvas); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); background-size: 24px 24px;
+  position: absolute; inset: 0; overflow: auto; scrollbar-width: none; overflow-anchor: none; user-select: none; cursor: grab;
+  background-color: var(--bg-canvas); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); background-size: 24px 24px; background-attachment: local;
 }
-.seq-sheet { margin: 0 auto; }
+.seq-canvas.panning, .seq-canvas.panning * { cursor: grabbing; }
+/* Room around the sheet, more than any window: the drawing pans freely, as on the class canvas. */
+.seq-sheet { box-sizing: content-box; padding: 10000px; }
 .seq-sheet svg { display: block; }
 .seq-header { position: sticky; top: 0; z-index: 1; background: color-mix(in srgb, var(--bg-canvas) 88%, transparent); backdrop-filter: blur(6px); }
 .seq-shapes { pointer-events: none; }
