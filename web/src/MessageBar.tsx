@@ -21,7 +21,7 @@ export function BarGlyph({ end }: { end: 'from' | 'to' }) {
   const into = end === 'to';
   return (
     <svg className="arrow-glyph" width={22} height={12} viewBox="0 0 22 12" fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <rect x={into ? 16 : 1} y={into ? 1 : 1} width={5} height={into ? 10 : 6} rx={1} fill="currentColor" fillOpacity={0.25} />
+      <rect x={into ? 16 : 1} y={1} width={5} height={into ? 10 : 6} rx={1} fill="currentColor" fillOpacity={0.25} />
       <path d={into ? 'M1.5,6H11.5' : 'M8,6H18'} />
       <path d={into ? 'M15,6L10.5,3.4V8.6z' : 'M21.5,6L17,3.4V8.6z'} fill="currentColor" />
     </svg>

@@ -160,7 +160,7 @@ export interface Message {
   deactivate: boolean; // deactivates its sender
   create: boolean; // creates its receiver
   destroy: boolean; // destroys its receiver
-  autoactivated: boolean; // `autoactivate on` is in effect: it activates its receiver whatever it says
+  autoactivated: number | null; // where the `autoactivate on` in effect starts: it activates its receiver whatever it says
   notes: SeqNote[]; // bare `note left` / `note right` lines right after it
 }
 

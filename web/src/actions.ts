@@ -463,21 +463,24 @@ export const fixedArrow = (c: ActionContext) =>
   c.message?.isReturn ? 'A `return` takes its ends and its arrow from the message it answers: only its label changes here' : null;
 
 /** Why the selected message's ends cannot swap. */
+/** Whether a message goes from a lifeline to a lifeline, not from or to the diagram's edge. */
+const onLifelines = (m: Message): m is Message & { from: { id: string }; to: { id: string } } => 'id' in m.from && 'id' in m.to;
+
 export function fixedEnds(c: ActionContext): string | null {
   const m = c.message;
   if (!m) return null;
-  if (!('id' in m.from) || !('id' in m.to)) return "A message from or to the diagram's edge is written in the source";
+  if (!onLifelines(m)) return "A message from or to the diagram's edge is written in the source";
   return fixedArrow(c) ?? (m.from.id === m.to.id ? 'A message to itself has nothing to swap' : null);
 }
 
 /** Why the selected message cannot start a bar on its receiver (`to`) or end its sender's
  *  (`from`) here (what the core would refuse). */
-export function fixedBar(c: ActionContext, end: 'from' | 'to'): string | null {
+function fixedBar(c: ActionContext, end: 'from' | 'to'): string | null {
   const m = c.message;
   if (!m) return null;
   if (m.isReturn) return 'A `return` ends the bar of the message it answers on its own: edit it in the source';
   if (!('id' in m[end])) return end === 'to' ? "A message to the diagram's edge activates nothing" : "A message from the diagram's edge deactivates nothing";
-  return end === 'to' && m.autoactivated ? '`autoactivate on` activates the receiver of every message: change it in the source' : null;
+  return end === 'to' && m.autoactivated !== null ? '`autoactivate on` activates the receiver of every message: change it in the source' : null;
 }
 
 /** The toggles of a message's bars: on its receiver (`++`), and the end of its sender's (`--`). */
@@ -530,7 +533,7 @@ const messageActions: Action[] = [
   {
     id: 'message.reply', group: 'Message', label: 'Add reply', keys: ['R'],
     enabled: (c) => !!c.message,
-    blocked: (c) => (c.message && (!('id' in c.message.from) || !('id' in c.message.to)) ? "A message from or to the diagram's edge has no reply here: write it in the source" : null),
+    blocked: (c) => (c.message && !onLifelines(c.message) ? "A message from or to the diagram's edge has no reply here: write it in the source" : null),
     run: (c) => c.app.replyTo(c.message!.key),
   },
   {

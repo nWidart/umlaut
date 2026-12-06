@@ -1020,10 +1020,11 @@ test('X and Shift+X, the bar, the menu and the inspector start a bar on a messag
   await page.evaluate((t) => window.__umlaut.setText(t), '@startuml\nautoactivate on\nAlice -> Bob : call\n@enduml\n');
   await (await rowOf(page, 'call')).click();
   const auto = '`autoactivate on` activates the receiver of every message: change it in the source';
-  await expect(bar.getByRole('button', { name: 'Activate target' })).toBeDisabled();
   await expect(bar.getByRole('button', { name: 'Activate target' })).toHaveAttribute('title', auto);
   await expect(fields.getByRole('checkbox', { name: 'Activate target' })).toBeDisabled();
+  await expect(fields.getByText(auto)).toBeVisible();
   await page.keyboard.press('x');
+  await bar.getByRole('button', { name: 'Activate target' }).click();
   expect(await source(page)).toBe('@startuml\nautoactivate on\nAlice -> Bob : call\n@enduml\n');
 
   // Autonumber, with nothing selected: on, off; one that says more is the source's.
