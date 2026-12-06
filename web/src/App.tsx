@@ -109,6 +109,9 @@ function refusal(attempt: () => unknown): string | null {
   }
 }
 
+/** A core refusal shown on its own: phrased to follow a colon, it starts a sentence here. */
+const sentence = (why: string) => why.charAt(0).toUpperCase() + why.slice(1);
+
 /** What deleting participant `id` from `text` takes with it; null when the core refuses. */
 function collateralOf(text: string, id: string): core.Collateral | null {
   try {
@@ -346,8 +349,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const runEdit = useCallback((steps: Step | Step[], nudge?: string): ClassModel | null => {
     const r = attempt(steps, nudge);
     if (typeof r !== 'string') return r;
-    // Core refusals are phrased to follow a colon; on their own they start a sentence.
-    showToast(r.charAt(0).toUpperCase() + r.slice(1));
+    showToast(sentence(r));
     return null;
   }, [attempt, showToast]);
 
@@ -963,8 +965,14 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   }, []);
 
   const moveParticipant = useCallback((id: string, to: number) => {
-    if (runEdit((t) => core.moveParticipant(t, id, to))) setSeqPick({ participant: id });
-  }, [runEdit]);
+    const move: Step = (t) => core.moveParticipant(t, id, to);
+    const why = attempt(move);
+    if (typeof why !== 'string') return setSeqPick({ participant: id });
+    // Where an `order` fixes the places, the move works once every `order` is gone.
+    const unordered = [core.removeParticipantOrders, move];
+    const offer = !refusal(() => sequence(getText(), unordered));
+    showToast(sentence(why), offer ? { label: 'Remove order', run: () => { if (runEdit(unordered)) setSeqPick({ participant: id }); } } : undefined);
+  }, [attempt, runEdit, getText, showToast]);
 
   const deleteParticipant = useCallback((id: string) => {
     if (runEdit((t) => core.deleteParticipant(t, id).edits)) setSeqPick(null);
@@ -1895,7 +1903,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             {!seq && <ViewportPill context={context} />}
             <div className="canvas-center">
               <div className="canvas-above">
-                {toast && <div className="toast" role="status" data-canvas-control>{toast}</div>}
+                {toast && (
+                  <div className="toast" role="status" data-canvas-control>
+                    {toast.message}
+                    {toast.action && <button type="button" onClick={toast.action.run}>{toast.action.label}</button>}
+                  </div>
+                )}
                 {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
               </div>
               {seq ? <SequenceDock context={context} /> : <CanvasDock context={context} />}

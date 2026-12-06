@@ -428,6 +428,14 @@ export const ACTIONS: ActionSource[] = [
   },
   ...participantMoveActions,
   {
+    id: 'participant.declare', group: 'Participant', label: 'Declare',
+    enabled: (c) => !!c.participant && !c.participant.declared,
+    run: (c) => {
+      const { id } = c.participant!;
+      c.app.runEdit((t) => core.declareParticipant(t, id));
+    },
+  },
+  {
     id: 'participant.showInSource', group: 'Participant', label: 'Show in source',
     enabled: (c) => !!c.participant,
     run: (c) => c.app.showInSource(c.participant!.range),

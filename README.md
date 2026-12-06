@@ -9,8 +9,9 @@ so comments, formatting and ordering survive.
 - **Canvas editing**: add, connect, rename and move classes, notes and packages; ⌘K finds any action.
 - **Sequence diagrams**: a text that is one (PlantUML decides by the text, and so does umlaut) is
   drawn on its own canvas, in step with the source. Its participants are edited there: added from
-  the dock, renamed on their box, dragged to another place, given another kind, deleted with what
-  only they take part in. Messages and the rest are edited in the source pane for now.
+  the dock, renamed on their box, dragged to another place, given another kind, a colour, a
+  stereotype or an `order`, deleted with what only they take part in. Messages and the rest are
+  edited in the source pane for now.
 - **Library**: saved diagrams with folders, search, stars and live previews.
 - **Desktop app** (Tauri) that edits `.puml` files on disk, or the same app in a browser.
 - **Java import**: `umlaut import` generates a class diagram from source code.

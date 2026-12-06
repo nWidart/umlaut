@@ -157,6 +157,23 @@ export const setParticipantAlias = (text: string, id: string, alias: string): Pa
 /** A participant that only messages name is declared, with those before it. */
 export const setParticipantKind = (text: string, id: string, kind: ParticipantKind) => edits(wasm.set_participant_kind(text, id, kind));
 
+/** Declares a participant that only messages name, with those before it: the order stays. */
+export const declareParticipant = (text: string, id: string) => edits(wasm.declare_participant(text, id));
+
+/** `color`: a name or a hex code, with or without `#`; empty removes it. Like a stereotype or an
+ *  order, it declares a participant that only messages name. */
+export const setParticipantColor = (text: string, id: string, color: string) => edits(wasm.set_participant_color(text, id, color));
+
+export const setParticipantStereotypes = (text: string, id: string, stereotypes: string[]) =>
+  edits(wasm.set_participant_stereotypes(text, id, JSON.stringify(stereotypes)));
+
+/** `order`: a whole number that sorts the participants, those without one counting as 0; empty
+ *  removes it. */
+export const setParticipantOrder = (text: string, id: string, order: string) => edits(wasm.set_participant_order(text, id, order));
+
+/** Removes every `order`, moving declarations so the participants keep their places. */
+export const removeParticipantOrders = (text: string) => edits(wasm.remove_participant_orders(text));
+
 /** `to`: the participant's place in the order afterwards, 0 the first. */
 export const moveParticipant = (text: string, id: string, to: number) => edits(wasm.move_participant(text, id, to));
 

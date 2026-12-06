@@ -340,7 +340,78 @@ test('a participant is renamed on its box (Enter, F2, a double-click) and in the
   await expect(inspector(page).getByRole('button', { name: '+ Alias' })).toBeVisible();
 });
 
-test('a participant moves along the strip by a drag, which shows where it drops, or with Alt and an arrow, declaring the ones only messages name; deleting it says what goes with it; each is one undo step', async ({ page }) => {
+/** A participant whose declaration holds every part, a plain one, and one only a message names. */
+const PARTS = '@startuml\nparticipant Api << Service >> order 2 #LightBlue\nactor Ann\n\nAnn -> Api : call\nApi -> Db : query\n@enduml\n';
+
+test('the inspector writes a participant\'s stereotype, order and colour into its declaration, each changed in place, added from its + button and removed with its ×: the box shows the stereotype and the colour, the columns sort by the order, and Declare declares a participant only messages name without moving it', async ({ page }) => {
+  await openSequence(page, PARTS);
+  const field = (name: string) => inspector(page).getByRole('textbox', { name });
+  const button = (name: string) => inspector(page).getByRole('button', { name, exact: true });
+  const tint = (id: string) => head(page, id).locator('[data-tint]');
+  /** Types `value` into the field `name` and expects the reason it is refused for. */
+  const refused = async (name: string, value: string, why: string) => {
+    await field(name).fill(value);
+    await expect(inspector(page).getByRole('alert')).toHaveText(why);
+    await field(name).press('Escape');
+  };
+
+  await expect(heads(page)).toHaveText(['Ann', 'Db', 'Api']);
+  await head(page, 'Api').click();
+  await expect(field('Stereotype')).toHaveValue('Service');
+  await expect(field('Order')).toHaveValue('2');
+  await expect(field('Colour')).toHaveValue('#LightBlue');
+  await expect(head(page, 'Api')).toContainText('«Service»');
+  await expect(tint('Api')).toHaveAttribute('fill', 'LightBlue');
+
+  // Each part is replaced where it is written: a swatch, then a colour typed.
+  await button('Khaki').click();
+  await expectSource(page, 'participant Api << Service >> order 2 #Khaki\n');
+  await expect(button('Khaki')).toHaveAttribute('aria-pressed', 'true');
+  await field('Colour').fill('99FF99');
+  await field('Colour').press('Enter');
+  await expectSource(page, 'participant Api << Service >> order 2 #99FF99\n');
+  await expect(tint('Api')).toHaveAttribute('fill', '#99FF99');
+  await refused('Colour', 'sky blue', 'a colour is a name or a hex code, like `LightBlue` or `99FF99`');
+  await field('Stereotype').fill('Gateway, Edge');
+  await field('Stereotype').press('Enter');
+  await expectSource(page, 'participant Api << Gateway >> <<Edge>> order 2 #99FF99\n');
+  await expect(head(page, 'Api')).toContainText('«Gateway, Edge»');
+  await field('Order').fill('-1');
+  await field('Order').press('Enter');
+  await expectSource(page, 'participant Api << Gateway >> <<Edge>> order -1 #99FF99\n');
+  await expect(heads(page)).toHaveText(['Api', 'Ann', 'Db']);
+  await refused('Order', 'first', 'an order is a whole number of at most 7 digits, like 10');
+
+  for (const [part, left] of [['order', 'participant Api << Gateway >> <<Edge>> #99FF99\n'], ['colour', 'participant Api << Gateway >> <<Edge>>\n'], ['stereotype', 'participant Api\n']]) {
+    await button(`Remove ${part}`).click();
+    await expectSource(page, left);
+  }
+  await expect(tint('Api')).toHaveCount(0);
+  await expect(heads(page)).toHaveText(['Api', 'Ann', 'Db']);
+
+  // Added in the order PlantUML reads them, whatever the order they are added in.
+  await head(page, 'Ann').click();
+  for (const [part, value, written] of [['Colour', 'pink', 'actor Ann #pink\n'], ['Stereotype', 'Customer', 'actor Ann <<Customer>> #pink\n'], ['Order', '5', 'actor Ann <<Customer>> order 5 #pink\n']]) {
+    await button(`+ ${part}`).click();
+    await expect(field(part)).toBeFocused();
+    await page.keyboard.type(value);
+    await page.keyboard.press('Enter');
+    await expectSource(page, written);
+  }
+  await expect(heads(page)).toHaveText(['Api', 'Db', 'Ann']);
+
+  await head(page, 'Db').click();
+  await expect(button('+ Alias')).toHaveCount(0);
+  await button('Declare').click();
+  await expectSource(page, 'order 5 #pink\nparticipant Db\n\nAnn -> Api : call\n');
+  await expect(heads(page)).toHaveText(['Api', 'Db', 'Ann']);
+  await expect(button('Declare')).toHaveCount(0);
+  await expect(button('+ Alias')).toBeVisible();
+  await undo(page);
+  await expectSource(page, 'order 5 #pink\n\nAnn -> Api : call\n');
+});
+
+test('a participant moves along the strip by a drag, which shows where it drops, or with Alt and an arrow, declaring the ones only messages name; deleting it says what goes with it; each is one undo step; a move an `order` refuses offers to remove it, which lets the move through', async ({ page }) => {
   await openSequence(page, TALK);
 
   await head(page, 'Carol').click();
@@ -388,4 +459,20 @@ test('a participant moves along the strip by a drag, which shows where it drops,
   await page.keyboard.press('Backspace');
   await expect(heads(page)).toHaveText(['Alice', 'Bob']);
   await expectSource(page, 'Alice -> Bob : hello\n@enduml');
+
+  const ordered = '@startuml\nparticipant Alice\nparticipant Bob order 5\nAlice -> Bob : hello\n@enduml\n';
+  await page.evaluate((text) => window.__umlaut.setText(text), ordered);
+  await expect(heads(page)).toHaveText(['Alice', 'Bob']);
+  await head(page, 'Bob').click();
+  await page.keyboard.press('Alt+ArrowLeft');
+  const toast = page.locator('.toast');
+  await expect(toast).toContainText('The text fixes the place of `Bob`');
+  expect(await source(page)).toBe(ordered);
+  await toast.getByRole('button', { name: 'Remove order' }).click();
+  await expect(toast).toHaveCount(0);
+  await expectSource(page, '@startuml\nparticipant Bob\nparticipant Alice\nAlice -> Bob : hello\n');
+  await expect(heads(page)).toHaveText(['Bob', 'Alice']);
+  await expect(head(page, 'Bob')).toHaveAttribute('aria-selected', 'true');
+  await undo(page);
+  expect(await source(page)).toBe(ordered);
 });
