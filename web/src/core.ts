@@ -1,8 +1,8 @@
 // Thin typed wrapper over the wasm core. The generated package lives in ./wasm (built by scripts/build-wasm.sh).
 import init, * as wasm from './wasm/umlaut_wasm.js';
 import type { RelationRef } from './anchors';
-import { withAt, type Step } from './textEdits';
-import type { DiagramKind, Diff, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, Slot, StatementRef, TextEdit } from './model';
+import { errorMessage, withAt, type Step } from './textEdits';
+import type { Cause, DiagramKind, Diff, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, Slot, StatementRef, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -175,8 +175,9 @@ export const setParticipantStereotypes = (text: string, id: string, stereotypes:
  *  removes it. */
 export const setParticipantOrder = (text: string, id: string, order: string) => edits(wasm.set_participant_order(text, id, order));
 
-/** Removes every `order`, moving declarations so the participants keep their places. */
-export const removeParticipantOrders = (text: string) => edits(wasm.remove_participant_orders(text));
+/** Removes the `order` of the participants `ids`, moving declarations so every participant keeps
+ *  its place. */
+export const removeParticipantOrders = (text: string, ids: string[]) => edits(wasm.remove_participant_orders(text, JSON.stringify(ids)));
 
 /** `to`: the participant's place in the order afterwards, 0 the first. */
 export const moveParticipant = (text: string, id: string, to: number) => edits(wasm.move_participant(text, id, to));
@@ -190,6 +191,19 @@ export interface Collateral {
 
 export const deleteParticipant = (text: string, id: string): { edits: TextEdit[]; removed: Collateral } =>
   JSON.parse(wasm.delete_participant(text, id));
+
+/** What deleting participant `id` would take with it, counted without trying the delete. */
+export const participantCollateral = (text: string, id: string): Collateral => JSON.parse(wasm.participant_collateral(text, id));
+
+/** A refused core command: its message, and what refused it. */
+export interface Refused {
+  message: string;
+  cause: Cause | null;
+}
+
+/** The refusal a core command threw (any other error has no cause). */
+export const refusedBy = (e: unknown): Refused =>
+  ({ message: errorMessage(e), cause: (e instanceof Error && (e.cause as Cause | undefined)) || null });
 
 /** What a message says. The canvas writes the heads `filled` (`>`) and `open` (`>>`). */
 export interface MessageSpec {

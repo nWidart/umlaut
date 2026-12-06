@@ -78,6 +78,19 @@ export interface Diagnostic {
   range: Range;
 }
 
+/** What refused a core command (core `Cause`), for the canvas to name it or offer the edit that
+ *  lets the command through: the `cause` of the `Error` a refused command throws, or null. */
+export type Cause =
+  /** The `order` of these participants (ids) fixes the places: once it is removed, the command
+   *  goes through. */
+  | { type: 'order'; ids: string[] }
+  /** The `return` that starts at `at` would answer another message. */
+  | { type: 'return'; at: number }
+  /** A participant is named `id` already. */
+  | { type: 'taken'; id: string }
+  /** The statement that starts at `at` says something only its text can change. */
+  | { type: 'source'; at: number };
+
 export interface ClassModel {
   diagram: 'class';
   elements: Element[];
