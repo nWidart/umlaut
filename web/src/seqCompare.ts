@@ -2,7 +2,7 @@
 // rows of both sides, in the order of their diff (core.ts `diff`), so that a removed row is drawn
 // where it was and nothing around it moves. The result is an ordinary SequenceModel, laid out
 // and drawn as any other (seqLayout.ts, SeqDrawing.tsx), with a mark per row and participant.
-import { participantLines, rowLine, type ChangeLine } from './changes';
+import { participantLines, rowLine, sectionLine, type ChangeLine } from './changes';
 import type { DiffStatus, Participant, RowDiff, SeqEnd, SeqItem, SeqNote, SequenceDiff, SequenceModel } from './model';
 
 export interface ChangeMark {
@@ -12,9 +12,11 @@ export interface ChangeMark {
 }
 
 /** A row's mark. A message whose label changed carries its old label first, `oldLines` lines,
- *  then its new one: the layout makes room for both. */
+ *  then its new one: the layout makes room for both. A group has one mark per section, the first
+ *  (its head line) being the group's. */
 export interface RowMark extends ChangeMark {
   oldLines?: number;
+  sections?: ChangeMark[];
 }
 
 /** By row key and participant id of the merged model. */
@@ -60,12 +62,15 @@ export function mergeSequence(before: SequenceModel, after: SequenceModel, diff:
     const mark: RowMark = { status: r.status, lines: [rowLine(r)].filter((l) => l !== null) };
     const label = r.changes.find((c) => c.field === 'label');
     if (item.type === 'message' && label?.before) {
-      item.label = label.after ? `${label.before}\n${label.after}` : label.before;
+      // A cleared label keeps an empty line for the message's number.
+      const now = label.after ?? (item.number ? '' : null);
+      item.label = now === null ? label.before : `${label.before}\n${now}`;
       mark.oldLines = lineCount(label.before);
     }
     if (item.type === 'group' && r.sections) {
       const groupOf = (i: SeqItem | undefined) => (i?.type === 'group' ? i : undefined);
       const bg = groupOf(x), ag = groupOf(y);
+      mark.sections = r.sections.map((s, k) => (k ? { status: s.status, lines: [sectionLine(s)].filter((l) => l !== null) } : mark));
       item.sections = r.sections.map((s) => {
         const bs = s.before === null ? undefined : bg?.sections[s.before];
         const as = s.after === null ? undefined : ag?.sections[s.after];

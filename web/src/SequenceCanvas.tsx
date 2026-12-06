@@ -77,8 +77,9 @@ export interface DraftHandlers {
 }
 
 interface Props {
-  /** The view's commands, for the app's actions. */
-  ref: Ref<{ fit(): void }>;
+  /** The view's commands, for the app's actions; `cancel` ends a gesture under way (a message
+   *  being drawn) without writing anything. */
+  ref: Ref<{ fit(): void; cancel(): void }>;
   layout: SeqLayout;
   /** What is selected: an item of the body (by key) or a participant (by id). */
   pickedItem: string | null;
@@ -229,7 +230,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   }, [zoom, pin]);
   // The first view: all the participants, unless that takes them below a readable size.
   useLayoutEffect(() => fit(0.5), []);
-  useImperativeHandle(ref, () => ({ fit }));
+  useImperativeHandle(ref, () => ({ fit, cancel: () => cancel.current?.() }));
 
   // The wheel scrolls. With Ctrl or ⌘ it zooms about the pointer, in xyflow's steps, and so does a
   // pinch: a wheel event with Ctrl, or WebKit's gesture events (the desktop app on macOS).

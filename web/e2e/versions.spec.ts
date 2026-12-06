@@ -24,8 +24,9 @@ const SEQ_EDITED = CHECKOUT
 const timeline = (page: Page) => page.getByRole('toolbar', { name: 'Timeline' });
 /** A stop of the timeline, by tag: its name is the tag, then the label and the summary. */
 const stop = (page: Page, tag: string) => timeline(page).getByRole('button', { name: new RegExp(`^${tag}(:|,|$)`) });
-/** What the compare line says is compared. */
-const compared = (page: Page) => page.getByRole('group', { name: 'Comparison' }).locator('.compare-what');
+const compareLine = (page: Page) => page.getByRole('group', { name: 'Comparison' });
+/** What the compare line says is compared, and what that changed (a button when there is a list). */
+const compared = (page: Page) => compareLine(page).locator('.compare-what, .changes-summary, .changes-toggle');
 const comparison = (page: Page) => page.locator('.compare-canvas');
 /** Releases the text as it is, with the suggested tag, from the versions panel. */
 async function release(page: Page) {
@@ -85,7 +86,7 @@ test('release, see what each version and the current text changed, compare one o
   await panel(page).getByRole('button', { name: 'Compare v2 on canvas' }).click();
   await expect(panel(page)).toHaveCount(0);
   await expect(stop(page, 'v2')).toHaveAttribute('aria-pressed', 'true');
-  await expect(compared(page)).toHaveText('v1 → v2 · 1 added, 1 changed');
+  await expect(compared(page)).toHaveText(['v1 → v2', '1 added, 1 changed']);
   await expect(comparison(page).locator('[data-element="Lighthouse"]')).toBeVisible();
   await page.getByRole('button', { name: 'Changes are listed in Versions' }).click();
   await expect(panel(page)).toBeVisible();
@@ -243,28 +244,37 @@ test('a sequence diagram has versions too, with what each changed; the palette r
   await expect(await changes(version(page, 'v2'))).toHaveText(lines);
 });
 
-test('compare a sequence diagram on the canvas: hover previews, a click pins, Shift-click compares a range, with changes marked in place; Clean, and Restore with its undo', async ({ page }) => {
+test('compare a sequence diagram on the canvas: it opens on the latest change, hover previews, a click pins, Shift-click compares a range, every change marked in place and in view, the list of changes, Clean, versions released meanwhile, Restore with its undo', async ({ page }) => {
   await openSample(page, CHECKOUT);
   await release(page);
   await setText(page, SEQ_EDITED);
   await release(page);
-  const now = SEQ_EDITED.replace('@enduml', 'participant Bank\nCheckout -> Bank : charge\n@enduml');
+  const now = SEQ_EDITED
+    .replace('else payment declined', 'else payment refused')
+    .replace('@enduml', 'participant Bank\nCheckout -> Bank : charge\n@enduml');
   await setText(page, now);
 
-  // The timeline replaces the dock: the versions oldest first, then the current text.
+  // The timeline replaces the dock: the versions oldest first, then the current text, which is
+  // pinned: it differs from the newest version.
   await page.getByRole('button', { name: 'Compare' }).click();
   await expect(page.getByRole('toolbar', { name: 'Create' })).toHaveCount(0);
   await expect(timeline(page).getByRole('button')).toHaveText(['v1', 'v2', 'Current']);
   await expect(stop(page, 'v2')).toHaveAccessibleName('v2: 1 added, 1 changed, 1 removed');
-  await expect(stop(page, 'Current')).toHaveAccessibleName('Current: 2 added');
+  await expect(stop(page, 'Current')).toHaveAccessibleName('Current: 2 added, 1 changed');
+  await expect(stop(page, 'Current')).toHaveAttribute('aria-pressed', 'true');
+  await expect(compared(page)).toHaveText(['v2 → Current', '2 added, 1 changed']);
+  await expect(page.getByText('Comparing v2 → Current · 2 added, 1 changed')).toBeAttached();
+  // An `else` line whose label changed is marked.
+  await expect(comparison(page).locator('[data-section-change="changed"]')).toBeVisible();
 
-  // Hovering a stop previews what it changed; leaving the bar shows the canvas again.
+  // Hovering a stop previews what it changed; leaving the bar shows the pinned pair again.
   await stop(page, 'v2').hover();
-  await expect(compared(page)).toHaveText('v1 → v2 · 1 added, 1 changed, 1 removed');
-  await expect(page.locator('.timeline-tip')).toContainText('1 added, 1 changed, 1 removed');
-  await expect(comparison(page)).toBeVisible();
+  await expect(compareLine(page).getByText('Preview')).toBeVisible();
+  await expect(compared(page)).toHaveText(['v1 → v2', '1 added, 1 changed, 1 removed']);
+  await expect(page.locator('.timeline-tip')).toContainText('v2');
   await page.mouse.move(400, 300);
-  await expect(comparison(page)).toHaveCount(0);
+  await expect(compareLine(page).getByText('Preview')).toHaveCount(0);
+  await expect(compared(page)).toHaveText(['v2 → Current', '2 added, 1 changed']);
 
   // A click pins it. Added, removed (in its place) and changed rows are marked; unchanged rows too.
   await stop(page, 'v2').click();
@@ -288,6 +298,9 @@ test('compare a sequence diagram on the canvas: hover previews, a click pins, Sh
   const changed = (await row('changed').boundingBox())!;
   await page.mouse.move(changed.x + changed.width / 2, changed.y + changed.height / 2);
   await expect(comparison(page).getByRole('list', { name: 'What changed' })).toHaveText('~Changed message Shop --> Customer : Thanks (label Thank you → Thanks)');
+  // The summary lists every change.
+  await compareLine(page).getByRole('button', { name: '1 added, 1 changed, 1 removed' }).click();
+  await expect(compareLine(page).getByRole('list', { name: 'Changes' }).getByRole('listitem')).toHaveCount(3);
 
   // Clean draws the after side without marks.
   await page.getByRole('radio', { name: 'Clean' }).click();
@@ -296,19 +309,33 @@ test('compare a sequence diagram on the canvas: hover previews, a click pins, Sh
   await page.getByRole('radio', { name: 'Changes' }).click();
   await expect(row('removed')).toHaveCount(1);
 
-  // The first version alone marks nothing; Shift-click compares the range from it.
+  // The first version alone marks nothing; Shift-click compares the range from it, fitted so that
+  // every participant is in view, the one added included.
   await stop(page, 'v1').click();
-  await expect(compared(page)).toHaveText('v1 · First version');
+  await expect(compared(page)).toHaveText(['v1', 'First version']);
   await expect(comparison(page).locator('[data-change]')).toHaveCount(0);
   await stop(page, 'Current').click({ modifiers: ['Shift'] });
   await page.mouse.move(400, 300);
-  await expect(compared(page)).toHaveText('v1 → Current · 3 added, 1 changed, 1 removed');
-  await expect(comparison(page).locator('[data-participant="Bank"][data-change="added"]')).toBeVisible();
+  await expect(compared(page)).toHaveText(['v1 → Current', '3 added, 2 changed, 1 removed']);
+  await expect(comparison(page).locator('[data-participant="Bank"][data-change="added"]')).toBeInViewport({ ratio: 1 });
+  const view = (await comparison(page).boundingBox())!;
+  for (const head of await comparison(page).locator('[data-participant]').all()) {
+    const b = (await head.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(view.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(view.x + view.width);
+  }
   for (const tag of ['v1', 'v2', 'Current']) await expect(stop(page, tag)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: /^Restore/ })).toHaveCount(0);
 
+  // A version released from the panel meanwhile joins the timeline; the panel's Compare pins one.
+  await page.getByRole('button', { name: 'Versions' }).click();
+  await panel(page).getByRole('button', { name: 'Release' }).click();
+  await expect(tags(page)).toHaveText(['v3', 'v2', 'v1']);
+  await panel(page).getByRole('button', { name: 'Compare v2 on canvas' }).click();
+  await expect(timeline(page).getByRole('button')).toHaveText(['v1', 'v2', 'v3', 'Current']);
+  await expect(compared(page)).toHaveText(['v1 → v2', '1 added, 1 changed, 1 removed']);
+
   // Restore brings back the after side as one undoable edit and leaves compare mode.
-  await stop(page, 'v2').click();
   await page.getByRole('button', { name: 'Restore v2' }).click();
   await expect(timeline(page)).toHaveCount(0);
   await expect(page.getByRole('status')).toHaveText('Restored v2. Undo brings back the text from before.');
@@ -317,7 +344,7 @@ test('compare a sequence diagram on the canvas: hover previews, a click pins, Sh
   await expect.poll(() => source(page)).toBe(now);
 });
 
-test('compare mode from the keyboard: arrows preview, Enter pins, Shift extends, the canvas and source stay read only, Escape leaves all as it was', async ({ page }) => {
+test('compare mode from the keyboard: arrows pin, Shift extends, the canvas and source stay read only, Escape leaves all as it was and the keyboard on Compare', async ({ page }) => {
   await openSample(page, CHECKOUT);
   await release(page);
   await setText(page, SEQ_EDITED);
@@ -328,21 +355,19 @@ test('compare mode from the keyboard: arrows preview, Enter pins, Shift extends,
   await page.keyboard.press('Enter');
 
   await expect(stop(page, 'Current')).toBeFocused();
-  await expect(compared(page)).toHaveText(/^Hover a version/);
+  await expect(compared(page)).toHaveText(['v2 → Current', '1 added, 1 changed, 1 removed']);
   await page.keyboard.press('ArrowLeft');
   await expect(stop(page, 'v2')).toBeFocused();
-  await expect(compared(page)).toHaveText('v1 → v2 · 1 added, 1 changed, 1 removed');
+  await expect(stop(page, 'v2')).toHaveAttribute('aria-pressed', 'true');
+  await expect(compared(page)).toHaveText(['v1 → v2', '1 added, 1 changed, 1 removed']);
   await page.keyboard.press('Home');
-  await expect(compared(page)).toHaveText('v1 · First version');
+  await expect(compared(page)).toHaveText(['v1', 'First version']);
   await page.keyboard.press('End');
-  await expect(compared(page)).toHaveText('v2 → Current · 1 added, 1 changed, 1 removed');
-  await page.keyboard.press('Enter');
-  await expect(stop(page, 'Current')).toHaveAttribute('aria-pressed', 'true');
   await expect(stop(page, 'v1')).toHaveAttribute('aria-pressed', 'false');
   await page.keyboard.press('Shift+ArrowLeft');
   await page.keyboard.press('Shift+ArrowLeft');
   await expect(stop(page, 'v1')).toBeFocused();
-  await expect(compared(page)).toHaveText('v1 → Current · No changes');
+  await expect(compared(page)).toHaveText(['v1 → Current', 'No changes']);
   await expect(stop(page, 'v1')).toHaveAttribute('aria-pressed', 'true');
 
   // Nothing edits the diagram meanwhile: not the canvas's keys, the source, nor undo.
@@ -352,12 +377,14 @@ test('compare mode from the keyboard: arrows preview, Enter pins, Shift extends,
   await page.keyboard.type('x');
   await page.keyboard.press('ControlOrMeta+z');
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  await expect(page.getByText('The current text, read only while comparing versions')).toBeVisible();
   expect(await source(page)).toBe(CHECKOUT);
   expect(await page.evaluate(() => window.__umlaut.sequence()!.participants.length)).toBe(participants);
 
   // Escape leaves compare mode: the dock is back, the text and its history as they were.
   await page.keyboard.press('Escape');
   await expect(timeline(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Compare' })).toBeFocused();
   await expect(page.getByRole('toolbar', { name: 'Create' })).toBeVisible();
   expect(await source(page)).toBe(CHECKOUT);
   await page.getByRole('button', { name: 'Undo' }).click();

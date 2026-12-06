@@ -240,7 +240,7 @@ function useChanges(load: (() => Promise<Diff | null>) | undefined, key: string)
 }
 
 /** A diff's summary; a button that shows its list of changes when there are any. */
-function Changes({ diff: d }: { diff: Diff | null | undefined }) {
+export function Changes({ diff: d }: { diff: Diff | null | undefined }) {
   const [open, setOpen] = useState(false);
   const id = useId();
   if (d === undefined) return <p className="changes-summary" aria-hidden="true">&nbsp;</p>;

@@ -1,6 +1,6 @@
 // The words for a diff (core.ts `diff`): a short summary, and one line per change. Every place that
 // shows what changed between two versions says it with these.
-import type { Diff, DiffEntry, DiffSummary, ElementKind, FieldChange, ParticipantDiff, RowDiff, SeqItem } from './model';
+import type { Diff, DiffEntry, DiffSummary, ElementKind, FieldChange, ParticipantDiff, RowDiff, SectionDiff, SeqItem } from './model';
 
 export type Glyph = '+' | '−' | '~';
 
@@ -81,13 +81,19 @@ function rowLines(rows: RowDiff[], out: ChangeLine[]) {
     const own = rowLine(r);
     if (own) out.push(own);
     r.sections?.forEach((s, k) => {
-      if (k > 0 && s.status !== 'unchanged' && s.status !== r.status) {
-        out.push(line(s, `branch ${s.text}`, s.changes));
+      if (k > 0 && s.status !== r.status) {
+        const own = sectionLine(s);
+        if (own) out.push(own);
       }
       rowLines(s.rows, out);
     });
   }
 }
+
+/** What changed about a group's section (its `else` line, not the rows in it); null when it is
+ *  unchanged. */
+export const sectionLine = (s: SectionDiff): ChangeLine | null =>
+  s.status === 'unchanged' ? null : line(s, `branch ${s.text}`, s.changes);
 
 /** What a row's text starts with: a group's, a note's and a ref's already say what they are. */
 const ROW_NAME: Record<SeqItem['type'], string> = {

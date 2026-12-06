@@ -42,14 +42,17 @@ interface Props {
   marks?: SeqMarks | null;
 }
 
-/** A change's colour token, and the glyph that says it without colour. */
-const CHANGE: Partial<Record<DiffStatus, { color: string; soft: string; glyph: string }>> = {
-  added: { color: 'added-text', soft: 'added-soft', glyph: '+' },
-  removed: { color: 'danger-text', soft: 'danger-soft', glyph: '−' },
-  changed: { color: 'warning-text', soft: 'warning-soft', glyph: '~' },
+/** A change's colour tokens (its text and marks, the band behind its row) and the glyph that says
+ *  it without colour. */
+const CHANGE: Partial<Record<DiffStatus, { color: string; band: string; glyph: string }>> = {
+  added: { color: 'added-text', band: 'added-band', glyph: '+' },
+  removed: { color: 'danger-text', band: 'removed-band', glyph: '−' },
+  changed: { color: 'warning-text', band: 'changed-band', glyph: '~' },
 };
-/** How far left of the drawing the glyphs of changed rows are. */
-export const GUTTER = 16;
+/** How far left of the drawing the glyphs of changed rows are (their centre). */
+export const GUTTER = 14;
+/** A changed row's band: the bar at its left edge. */
+const BAND_BAR = 3;
 
 /** A colour as PlantUML writes it (`#red`, `#FF8800`), for SVG; null when it is not a plain one. */
 function cssColor(c: string | null): string | null {
@@ -83,11 +86,23 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   const sans = sansFont(t);
   const changeOf = (status: DiffStatus | undefined) => (status ? CHANGE[status] : undefined);
   const participantStatus = (id: string) => marks?.participants.get(id)?.status;
-  /** A glyph in a soft badge, centred on (x, y). */
-  const glyph = (c: NonNullable<ReturnType<typeof changeOf>>, x: number, y: number) => (
+  /** What does not change on a comparison's drawing is dimmed, by the theme's amount. */
+  const dim = { style: { opacity: t('compare-dim') } };
+  type Change = NonNullable<ReturnType<typeof changeOf>>;
+  /** A glyph in a badge centred on (x, y); a row's is in the gutter, centred on its band. */
+  const glyph = (c: Change, x: number, y: number) => (
     <g className="seq-glyph">
-      <rect x={x - 7.5} y={y - 7.5} width={15} height={15} rx={4} {...fill(t(c.soft))} {...stroke(t(c.color), 0.5)} />
-      <text x={x} y={baseline(y, 12)} textAnchor="middle" {...sans(12, 700)} fill={t(c.color)}>{c.glyph}</text>
+      <rect x={x - 9} y={y - 9} width={18} height={18} rx={5} {...fill(t('bg-canvas'))} />
+      <rect x={x - 9} y={y - 9} width={18} height={18} rx={5} {...fill(t(c.band))} {...stroke(t(c.color), 0.6)} />
+      <text x={x} y={baseline(y, 13)} textAnchor="middle" {...sans(13, 700)} fill={t(c.color)}>{c.glyph}</text>
+    </g>
+  );
+  const rowGlyph = (c: Change, y: number, h: number) => glyph(c, x0 - GUTTER, y + h / 2);
+  /** A band across the drawing behind a changed row, from `y` down `h`, with a bar at its left. */
+  const changeBandAt = (key: string, c: Change, y: number, h: number) => (
+    <g key={key}>
+      <rect x={x0} y={y} width={width} height={h} {...fill(t(c.band))} />
+      <rect x={x0} y={y} width={BAND_BAR} height={h} {...fill(t(c.color))} />
     </g>
   );
   /** Text drawn over lifelines keeps a rim in the canvas colour, so the lines do not cross it. */
@@ -219,6 +234,8 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     /** A changed label's old lines come first: muted and struck through, as a removed label. */
     const old = mark?.oldLines ?? 0;
     const struck = (i: number) => removed || i < old;
+    // A removed label stands a little clear of its struck-through arrow.
+    const lift = removed ? 2 : 0;
     const circle = (x: number, cy: number) => <circle cx={x} cy={cy} r={3.5} {...fill(t('bg-canvas'))} stroke={color} strokeWidth={1.25} />;
     // A circle sits at the lifeline; the head then points at the circle.
     const inset = (on: boolean) => (on ? 7.5 : 0);
@@ -253,11 +270,12 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
       <g key={r.key} data-message={r.key} className={r.key === fresh ? 'seq-fresh' : undefined}>
         {shapes}
         {r.label.lines.length > 0 && r.key !== labeling && (
-          <text textAnchor={r.label.anchor} {...sans(12)} fill={t('text-primary')} {...rim} style={{ whiteSpace: 'pre' }}>
+          // A changed row's band shows through its label: no rim there.
+          <text textAnchor={r.label.anchor} {...sans(12)} fill={t(removed ? 'danger-text' : 'text-primary')} {...(change ? {} : rim)} style={{ whiteSpace: 'pre' }}>
             {r.label.lines.map((l, i) => (
               <tspan
-                key={i} x={r.label.x} y={baseline(r.label.y + i * LINE, 12)} data-old={i < old || undefined}
-                fill={i < old ? t('text-tertiary') : undefined} textDecoration={struck(i) ? 'line-through' : undefined}
+                key={i} x={r.label.x} y={baseline(r.label.y + i * LINE - lift, 12)} data-old={i < old || undefined}
+                fill={i < old ? t('text-secondary') : undefined} textDecoration={struck(i) ? 'line-through' : undefined}
               >
                 {i === old && r.label.number && <tspan fontWeight={600} fill={t('text-secondary')}>{r.label.number}{l ? ' ' : ''}</tspan>}
                 {l}
@@ -273,32 +291,36 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   /** A frame's box and the lines between its sections: under the lifelines. */
   const frame = (r: GroupRow) => {
     const f = r.frame;
-    const status = marks?.rows.get(r.key)?.status;
-    const change = changeOf(status);
+    const mark = marks?.rows.get(r.key);
+    const change = changeOf(mark?.status);
     return (
-      <g key={r.key} data-group={r.key}>
+      <g key={r.key} data-group={r.key} {...(mark && !change && dim)}>
         <rect
           x={f.x + 0.5} y={f.y + 0.5} width={f.width - 1} height={f.height - 1} rx={8}
           {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(change ? change.color : picked(r.key) ? 'accent' : 'package-border'))}
-          strokeDasharray={status === 'removed' ? DASH : undefined}
+          strokeDasharray={mark?.status === 'removed' ? DASH : undefined}
         />
-        {r.sections.map((s, i) => (
-          <line key={i} x1={f.x + 1} x2={f.x + f.width - 1} y1={s.y + 0.5} y2={s.y + 0.5} {...stroke(t('package-border'))} strokeDasharray={DASH} />
-        ))}
+        {r.sections.map((s, i) => {
+          const section = changeOf(mark?.sections?.[i + 1]?.status);
+          return <line key={i} x1={f.x + 1} x2={f.x + f.width - 1} y1={s.y + 0.5} y2={s.y + 0.5} {...stroke(t(section ? section.color : 'package-border'))} strokeDasharray={DASH} />;
+        })}
       </g>
     );
   };
   /** A frame's tab and labels: over the lifelines and bars they cross. */
   const frameLabels = (r: GroupRow) => {
     const f = r.frame;
-    const label = (text: string, x: number, y: number) => (
-      <text x={x} y={baseline(y, 11)} {...sans(11)} fill={t('text-secondary')} {...rim}>[{text}]</text>
-    );
+    const mark = marks?.rows.get(r.key);
+    /** A label of the frame's head line (section 0) or of an `else` line, in its change's colour. */
+    const label = (text: string, x: number, y: number, section: number) => {
+      const change = changeOf(mark?.sections?.[section]?.status);
+      return <text x={x} y={baseline(y, 11)} {...sans(11)} fill={t(change ? change.color : 'text-secondary')} {...(change ? {} : rim)}>[{text}]</text>;
+    };
     return (
       <g key={r.key}>
         {tab(r.tab, f.x + 6, f.y + GROUP.head / 2)}
-        {r.label && label(r.label, f.x + 6 + textWidth(r.tab, SEQ_FONTS.tab) + 22, f.y + GROUP.head / 2)}
-        {r.sections.map((s, i) => s.label && <g key={i}>{label(s.label, f.x + 12, s.y + GROUP.section / 2 + 1)}</g>)}
+        {r.label && label(r.label, f.x + 6 + textWidth(r.tab, SEQ_FONTS.tab) + 22, f.y + GROUP.head / 2, 0)}
+        {r.sections.map((s, i) => s.label && <g key={i}>{label(s.label, f.x + 12, s.y + GROUP.section / 2 + 1, i + 1)}</g>)}
       </g>
     );
   };
@@ -374,15 +396,30 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     if (!mark) return row(r);
     const change = changeOf(mark.status);
     return (
-      <g key={r.key} data-change={mark.status} opacity={change ? undefined : 0.5}>
+      <g key={r.key} data-change={mark.status} {...(!change && dim)}>
         {row(r)}
-        {change && glyph(change, x0 - GUTTER, r.type === 'message' ? r.lineY : r.y + r.height / 2)}
+        {change && rowGlyph(change, r.y, r.height)}
+        {r.type === 'group' && r.sections.map((s, i) => {
+          const section = mark.sections?.[i + 1];
+          const c = changeOf(section?.status);
+          return c && <g key={i} data-section-change={section!.status}>{rowGlyph(c, s.y, GROUP.section)}</g>;
+        })}
       </g>
     );
   };
+  /** The bands behind a changed row, and behind a group's changed `else` lines. */
   const changeBand = (r: SeqRow) => {
-    const change = changeOf(marks?.rows.get(r.key)?.status);
-    return change && <rect key={r.key} x={x0} y={r.y} width={width} height={r.height} rx={4} {...fill(t(change.soft))} />;
+    const mark = marks?.rows.get(r.key);
+    const change = changeOf(mark?.status);
+    return (
+      <g key={r.key}>
+        {change && changeBandAt('row', change, r.y, r.height)}
+        {r.type === 'group' && r.sections.map((s, i) => {
+          const c = changeOf(mark?.sections?.[i + 1]?.status);
+          return c && changeBandAt(String(i), c, s.y, GROUP.section);
+        })}
+      </g>
+    );
   };
 
   const frames = layout.rows.filter((r): r is GroupRow => r.type === 'group');
@@ -399,7 +436,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
             {frames.filter((r) => !isLifted(r)).map(frame)}
             {layout.columns.map(lifeline)}
             {layout.bars.map((b, i) => (
-              <rect key={i} data-bar x={b.x + 0.5} y={b.y1} width={BAR - 1} height={b.y2 - b.y1} rx={2} {...fill(cssColor(b.color) ?? t('surface-node'))} {...stroke(t('border-strong'))} />
+              <rect key={i} {...(marks && dim)} data-bar x={b.x + 0.5} y={b.y1} width={BAR - 1} height={b.y2 - b.y1} rx={2} {...fill(cssColor(b.color) ?? t('surface-node'))} {...stroke(t('border-strong'))} />
             ))}
             {layout.rows.filter((r) => !isLifted(r)).map(marked)}
             {lifted && (

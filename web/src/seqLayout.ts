@@ -167,7 +167,8 @@ function fit(text: string, font: string, max: number): string {
 function messageLabel(m: Message) {
   const lines = m.label ? textLines(m.label) : m.number ? [''] : [];
   const number = m.number ? textWidth(m.number, SEQ_FONTS.number) + (lines[0] ? 5 : 0) : 0;
-  const width = Math.max(0, ...lines.map((l, i) => textWidth(l, SEQ_FONTS.text) + (i ? 0 : number)));
+  // The number may go on any line (a comparison puts it on the new label, under the old one).
+  const width = Math.max(0, ...lines.map((l) => textWidth(l, SEQ_FONTS.text))) + number;
   return { lines, width };
 }
 
