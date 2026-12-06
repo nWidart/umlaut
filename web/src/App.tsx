@@ -263,7 +263,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** The text `model` was parsed from, which its ranges point into. */
   const modelText = useRef('');
   const parse = useCallback((text: string) => {
-    const read = core.parse(text);
+    // A text that decides no type keeps the one shown: emptied, a sequence diagram stays on its
+    // canvas. Nothing in the file says so; it lasts while the document is open.
+    const read = core.parse(text, seqRef.current ? 'sequence' : 'class');
     const sequence = read.diagram === 'sequence' ? read : null;
     const m: ClassModel = sequence ? { diagram: 'class', elements: [], packages: [], relations: [], diagnostics: sequence.diagnostics } : read as ClassModel;
     relationIds.assign(m.relations, text);
@@ -1625,7 +1627,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const diagLines = useMemo(() => (model?.diagnostics ?? []).map((d) => lineOf(modelText.current, d.range.start)), [model]);
   const errors = diagnostics.filter((d) => d.severity === 'error').length;
   // A broken document shows its diagnostics instead: the canvas is not truly empty then.
-  const blank = !!model && !seq && !parseError && errors === 0 && model.elements.length === 0 && model.packages.length === 0;
+  const blank = !!model && !parseError && errors === 0
+    && (seq ? seq.participants.length === 0 && seq.items.length === 0 : model.elements.length === 0 && model.packages.length === 0);
   const more = `right-click or ${hintOf('palette.open')} for more`;
   // Shown only while something is going on: a drag, a connection or a selection beyond one element.
   // With the keyboard on a relation reached with L: how to go on, and back.

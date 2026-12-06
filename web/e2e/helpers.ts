@@ -224,6 +224,9 @@ export function emptyCanvas(page: Page) {
   });
 }
 
+/** The prompt on an empty diagram, which holds its first buttons. */
+export const starters = (page: Page) => page.getByRole('region', { name: 'Start your diagram' });
+
 /** The dock under the canvas, and its button named `name`. */
 export const dock = (page: Page) => page.getByRole('toolbar', { name: 'Create' });
 export const dockButton = (page: Page, name: string) => dock(page).getByRole('button', { name, exact: true });

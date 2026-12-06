@@ -6,7 +6,7 @@ use umlaut_core::sequence::{
     self, End, GroupKind, Item, LifecycleOp, Message, NoteShape, ParticipantKind, Placement,
     SeqHead, SequenceModel, Side,
 };
-use umlaut_core::{Diagram, DiagramKind, detect, read};
+use umlaut_core::{Diagram, DiagramKind, detect, read, read_as};
 
 const CHECKOUT: &str = include_str!("../../../fixtures/sequence/checkout.puml");
 const ARROWS: &str = include_str!("../../../fixtures/sequence/arrows.puml");
@@ -116,6 +116,9 @@ fn the_text_decides_the_diagram_type() {
         assert_eq!(detect(src), kind, "`{src}`");
         let sequence = matches!(read(src), Diagram::Sequence(_));
         assert_eq!(sequence, kind == Some(Sequence), "`{src}` read");
+        // Only a text that does not decide is read as the type the caller falls back to.
+        let sequence = matches!(read_as(src, Sequence), Diagram::Sequence(_));
+        assert_eq!(sequence, kind != Some(Class), "`{src}` read as sequence");
     }
 }
 

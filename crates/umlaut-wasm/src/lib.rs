@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use umlaut_core::model::Utf16Map;
-use umlaut_core::{ElementKind, RelationKind, TextEdit};
+use umlaut_core::{DiagramKind, ElementKind, RelationKind, TextEdit};
 use wasm_bindgen::prelude::*;
 
 fn to_json<T: serde::Serialize>(value: &T) -> String {
@@ -35,10 +35,17 @@ fn edits(
     Ok(edits_json(src, result?))
 }
 
-/// The model of `src`, tagged with its diagram type (`diagram`: `class` or `sequence`).
+/// The model of `src`, tagged with its diagram type (`diagram`: `class` or `sequence`). A text
+/// that does not decide its type is read as a class diagram, or as a sequence diagram when
+/// `undecided_is_sequence`.
 #[wasm_bindgen]
-pub fn parse(src: &str) -> String {
-    to_json(&umlaut_core::read(src).into_utf16(src))
+pub fn parse(src: &str, undecided_is_sequence: bool) -> String {
+    let undecided = if undecided_is_sequence {
+        DiagramKind::Sequence
+    } else {
+        DiagramKind::Class
+    };
+    to_json(&umlaut_core::read_as(src, undecided).into_utf16(src))
 }
 
 /// The diagram type `src` asks for: JSON `"class"` or `"sequence"`, `null` when its text does not

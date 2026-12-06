@@ -1,9 +1,8 @@
 import type { Page } from '@playwright/test';
-import { expect, expectSource, header, inspector, nameNew, node, openSample, test } from './helpers';
+import { expect, expectSource, header, inspector, nameNew, node, openSample, starters as overlay, test } from './helpers';
 
 const EMPTY = '@startuml\n@enduml\n';
 
-const overlay = (page: Page) => page.getByRole('region', { name: 'Start your diagram' });
 const button = (page: Page, name: string) => overlay(page).getByRole('button', { name, exact: true });
 
 /** Opens the app and replaces the sample with `source`, waiting until the sample is gone. */

@@ -1,7 +1,7 @@
 // Sequence diagrams (src/SequenceCanvas.tsx over src/seqLayout.ts): a text that is one is drawn on
 // its own canvas, in step with the source pane; its participants are edited there.
 import type { Page } from '@playwright/test';
-import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, inspector, menu, nameField, nameNew, node, openSample, source, test } from './helpers';
+import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, inspector, menu, nameField, nameNew, node, openSample, source, starters, test } from './helpers';
 
 const canvas = (page: Page) => page.locator('.seq-canvas');
 
@@ -180,7 +180,7 @@ test('the selection goes both ways between the sequence canvas and the source, f
   await expect(selectedRows(page)).toHaveCount(0);
 });
 
-test('the text decides the canvas: messages alone make a sequence diagram, a class makes a class diagram, and a line that is not understood is a row with a warning', async ({ page }) => {
+test('the text decides the canvas: messages alone make a sequence diagram, a class makes a class diagram, and a line that is not understood is a row with a warning; a text that decides no type keeps the canvas of the last one, through undo and redo, which offers its first participant or class', async ({ page }) => {
   await openSequence(page, '@startuml\nAlice --> Bob : hello\n@enduml\n');
   await expect(page.locator('[data-participant] text')).toHaveText(['Alice', 'Bob']);
 
@@ -198,6 +198,33 @@ test('the text decides the canvas: messages alone make a sequence diagram, a cla
   await undo(page);
   await expect(canvas(page)).toBeVisible();
   await expect(page.locator('.react-flow')).toHaveCount(0);
+
+  // Its last participant deleted, the text decides nothing: the diagram stays a sequence diagram.
+  const starter = (name: string) => starters(page).getByRole('button', { name, exact: true });
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nparticipant Alice\n@enduml\n'));
+  await head(page, 'Alice').click();
+  await page.keyboard.press('Backspace');
+  await expect(starter('Participant')).toBeVisible();
+  await expect(starter('Actor')).toBeVisible();
+  expect(await page.evaluate(() => window.__umlaut.detect(window.__umlaut.getText()))).toBeNull();
+  await expect(canvas(page)).toBeVisible();
+  await expect(heads(page)).toHaveCount(0);
+  await expect(dockButton(page, 'Participant')).toBeVisible();
+  await undo(page);
+  await expect(heads(page)).toHaveText(['Alice']);
+  await expect(starter('Participant')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await starter('Participant').click();
+  await nameNew(page, 'Bob');
+  await expect(heads(page)).toHaveText(['Bob']);
+
+  // A class declaration switches to the class canvas, where the emptied diagram then stays.
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass Order\n@enduml\n'));
+  await expect(node(page, 'Order')).toBeVisible();
+  await expect(canvas(page)).toHaveCount(0);
+  await page.evaluate(() => window.__umlaut.setText('@startuml\n@enduml\n'));
+  await expect(starter('Class')).toBeVisible();
+  await expect(canvas(page)).toHaveCount(0);
 });
 
 test('a participant is added from the dock, its other kinds, the + after the strip or a key, and named on its box: Tab names it and adds the next, a taken name is refused, and each one is one undo step', async ({ page }) => {
