@@ -86,6 +86,8 @@ export interface AppCommands extends Interaction {
   /** Saves the diagram now, where the host saves on its own (the browser); the desktop app's
    *  File menu saves there. */
   saveNow?(): void;
+  /** Opens the versions panel, with the keyboard at its release form or at its list. */
+  showVersions(release: boolean): void;
   /** Declares a participant of a sequence diagram, last in the order, and opens the name field
    *  on its head. */
   newParticipant(kind: ParticipantKind): void;
@@ -635,6 +637,8 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => !!c.app.saveNow,
     run: (c) => c.app.saveNow!(),
   },
+  { id: 'versions.release', group: 'Versions', label: 'Release version', run: (c) => c.app.showVersions(true) },
+  { id: 'versions.show', group: 'Versions', label: 'Show versions', run: (c) => c.app.showVersions(false) },
   { id: 'palette.open', group: 'View', label: 'Command palette', keys: ['Mod+K'], whileTyping: true, run: (c) => c.app.openPalette() },
 ];
 

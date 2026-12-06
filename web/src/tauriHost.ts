@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { message, open, save } from '@tauri-apps/plugin-dialog';
 import { patched, taskQueue, type Host, type HostDocument, type HostWorkspace } from './host';
-import { BLANK, EXTENSIONS, extensionOf, type Library, type Listing } from './library';
+import { BLANK, EXTENSIONS, extensionOf, type Library, type Listing, type Version } from './library';
 
 /** A file as the Rust side hands it over (text with LF line endings). */
 interface Loaded {
@@ -199,6 +199,18 @@ export async function createTauriHost(): Promise<Host> {
       return () => { if (workspace === w) workspace = null; };
     },
     textChanged: (t) => setDirty(t !== saved),
+    // The versions of the open file; the Rust side knows which file that is.
+    versions: {
+      list: () => invoke<Version[]>('versions_list'),
+      read: (id) => invoke<string>('versions_read', { id }),
+      // A version is a copy of the saved file: unsaved changes, or a new file, are saved first.
+      release: (details) => run(async () => {
+        if ((dirty || !path) && !(await saveFile(false))) throw 'Save the diagram to release a version of it.';
+        return invoke<Version>('versions_release', { details });
+      }),
+      update: (id, details) => invoke<Version>('versions_update', { id, details }),
+      remove: (id) => invoke('versions_delete', { id }),
+    },
     openDiagram: (p, focus) => serial(() => openDiagram(p, focus)),
     showLibrary: () => serial(showLibrary),
     // Errors go back to the caller, which shows them by the name, not in a dialog.

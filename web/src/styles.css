@@ -1105,3 +1105,35 @@ dialog.lib-dialog::backdrop { background: var(--backdrop); }
   .seq-row { transition: fill 0.1s; }
   .seq-add circle, .seq-add path { transition: fill 0.1s, stroke 0.1s; }
 }
+
+/* The versions panel: a release form above the versions, newest first. Its fields are the library
+   dialogs' (lib-dialog). */
+dialog.versions-dialog { width: min(560px, calc(100vw - 32px)); display: flex; flex-direction: column; overflow: hidden; }
+dialog.versions-dialog:not([open]) { display: none; }
+.versions-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 0 20px; }
+.versions-head h1 { font-size: 16px; margin: 0; }
+.versions-dialog form { gap: 10px; }
+.versions-dialog .versions-release { border-bottom: 1px solid var(--border-subtle); padding: 12px 20px 14px; }
+.versions-fields { display: grid; grid-template-columns: 7rem 1fr; gap: 10px; }
+.versions-notes { grid-column: 1 / -1; }
+.versions-dialog textarea { height: auto; min-height: 44px; padding: 6px 8px; resize: vertical; }
+.versions-hint { flex: 1; color: var(--text-secondary); font-size: 12px; }
+.versions-empty { margin: 0; padding: 16px 20px 20px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; }
+.versions-list { list-style: none; margin: 0; padding: 4px 12px 12px; overflow-y: auto; min-height: 0; font-size: 13px; }
+.version { display: flex; gap: 12px; padding: 10px 8px; border-bottom: 1px solid var(--border-subtle); }
+.version:last-child { border-bottom: 0; }
+.version-thumb { flex: none; width: 104px; }
+.version-thumb .thumb { aspect-ratio: 4 / 3; padding: 4px; border: 1px solid var(--border-subtle); border-radius: 6px; font-size: 10px; }
+.version-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.versions-dialog .version-edit { padding: 0; }
+.version-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.version-tag { font-weight: 600; }
+.version-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.version-date { color: var(--text-secondary); font-size: 12px; }
+.version-notes { margin: 0; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
+.version-actions, .version-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.version-confirm > span { flex-basis: 100%; }
+.version :is(.version-actions, .version-confirm) .btn { height: 26px; padding: 0 9px; font: inherit; font-size: 12px; color: var(--text-primary); }
+.version .btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.version .btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
+.versions-dialog .toast { bottom: 16px; }

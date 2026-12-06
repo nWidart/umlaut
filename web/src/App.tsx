@@ -28,7 +28,7 @@ import { BackIcon, Chevron, FocusIcon, KIND_LABELS, PARTICIPANT_LABELS, RedoIcon
 import { NamingContext, type Naming } from './InlineName';
 import { renderPng, renderSvg, type ExportOptions, type Scene } from './exportImage';
 import { InteractionContext, type InlineTarget, type Interaction, type SelectionTarget } from './interaction';
-import { NAME_CHAR, displayName } from './library';
+import { NAME_CHAR, displayName, type Version } from './library';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
 import type { ClassModel, Element, ElementKind, Package, ParticipantKind, Range, RelationKind, SequenceModel, TextEdit } from './model';
@@ -41,6 +41,7 @@ import { SequenceCanvas, type SequenceHandlers } from './SequenceCanvas';
 import { itemAt, layoutSequence } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast } from './toast';
+import { VersionsPanel } from './VersionsPanel';
 import { useRoutes } from './useRoutes';
 import { RelationIds, SequenceIds, type RelationRef } from './anchors';
 import { diffEdit, errorMessage, mapThrough, reason, sequence, withId, type Step } from './textEdits';
@@ -202,6 +203,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const [menu, setMenu] = useState<MenuState | null>(null);
   /** The open command palette; with `connectFrom`, the picker of what to connect it to. */
   const [palette, setPalette] = useState<{ connectFrom?: string; opening: number } | null>(null);
+  /** The versions panel, opened at its release form or at its list. */
+  const [versionsShown, setVersionsShown] = useState<{ release: boolean } | null>(null);
   const openings = useRef(0);
   /** Where a dragged class or package tab would move: the package frame under it, or (`out`) the
    *  parent package or diagram root (null) a class is dragged out to; `refused` says why the move
@@ -1186,10 +1189,21 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     createPackage(spot.pkg, [x + PKG_PAD, y + PKG_PAD + PKG_TAB], []);
   }, [createPackage, freeSpot]);
 
-  useEffect(() => host.connect({
-    getText,
-    replaceText: (text) => editor.current?.applyEdits([[diffEdit(getText(), text)]]),
-  }), [host, getText]);
+  /** Replaces the whole text as one undoable edit. */
+  const replaceText = useCallback((text: string) => editor.current?.applyEdits([[diffEdit(getText(), text)]]), [getText]);
+  useEffect(() => host.connect({ getText, replaceText }), [host, getText, replaceText]);
+
+  const restoreVersion = (v: Version, text: string) => {
+    setVersionsShown(null);
+    if (text === getText()) return showToast(`The diagram is already as in ${v.tag}.`);
+    replaceText(text);
+    showToast(`Restored ${v.tag}. Undo brings back the text from before.`);
+  };
+  /** A new library diagram, at the top level, holding the version's text, opened. */
+  const duplicateVersion = async (v: Version, text: string) => {
+    const name = `${displayName(host.document()?.name ?? 'Untitled')} ${v.tag}`.replace(/[/\\:]/g, '-');
+    host.openDiagram(await host.library.createDiagram('', name, text));
+  };
 
   // Browser-test hook, dev server and e2e build only: read or replace the whole source.
   useEffect(() => {
@@ -1554,6 +1568,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     openPalette: () => { setMenu(null); setPalette({ opening: ++openings.current }); },
     pickConnectTarget: (from) => { setMenu(null); setPalette({ connectFrom: from, opening: ++openings.current }); },
     exportDiagram: (format, scope) => void exportDiagram(format, scope),
+    showVersions: (release) => { setMenu(null); setVersionsShown({ release }); },
     setExportOptions: (change) => setExportOptions((o) => ({ ...o, ...change })),
     saveNow: host.saveNow && (async () => {
       try {
@@ -1697,6 +1712,14 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
         <span className="toolbar-sep" />
         <button className="search-btn" onClick={commands.openPalette} title="All actions"><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
         <span className="spacer" />
+        <button
+          className={versionsShown ? 'on' : ''}
+          aria-haspopup="dialog"
+          title="Release a version of the diagram, or go back to one"
+          onClick={() => commands.showVersions(true)}
+        >
+          Versions
+        </button>
         <button
           className="export-btn"
           aria-haspopup="menu"
@@ -1907,6 +1930,15 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           connectFrom={palette.connectFrom}
           // The close event of a palette that was replaced must not close its successor.
           onClose={() => setPalette((p) => (p === palette ? null : p))}
+        />
+      )}
+      {versionsShown && (
+        <VersionsPanel
+          versions={host.versions}
+          release={versionsShown.release}
+          onRestore={restoreVersion}
+          onDuplicate={duplicateVersion}
+          onClose={() => setVersionsShown(null)}
         />
       )}
       {quick && <QuickCreate request={quick} getText={getText} onCreate={saveDialog} onClose={closeQuick} />}

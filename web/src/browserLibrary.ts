@@ -4,7 +4,7 @@ import verticalFarm from '../../fixtures/demos/vertical-farm.puml?raw';
 import visitor from '../../fixtures/demos/visitor.puml?raw';
 import state from '../../fixtures/demos/state.puml?raw';
 import decorator from '../../fixtures/demos/decorator.puml?raw';
-import { freeName, isInside, pathError, parentOf, type Library, type LibraryEntry, type Listing } from './library';
+import { checkDetails, freeName, isInside, pathError, parentOf, versionId, type Library, type LibraryEntry, type Listing, type Version, type VersionDetails } from './library';
 
 const EXAMPLES_FOLDER = 'Examples';
 
@@ -18,6 +18,20 @@ const EXAMPLES: [string, string][] = [
 
 const ENTRIES = 'entries';
 const META = 'meta';
+/** Versions of the diagrams: their details (VersionRecord) and, apart so that listing them loads
+ *  no text, their snapshots (SnapshotRecord). Both are keyed by [diagram path, version id]. */
+const VERSIONS = 'versions';
+const SNAPSHOTS = 'snapshots';
+
+type VersionRecord = Version & { path: string };
+interface SnapshotRecord {
+  path: string;
+  id: string;
+  text: string;
+}
+
+/** Key ranges of the versions of the diagram `path` and of every diagram under it (a folder). */
+const versionsOf = (path: string) => [IDBKeyRange.bound([path], [path, []]), IDBKeyRange.bound([`${path}/`], [`${path}0`])];
 
 function request<T>(r: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -34,12 +48,25 @@ function done(tx: IDBTransaction): Promise<void> {
 }
 
 function openDb(): Promise<IDBDatabase> {
-  const r = indexedDB.open('umlaut-library', 1);
-  r.onupgradeneeded = () => {
-    r.result.createObjectStore(ENTRIES, { keyPath: 'path' });
-    r.result.createObjectStore(META);
+  const r = indexedDB.open('umlaut-library', 2);
+  r.onupgradeneeded = (e) => {
+    const db = r.result;
+    if (e.oldVersion < 1) {
+      db.createObjectStore(ENTRIES, { keyPath: 'path' });
+      db.createObjectStore(META);
+    }
+    if (e.oldVersion < 2) {
+      db.createObjectStore(VERSIONS, { keyPath: ['path', 'id'] });
+      db.createObjectStore(SNAPSHOTS, { keyPath: ['path', 'id'] });
+    }
   };
   return request(r);
+}
+
+/** The details of the versions of the diagram `path` in `store`, oldest first. */
+async function versionsIn(store: IDBObjectStore, path: string): Promise<Version[]> {
+  const records: VersionRecord[] = await request(store.getAll(versionsOf(path)[0]));
+  return records.map(({ path: _, ...v }) => v).sort((a, b) => a.createdAt - b.createdAt);
 }
 
 export class BrowserLibrary implements Library {
@@ -77,8 +104,70 @@ export class BrowserLibrary implements Library {
   }
 
   async list(): Promise<Listing> {
-    const [entries, starred] = await Promise.all([this.all(), this.starred()]);
-    return { root: null, entries, starred };
+    const [entries, starred, versions] = await Promise.all([
+      this.all(),
+      this.starred(),
+      request<VersionRecord[]>(this.db.transaction(VERSIONS).objectStore(VERSIONS).getAll()),
+    ]);
+    const summaries = new Map<string, { count: number; latest: Version }>();
+    for (const v of versions) {
+      const s = summaries.get(v.path);
+      if (!s) summaries.set(v.path, { count: 1, latest: v });
+      else summaries.set(v.path, { count: s.count + 1, latest: v.createdAt >= s.latest.createdAt ? v : s.latest });
+    }
+    return {
+      root: null,
+      starred,
+      entries: entries.map((e) => {
+        const s = summaries.get(e.path);
+        return s ? { ...e, versions: { count: s.count, latest: s.latest.tag } } : e;
+      }),
+    };
+  }
+
+  /** The versions of the diagram `path`, oldest first. */
+  async versions(path: string): Promise<Version[]> {
+    return versionsIn(this.db.transaction(VERSIONS).objectStore(VERSIONS), path);
+  }
+
+  async readVersion(path: string, id: string): Promise<string> {
+    const s: SnapshotRecord | undefined = await request(this.db.transaction(SNAPSHOTS).objectStore(SNAPSHOTS).get([path, id]));
+    if (!s) throw 'That version no longer exists.';
+    return s.text;
+  }
+
+  /** Releases a version of the diagram `path`: a snapshot of its saved text. */
+  async release(path: string, details: VersionDetails): Promise<Version> {
+    const tx = this.db.transaction([ENTRIES, VERSIONS, SNAPSHOTS], 'readwrite');
+    const versions = tx.objectStore(VERSIONS);
+    const entry: LibraryEntry | undefined = await request(tx.objectStore(ENTRIES).get(path));
+    if (entry?.kind !== 'diagram') throw 'That diagram no longer exists.';
+    const all = await versionsIn(versions, path);
+    const createdAt = Date.now();
+    const version: Version = { ...checkDetails(details, all), id: versionId(all, createdAt), createdAt };
+    versions.put({ ...version, path } satisfies VersionRecord);
+    tx.objectStore(SNAPSHOTS).put({ path, id: version.id, text: entry.text ?? '' } satisfies SnapshotRecord);
+    await done(tx);
+    return version;
+  }
+
+  async updateVersion(path: string, id: string, details: VersionDetails): Promise<Version> {
+    const tx = this.db.transaction(VERSIONS, 'readwrite');
+    const store = tx.objectStore(VERSIONS);
+    const all = await versionsIn(store, path);
+    const old = all.find((v) => v.id === id);
+    if (!old) throw 'That version no longer exists.';
+    const version: Version = { id, createdAt: old.createdAt, ...checkDetails(details, all, id) };
+    store.put({ ...version, path } satisfies VersionRecord);
+    await done(tx);
+    return version;
+  }
+
+  async deleteVersion(path: string, id: string): Promise<void> {
+    const tx = this.db.transaction([VERSIONS, SNAPSHOTS], 'readwrite');
+    tx.objectStore(VERSIONS).delete([path, id]);
+    tx.objectStore(SNAPSHOTS).delete([path, id]);
+    await done(tx);
   }
 
   async read(path: string): Promise<LibraryEntry | undefined> {
@@ -127,9 +216,10 @@ export class BrowserLibrary implements Library {
     return path;
   }
 
-  /** Applies `move` to the path of `path` and everything under it (null deletes), stars included. */
+  /** Applies `move` to the path of `path` and everything under it (null deletes), stars and
+   *  versions included. */
   private async remap(path: string, move: ((p: string) => string) | null, check?: (store: IDBObjectStore) => Promise<void>) {
-    const tx = this.db.transaction([ENTRIES, META], 'readwrite');
+    const tx = this.db.transaction([ENTRIES, META, VERSIONS, SNAPSHOTS], 'readwrite');
     const store = tx.objectStore(ENTRIES);
     const meta = tx.objectStore(META);
     await check?.(store);
@@ -142,6 +232,15 @@ export class BrowserLibrary implements Library {
     }
     const starred: string[] = (await request(meta.get('starred'))) ?? [];
     meta.put(starred.flatMap((s) => (affected({ path: s }) ? (move ? [move(s)] : []) : [s])), 'starred');
+    for (const store of [tx.objectStore(VERSIONS), tx.objectStore(SNAPSHOTS)]) {
+      for (const range of versionsOf(path)) {
+        const records: (VersionRecord | SnapshotRecord)[] = await request(store.getAll(range));
+        for (const r of records) {
+          store.delete([r.path, r.id]);
+          if (move) store.put({ ...r, path: move(r.path) });
+        }
+      }
+    }
     await done(tx);
   }
 
