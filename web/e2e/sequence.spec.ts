@@ -227,7 +227,7 @@ test('the text decides the canvas: messages alone make a sequence diagram, a cla
   await expect(canvas(page)).toHaveCount(0);
 });
 
-test('a participant is added from the dock, its other kinds, the + after the strip or a key, and named on its box: Tab names it and adds the next, a taken name is refused, and each one is one undo step', async ({ page }) => {
+test('a participant is added from the dock, its other kinds, the + after the strip or a key, and named on its box: Tab names it and adds the next, a taken name is refused, and each one is one undo step; the + in a gap of the strip, Alt+Shift with an arrow from a head and its menu insert one there', async ({ page }) => {
   await openSequence(page, TALK);
 
   // The participants that only messages name are declared with it, to keep their places.
@@ -276,6 +276,41 @@ test('a participant is added from the dock, its other kinds, the + after the str
   await expect(nameField(page)).toBeFocused();
   await page.keyboard.press('Escape');
   await expectSource(page, 'participant Participant2\n\nAlice');
+
+  // The + in the gap before a head shows under the pointer and inserts one there; Tab names it
+  // and inserts the next one right of it.
+  await page.evaluate((text) => window.__umlaut.setText(text), SHOP);
+  const gap = page.getByRole('button', { name: 'Insert participant before Web shop' });
+  await expect(gap.locator('circle')).toHaveCSS('opacity', '0');
+  await gap.hover();
+  await expect(gap.locator('circle')).toHaveCSS('opacity', '1');
+  await gap.click();
+  await expect(nameField(page)).toHaveValue('Participant');
+  await expectSource(page, 'actor Alice\nparticipant Participant\nparticipant "Web shop" as Shop\n');
+  await nameField(page).fill('Cart');
+  await page.keyboard.press('Tab');
+  await nameNew(page, 'Pay');
+  await expectSource(page, 'actor Alice\nparticipant Cart\nparticipant Pay\nparticipant "Web shop" as Shop\n\nAlice');
+  await expect(heads(page)).toHaveText(['Alice', 'Cart', 'Pay', 'Web shop', 'Mailer']);
+  await undo(page);
+  await expect(heads(page)).toHaveText(['Alice', 'Cart', 'Web shop', 'Mailer']);
+
+  // From a head: Alt+Shift+→ after it, Alt+Shift+← before it, and the same from its menu.
+  await head(page, 'Shop').click();
+  await page.keyboard.press('Alt+Shift+ArrowRight');
+  await expect(nameField(page)).toHaveValue('Participant');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Alt+Shift+ArrowLeft');
+  await nameNew(page, 'Queue');
+  await expect(heads(page)).toHaveText(['Alice', 'Cart', 'Web shop', 'Queue', 'Participant', 'Mailer']);
+  await head(page, 'Alice').click({ button: 'right' });
+  await menu(page).locator('.ctx-item', { hasText: 'Insert participant after' }).click();
+  await nameNew(page, 'Front');
+  await expect(heads(page)).toHaveText(['Alice', 'Front', 'Cart', 'Web shop', 'Queue', 'Participant', 'Mailer']);
+  await head(page, 'Front').click({ button: 'right' });
+  await expect(menu(page).locator('.ctx-item', { hasText: 'Insert participant' })).toHaveText([/before⌥⇧←|before.*Alt\+Shift\+←/, /after⌥⇧→|after.*Alt\+Shift\+→/]);
+  await page.keyboard.press('Escape');
+  expect(await source(page)).toContain('actor Alice\nparticipant Front\nparticipant Cart\nparticipant "Web shop" as Shop\nparticipant Queue\nparticipant Participant\n\nAlice -> Shop : order');
 });
 
 test('a participant is renamed on its box (Enter, F2, a double-click) and in the inspector, where an alias decides what the messages use; its kind changes from its icon, its menu and the inspector, which declares one that only messages name', async ({ page }) => {

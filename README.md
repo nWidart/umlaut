@@ -9,7 +9,7 @@ so comments, formatting and ordering survive.
 - **Canvas editing**: add, connect, rename and move classes, notes and packages; ⌘K finds any action.
 - **Sequence diagrams**: a text that is one (PlantUML decides by the text, and so does umlaut) is
   drawn on its own canvas, in step with the source. Its participants are edited there: added from
-  the dock, renamed on their box, dragged to another place, given another kind, a colour, a
+  the dock or the `+` between two boxes, renamed on their box, dragged to another place, given another kind, a colour, a
   stereotype or an `order`, deleted with what only they take part in. Their boxes are one tab
   stop: the arrow keys go between them and down into the rows, Enter renames, Alt with an arrow
   moves, the menu key opens the menu, M drafts a message from there. Messages are drawn there
