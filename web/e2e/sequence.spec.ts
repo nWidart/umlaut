@@ -1,7 +1,7 @@
 // Sequence diagrams (src/SequenceCanvas.tsx over src/seqLayout.ts): a text that is one is drawn on
 // its own canvas, in step with the source pane; its participants are edited there.
 import type { Page } from '@playwright/test';
-import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, inspector, menu, nameField, nameNew, node, openSample, source, starters, test } from './helpers';
+import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, inspector, menu, nameField, nameNew, node, openSample, paletteOption, source, starters, test } from './helpers';
 
 const canvas = (page: Page) => page.locator('.seq-canvas');
 
@@ -647,7 +647,7 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   // Its menu, then the key.
   const before = await source(page);
   await selectedRows(page).click({ button: 'right' });
-  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit label↵', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Swap endsS', 'Show in source', 'Delete⌫']);
+  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit label↵', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Swap endsS', 'Insert below', 'Show in source', 'Delete⌫']);
   await menu(page).locator('.ctx-item', { hasText: 'Delete' }).click();
   await expectSource(page, 'participant Carol\n\nBob -> Carol : forward\n');
   await expect(selectedRows(page)).toHaveCount(0);
@@ -868,4 +868,89 @@ test('the heads are one tab stop, named by name and kind: the arrows go between 
   await page.keyboard.type('ping');
   await page.keyboard.press('Enter');
   await expectSource(page, 'Alice -> Bert : hello\nAlice -> Bert : ping\n@enduml');
+});
+
+test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert below and the palette write a divider or a delay there with its label typed over it, or draft a message there; a label is edited in place, a row deleted from its menu or with Backspace, and each is one undo step', async ({ page }) => {
+  await openSequence(page, MOVES);
+  const plus = page.locator('.seq-gutter');
+  const band = (type: 'divider' | 'delay') => page.locator(`.seq-row[data-type="${type}"]`);
+  const field = (name: string) => page.getByRole('textbox', { name });
+  /** Opens the gutter's menu at the gap under the message labelled `label`. */
+  const insertUnder = async (label: string) => {
+    const row = (await (await rowOf(page, label)).boundingBox())!;
+    const body = (await page.locator('.seq-body').boundingBox())!;
+    await page.mouse.move(body.x + 12, row.y + row.height + 2);
+    await expect(page.locator('.seq-scope')).toHaveText('Inside alt [ok]');
+    await plus.click();
+    await expect(menu(page).locator('.ctx-item')).toHaveText(['MessageM', 'DividerD', 'Delay.']);
+  };
+
+  // From the gutter, last in the frame's first section: a divider with its label, then a delay
+  // left without one, then a message drafted from the target of the one above, back to its source.
+  await insertUnder('forward');
+  await menu(page).getByText('Divider').click();
+  await expect(field('Divider label')).toBeFocused();
+  await page.keyboard.type('Paid');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '  Bob -> Carol : forward\n  == Paid ==\nelse no\n');
+  await expect(band('divider')).toHaveAttribute('aria-selected', 'true');
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+  await insertUnder('forward');
+  await menu(page).getByText('Delay').click();
+  await page.keyboard.press('Escape');
+  await expectSource(page, '  Bob -> Carol : forward\n  ...\nelse no\n');
+  await undo(page);
+  await insertUnder('forward');
+  await menu(page).getByText('Message').click();
+  await page.keyboard.type('retry');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '  Bob -> Carol : forward\n  Carol -> Bob : retry\nelse no\n');
+  await page.keyboard.press('Escape');
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // The keys, below the selected row and what depends on it; then the label edited in place.
+  await (await rowOf(page, 'hello')).click();
+  await page.keyboard.press('d');
+  await page.keyboard.type('Start');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('.');
+  await expect(field('Delay label')).toBeFocused();
+  await page.keyboard.type('later');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'note right: first\n== Start ==\n...later...\nalt ok\n');
+  await band('divider').dblclick();
+  await expect(field('Divider label')).toHaveValue('Start');
+  await page.keyboard.type('Begin');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '== Begin ==\n...later...\n');
+  await band('delay').click();
+  await page.keyboard.press('Enter');
+  await expect(field('Delay label')).toHaveValue('later');
+  await page.keyboard.press('Escape');
+
+  // Backspace deletes the delay; the divider's menu deletes it.
+  await page.keyboard.press('Backspace');
+  await expectSource(page, 'note right: first\n== Begin ==\nalt ok\n');
+  await band('divider').click({ button: 'right' });
+  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit label↵', 'Insert below', 'Show in source', 'Delete⌫']);
+  await menu(page).getByText('Delete').click();
+  await expectSource(page, 'note right: first\nalt ok\n');
+  for (let i = 0; i < 3; i++) await undo(page);
+  await expectSource(page, 'note right: first\n== Start ==\n...later...\nalt ok\n');
+  await undo(page);
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // A row's menu inserts below it; the palette below the selection.
+  await (await rowOf(page, 'done')).click({ button: 'right' });
+  await menu(page).getByText('Insert below').click();
+  await page.locator('.ctx-menu .ctx-item', { hasText: 'Divider' }).click();
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'Carol --> Alice : done\n== ==\n@enduml');
+  await page.keyboard.press('ControlOrMeta+k');
+  await paletteOption(page, 'Diagram', 'New delay').click();
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'Carol --> Alice : done\n== ==\n...\n@enduml');
 });

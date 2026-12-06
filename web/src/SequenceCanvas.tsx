@@ -6,7 +6,9 @@
 // place, their kind picked from the icon. Messages are drawn from a lifeline: a dot shows the gap
 // between two rows the pointer is at, and a drag (or two clicks) from it to a lifeline writes a
 // message there. The selected message has a bar of actions over it, a handle at each end to drag
-// to another lifeline, and its label is typed in a field over it.
+// to another lifeline, and its label is typed in a field over it, as a divider's or a delay's is.
+// A `+` in the gutter left of the drawing, at the gap the pointer is at, opens the menu of rows
+// to insert there.
 import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
@@ -17,7 +19,7 @@ import { InlineName, NamingContext, useNaming, type Naming } from './InlineName'
 import { MessageBar } from './MessageBar';
 import type { Range } from './model';
 import { SeqDrawing, arrowHead } from './SeqDrawing';
-import { DRAFT, GROUP, NEW_PARTICIPANT, SELF, answers, type GroupRow, type MessageRow, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
+import { DRAFT, GROUP, NEW_PARTICIPANT, SELF, answers, hasLabel, isBand, type BandType, type GroupRow, type MessageRow, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
 import { TextInput } from './TextInput';
 import { cssTokens } from './svgPaint';
 import { ZoomPill } from './ViewportPill';
@@ -53,13 +55,15 @@ export interface SequenceHandlers {
   connecting(phase: 'drag' | 'click' | null): void;
   /** An end of a message dropped on another lifeline. */
   retarget(message: string, end: 'from' | 'to', participant: string): void;
-  /** A double-click on a message. */
-  editLabel(message: string): void;
+  /** A double-click on a row that has a label: a message, a divider, a delay. */
+  editLabel(row: string): void;
   /** The label field: Enter (`final` false) or leaving it. False when the label is refused,
    *  and the field stays. */
   commitLabel(label: string, final: boolean): boolean;
   /** Escape in the label field. */
   cancelLabel(): void;
+  /** A click on the gutter's `+` at gap `slot`: the menu of rows to insert there, at (x, y). */
+  insertMenu(slot: SlotAt, x: number, y: number): void;
   /** The action context now, for the bar over the selected message. */
   context(): ActionContext;
 }
@@ -87,7 +91,7 @@ interface Props {
   pickedParticipant: string | null;
   /** The participant whose head Tab lands on. */
   tabStop: string | null;
-  /** The message (by key) whose label is typed in a field over it. */
+  /** The row (by key: a message, a divider, a delay) whose label is typed in a field over it. */
   labeling: string | null;
   /** The rows selected, side by side in one section, in text order: `pickedItem` alone or with
    *  more; empty when no row is. */
@@ -102,6 +106,8 @@ interface Props {
 
 /** Space around the drawing, in its own units. */
 const PAD = 16;
+/** The column left of the drawing that holds the `+` inserting a row, and that `+`'s radius. */
+const GUTTER = { width: 28, r: 8 };
 /** The `+` after the last participant: its radius and how far it is from the box. */
 const ADD = { r: 10, gap: 12 };
 /** The `+` in the gap before a participant's head: its radius, and how far from the heads either
@@ -159,7 +165,7 @@ type Aim = number | 'new' | null;
 
 const itemAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-seq-item]')?.dataset;
 /** Whether the event is on something laid over the drawing: a field, the bar. */
-const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar');
+const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar, .seq-gutter');
 
 /** Whether a point (in the drawing) is on what row `r` draws: a message's arrow and label, a note,
  *  a frame's head line, a whole divider... A press there and a drag up or down moves the row. */
@@ -188,25 +194,37 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const body = useRef<SVGSVGElement>(null);
   const [{ zoom, pin }, setView] = useState<View>({ zoom: 1 });
   const { x0, height, headerHeight, columns } = layout;
-  const width = layout.width + 2 * PAD + ADD.gap + 2 * ADD.r;
+  const width = layout.width + 2 * PAD + ADD.gap + 2 * ADD.r + GUTTER.width;
+  /** Where the sheet starts, in the drawing's units: the gutter, then the drawing. */
+  const left = x0 - PAD - GUTTER.width;
   const naming = useNaming().id;
   const [drag, setDrag] = useState<Drag | null>(null);
   /** The lifeline (by place) and the gap whose dot shows under the pointer. */
   const [dot, setDot] = useState<{ column: number; slot: number } | null>(null);
+  /** The gap (by index) whose `+` shows in the gutter, under the pointer. */
+  const [gutter, setGutter] = useState<number | null>(null);
   const [gesture, setGesture] = useState<Gesture | null>(null);
   /** Whether the pointer is on what a row draws, which a drag up or down moves. */
   const [grabbing, setGrabbing] = useState(false);
   /** Ends the gesture under way without writing anything. */
   const cancel = useRef<(() => void) | null>(null);
   // A gesture is about the drawing it started on: a change to the text ends it.
-  useEffect(() => () => { cancel.current?.(); setDot(null); }, [layout]);
+  useEffect(() => () => { cancel.current?.(); setDot(null); setGutter(null); }, [layout]);
   const zoomNow = useRef(zoom);
   zoomNow.current = zoom;
 
   /** The point of the drawing at a point of the window. */
   const toDrawing = (x: number, y: number) => {
     const b = body.current!.getBoundingClientRect(), z = zoomNow.current;
-    return { x: (x - b.left) / z + x0 - PAD, y: (y - b.top) / z + headerHeight };
+    return { x: (x - b.left) / z + left, y: (y - b.top) / z + headerHeight };
+  };
+  /** The gap nearest `y` (in the drawing) of those `ok` takes, by index; null when it takes none. */
+  const slotNear = (y: number, ok: (s: SeqSlot) => boolean = () => true) => {
+    let near: number | null = null;
+    layout.slots.forEach((s, i) => {
+      if (ok(s) && (near === null || Math.abs(s.y - y) < Math.abs(layout.slots[near].y - y))) near = i;
+    });
+    return near;
   };
   /** The place in the order of the lifeline nearest `x`; -1 without participants. */
   const nearest = (x: number) => columns.reduce((best, c, i) => (best < 0 || Math.abs(c.x - x) < Math.abs(columns[best].x - x) ? i : best), -1);
@@ -419,11 +437,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     let shown: Lift | null = null;
     const stop = track({
       move: (ev) => {
-        const y = toDrawing(ev.clientX, ev.clientY).y;
-        let slot: number | null = null;
-        layout.slots.forEach((s, i) => {
-          if (open(s) && (slot === null || Math.abs(s.y - y) < Math.abs(layout.slots[slot].y - y))) slot = i;
-        });
+        const slot = slotNear(toDrawing(ev.clientX, ev.clientY).y, open);
         // How far the rows are lifted follows the pointer in CSS; drawn again only for another gap.
         scroller.current?.style.setProperty('--lift-dy', `${(ev.clientY - start.clientY) / zoomNow.current}px`);
         if (shown?.slot === slot) return;
@@ -448,11 +462,16 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     // its participant is destroyed.
     const top = c.head.y + c.head.height;
     if (p.y < top || p.y > c.bottom + 8) return null;
-    let slot = -1;
-    layout.slots.forEach((s, i) => {
-      if (s.y >= top && s.y <= c.bottom && (slot < 0 || Math.abs(s.y - p.y) < Math.abs(layout.slots[slot].y - p.y))) slot = i;
-    });
-    return slot < 0 ? null : { column, slot };
+    const slot = slotNear(p.y, (s) => s.y >= top && s.y <= c.bottom);
+    return slot === null ? null : { column, slot };
+  };
+
+  /** The gap whose `+` the gutter shows for the pointer at a point of the window: the nearest
+   *  one, when the pointer is in the gutter beside the rows. */
+  const gutterAt = (x: number, y: number) => {
+    const p = toDrawing(x, y), slots = layout.slots;
+    const rows = slots.length && p.y >= slots[0].y - 16 && p.y <= slots[slots.length - 1].y + 16;
+    return rows && p.x < x0 ? slotNear(p.y) : null;
   };
 
   // A press on a lifeline's dot draws a message, one on a handle of the selected message moves
@@ -484,6 +503,10 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     if (!e.buttons && !gesture && e.pointerType !== 'touch') {
       const at = onOverlay(e) || (e.target as Element).closest('.seq-header') ? null : dotAt(e.clientX, e.clientY);
       if (at?.column !== dot?.column || at?.slot !== dot?.slot) setDot(at);
+      // On its own `+`, the gutter keeps the gap it shows; none while a field is open.
+      const gap = drafting || labeling !== null || naming ? null
+        : (e.target as Element).closest('.seq-gutter') ? gutter : (e.target as Element).closest('.seq-body') ? gutterAt(e.clientX, e.clientY) : null;
+      if (gap !== gutter) setGutter(gap);
       const grab = !at && !drafting && !!(e.target as Element).closest('.seq-body') && !!grabAt(e.clientX, e.clientY);
       if (grab !== grabbing) setGrabbing(grab);
     }
@@ -554,12 +577,12 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       return;
     }
     const data = itemAt(e);
-    if (data?.type === 'message' && !onOverlay(e)) handlers.editLabel(data.seqItem!);
+    if (data && hasLabel({ type: data.type ?? '' }) && !onOverlay(e)) handlers.editLabel(data.seqItem!);
   };
 
   /** The selected message, when it is one and alone. */
   const picked = range.length > 1 ? undefined : layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === pickedItem);
-  const labeled = layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === labeling);
+  const labeled = labeling === null ? undefined : layout.rows.find((r) => r.key === labeling);
 
   // The selection scrolls into view, below the participants' strip (the source cursor moves it).
   // Measured, so not on a zoom, which keeps what is under the pointer in place.
@@ -641,13 +664,13 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const nameField = (c: SeqColumn | undefined, top: number) => {
     if (!c) return null;
     const w = Math.max(c.head.width * zoom, 132);
-    const style = { left: (c.x - x0 + PAD) * zoom - w / 2, top: (c.head.y - top) * zoom, width: w, height: c.head.height * zoom };
+    const style = { left: (c.x - left) * zoom - w / 2, top: (c.head.y - top) * zoom, width: w, height: c.head.height * zoom };
     return <div className="seq-name" style={style}><InlineName key={c.p.id} name={c.p.label} /></div>;
   };
   const named = columns.find((c) => c.p.id === naming);
 
   /** Where a point of the drawing is in the sheet under the strip, for what is laid over it. */
-  const over = (x: number, y: number) => ({ left: (x - x0 + PAD) * zoom, top: (y - headerHeight) * zoom });
+  const over = (x: number, y: number) => ({ left: (x - left) * zoom, top: (y - headerHeight) * zoom });
   const accent = cssTokens('accent');
 
   /** Where the line across a gap goes: inside the frame the gap is in. */
@@ -655,11 +678,11 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const f = layout.rows.find((r): r is GroupRow => r.type === 'group' && r.key === slot.frame);
     return f ? [f.frame.x + 8, f.frame.x + f.frame.width - 8] : [x0 + 8, x0 + layout.width - 8];
   };
-  /** The line across the gap rows would be dropped into. */
-  const insertLine = (slot: SeqSlot) => {
+  /** The line across the gap rows would be dropped into, or (`hint`) a row inserted at. */
+  const insertLine = (slot: SeqSlot, hint = false) => {
     const [a, b] = across(slot);
     return (
-      <g className="seq-insert">
+      <g className={hint ? 'seq-insert hint' : 'seq-insert'}>
         <rect x={a} y={slot.y - 1} width={b - a} height={2} rx={1} />
         <circle cx={a} cy={slot.y} r={3} />
       </g>
@@ -760,6 +783,38 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     );
   };
 
+  /** The field over the label of a divider or a delay, which it covers: a pill like a divider's
+   *  label, plain italics like a delay's. */
+  const bandField = (r: SeqRow & { type: BandType }) => {
+    const width = Math.min(360, Math.max(180, layout.width * zoom * 0.4));
+    const at = over(x0 + layout.width / 2, r.y + r.height / 2);
+    return (
+      <div className={`seq-field seq-band ${r.type}`} style={{ left: at.left - width / 2, top: at.top - 12, width }}>
+        <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
+          <InlineName key={r.key} name={r.label ?? ''} label={r.type === 'divider' ? 'Divider label' : 'Delay label'} placeholder={r.type === 'divider' ? 'Section title' : 'Time passes'} />
+        </NamingContext>
+      </div>
+    );
+  };
+
+  /** The gutter's `+` at gap `i`: a click opens the menu of rows to insert there. */
+  const gutterPlus = (i: number) => {
+    const slot = layout.slots[i], x = left + GUTTER.width / 2 + PAD / 2, y = slot.y;
+    const label = slot.scope ? `Insert here, inside ${slot.scope}` : 'Insert here';
+    const open = (e: MouseEvent) => {
+      const r = (e.currentTarget as Element).querySelector('circle')!.getBoundingClientRect();
+      handlers.insertMenu(slot.at, r.right + 6, r.top - 6);
+    };
+    return (
+      <g className="seq-gutter" role="button" aria-label={label} onClick={open}>
+        <title>{label}</title>
+        <rect className="seq-gutter-hit" x={left} y={y - 10} width={x0 - left} height={20} />
+        <circle cx={x} cy={y} r={GUTTER.r} />
+        <path d={plus(x, y, 3.5)} />
+      </g>
+    );
+  };
+
   /** The field over the message drafted with the keyboard, for its label. */
   const draftField = (r: MessageRow) => {
     const style = fieldAt(r, r.x1 + SELF.width + 8);
@@ -776,12 +831,15 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       </div>
     );
   };
+  /** The gap whose `+` the gutter shows: not while a gesture, a draft or a field is under way. */
+  const inserting = gutter !== null && !gesture && !drag && !drafting && !labeled && !naming && layout.slots[gutter] ? gutter : null;
   /** Where the badge naming the frame of a gap goes: under the dot a message is drawn from, or
    *  under the start of the line rows would be dropped on. */
   const scoped = (() => {
     if (gesture?.kind === 'connect') return { x: columns[gesture.column].x, slot: layout.slots[gesture.slot] };
-    if (gesture?.kind !== 'lift' || gesture.slot === null) return null;
-    const slot = layout.slots[gesture.slot], [a, b] = across(slot);
+    const at = gesture?.kind === 'lift' ? gesture.slot : inserting;
+    if (at === null || at === undefined) return null;
+    const slot = layout.slots[at], [a, b] = across(slot);
     return { x: (a + b) / 2, slot };
   })();
   const drafted = layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === DRAFT);
@@ -804,12 +862,12 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onRelease}
-      onPointerLeave={() => { onRelease(); setDot(null); }}
+      onPointerLeave={() => { onRelease(); setDot(null); setGutter(null); }}
       onLostPointerCapture={(e) => e.currentTarget.classList.remove('panning')}
     >
       <div className="seq-sheet" style={{ width: width * zoom }}>
         <div className="seq-header">
-          <svg width={width * zoom} height={headerHeight * zoom} viewBox={`${x0 - PAD} 0 ${width} ${headerHeight}`} aria-label="Participants">
+          <svg width={width * zoom} height={headerHeight * zoom} viewBox={`${left} 0 ${width} ${headerHeight}`} aria-label="Participants">
             <SeqDrawing {...drawing} part="header" drag={drag} />
             {drag ? dropBar(drag) : !gesture && gaps()}
             <g className="seq-add" role="button" tabIndex={0} aria-label="Add participant" onClick={() => handlers.add(null)} onKeyDown={onAddKey}>
@@ -822,7 +880,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           {newColumn && <NamingContext value={handlers.draft.naming}>{nameField(newColumn, 0)}</NamingContext>}
         </div>
         <div className="seq-main">
-          <svg className="seq-body" ref={body} tabIndex={-1} width={width * zoom} height={(height - headerHeight + PAD) * zoom} viewBox={`${x0 - PAD} ${headerHeight} ${width} ${height - headerHeight + PAD}`} aria-label="Sequence diagram">
+          <svg className="seq-body" ref={body} tabIndex={-1} width={width * zoom} height={(height - headerHeight + PAD) * zoom} viewBox={`${left} ${headerHeight} ${width} ${height - headerHeight + PAD}`} aria-label="Sequence diagram">
             <SeqDrawing {...drawing} part="body" labeling={labeling} range={rangeSet} lifted={lifted} fresh={fresh} />
             {gesture && preview(gesture)}
             {dot && !gesture && (
@@ -833,9 +891,12 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
               </g>
             )}
             {picked && !gesture && !labeled && handles(picked)}
+            {inserting !== null && insertLine(layout.slots[inserting], true)}
+            {inserting !== null && gutterPlus(inserting)}
           </svg>
           {nameField(named?.created ? named : undefined, headerHeight)}
-          {labeled && labelField(labeled)}
+          {labeled?.type === 'message' && labelField(labeled)}
+          {isBand(labeled) && bandField(labeled)}
           {drafted && draftField(drafted)}
           {picked && !gesture && !labeled && !drafted && bar(picked)}
           {scoped && <div className="seq-scope" style={over(scoped.x, scoped.slot.y)}>{scoped.slot.scope ? `Inside ${scoped.slot.scope}` : 'Top level'}</div>}

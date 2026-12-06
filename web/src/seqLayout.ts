@@ -195,6 +195,15 @@ export function findItem(items: SeqItem[], key: string): SeqItem | undefined {
   return h?.list[h.index];
 }
 
+/** The types of the rows across the diagram with a one-line label of their own. */
+export type BandType = 'divider' | 'delay';
+/** Whether item or row `it` is a divider or a delay. */
+export const isBand = <T extends { type: string }>(it: T | null | undefined): it is Extract<T, { type: BandType }> =>
+  it?.type === 'divider' || it?.type === 'delay';
+/** Whether item or row `it` has a label typed over it on the canvas: a message, a divider, a delay. */
+export const hasLabel = <T extends { type: string }>(it: T | null | undefined): it is Extract<T, { type: 'message' | BandType }> =>
+  it?.type === 'message' || isBand(it);
+
 /** The message with key `key`, if that item is one. */
 export function messageIn(items: SeqItem[], key: string): Message | null {
   const item = findItem(items, key);
