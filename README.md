@@ -10,7 +10,9 @@ so comments, formatting and ordering survive.
 - **Sequence diagrams**: a text that is one (PlantUML decides by the text, and so does umlaut) is
   drawn on its own canvas, in step with the source. Its participants are edited there: added from
   the dock, renamed on their box, dragged to another place, given another kind, a colour, a
-  stereotype or an `order`, deleted with what only they take part in. Messages are drawn there
+  stereotype or an `order`, deleted with what only they take part in. Their boxes are one tab
+  stop: the arrow keys go between them and down into the rows, Enter renames, Alt with an arrow
+  moves, the menu key opens the menu, M drafts a message from there. Messages are drawn there
   too: drag from the dot on a lifeline to another lifeline (to its own for a message to self, past
   the last one for a new participant), type the label over the arrow, and change the arrow, its
   ends and its label from the bar over the selected message, its handles or the inspector. Any

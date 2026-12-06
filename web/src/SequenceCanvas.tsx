@@ -1,13 +1,14 @@
 // The canvas of a sequence diagram: the layout drawn as SVG in a sheet that scrolls, the
 // participants' strip staying in view at its top. It pans and zooms as the class canvas does.
-// A click selects an item or a participant, which the source pane follows. Participants are
-// edited on their heads: named in a field over the box, dragged along the strip to another
+// A click selects an item or a participant, which the source pane follows. The heads are one tab
+// stop: the keys go from head to head and down into the rows, and the focus follows the
+// selection. Participants are edited on their heads: named in a field over the box, dragged along the strip to another
 // place, their kind picked from the icon. Messages are drawn from a lifeline: a dot shows the gap
 // between two rows the pointer is at, and a drag (or two clicks) from it to a lifeline writes a
 // message there. The selected message has a bar of actions over it, a handle at each end to drag
 // to another lifeline, and its label is typed in a field over it.
-import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
-import { isMac, type ActionContext } from './actions';
+import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
+import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
 import { flatItems } from './anchors';
 import { FitIcon } from './icons';
@@ -20,12 +21,15 @@ import { TextInput } from './TextInput';
 import { cssTokens } from './svgPaint';
 import { ZoomPill } from './ViewportPill';
 
+/** What is picked on the canvas: an item of the body (by key) or a participant (by id). */
+export type SeqTarget = { item: string } | { participant: string };
+
 /** What the canvas asks the app to do; points are in the viewport. */
 export interface SequenceHandlers {
   /** A click: the text of the item (then also its key) or the participant (then also its id)
    *  under it; null on empty canvas. `extend`: a Shift-click, which selects the rows from the one
    *  selected to the one clicked. */
-  pick(range: Range | null, target?: { item: string } | { participant: string }, extend?: boolean): void;
+  pick(range: Range | null, target?: SeqTarget, extend?: boolean): void;
   /** Rows `first` to `last` (side by side in one section, the same row for one) dragged into gap
    *  `slot`. */
   moveRows(first: string, last: string, slot: SlotAt): void;
@@ -79,6 +83,8 @@ interface Props {
   /** What is selected: an item of the body (by key) or a participant (by id). */
   pickedItem: string | null;
   pickedParticipant: string | null;
+  /** The participant whose head Tab lands on. */
+  tabStop: string | null;
   /** The message (by key) whose label is typed in a field over it. */
   labeling: string | null;
   /** The rows selected, side by side in one section, in text order: `pickedItem` alone or with
@@ -164,7 +170,7 @@ const onKindIcon = (e: { target: EventTarget }) => (e.target as Element).closest
 
 // Memoised: the workspace renders on every cursor move and keystroke; the drawing changes with
 // the parsed text and the selection only.
-export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, labeling, range, drafting, fresh, handlers }: Props) {
+export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, tabStop, labeling, range, drafting, fresh, handlers }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<SVGSVGElement>(null);
   const [{ zoom, pin }, setView] = useState<View>({ zoom: 1 });
@@ -504,6 +510,24 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     else if (!target.closest('.seq-add')) handlers.pick(null);
   };
 
+  // Tabbing onto a head selects its participant, as a click does.
+  const onFocus = (e: FocusEvent) => {
+    const c = columns.find((x) => x.p.id === participantAt(e));
+    if (c && c.p.id !== pickedParticipant && c.p.id !== NEW_PARTICIPANT) handlers.pick(c.p.range, { participant: c.p.id });
+  };
+
+  // On a focused head the menu key (or Shift+F10) opens its menu; the arrow keys go to other heads
+  // and the rows (actions.ts), and do not scroll the canvas.
+  const onKeyDown = (e: KeyboardEvent) => {
+    const id = participantAt(e);
+    if (id === undefined || !(e.target as Element).matches('[data-participant]')) return;
+    if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+      e.preventDefault();
+      const r = (e.target as Element).getBoundingClientRect();
+      handlers.menu({ participant: id }, r.left, r.bottom + 4);
+    } else if (e.key.startsWith('Arrow')) e.preventDefault();
+  };
+
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
     const participant = participantAt(e), item = itemAt(e)?.seqItem;
@@ -538,6 +562,18 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     if (row.top < strip + room - 12) el.scrollTop += row.top - strip - room;
     else if (row.bottom > bottom) el.scrollTop += row.bottom - bottom + 12;
   }, [pickedItem, layout, drafting]);
+
+  // The keyboard follows the selection: onto the head of the participant selected (by a key, a
+  // rename, a draft or a menu given up, a delete that selects the one beside), into the body once
+  // a row is. Only while the keys are the canvas': the focus is on it, or nowhere.
+  useLayoutEffect(() => {
+    const el = scroller.current!, now = document.activeElement;
+    if (!(now === document.body || (el.contains(now) && !isTyping(now)))) return;
+    const head = pickedParticipant !== null && !naming && !drafting ? el.querySelector<SVGElement>(`[data-participant="${CSS.escape(pickedParticipant)}"]`) : null;
+    if (head) {
+      if (head !== now) head.focus(); // scrolled into view
+    } else if (pickedItem !== null && now?.closest('[data-participant]')) body.current!.focus({ preventScroll: true });
+  }, [pickedParticipant, pickedItem, layout, naming, drafting]);
 
   // The field typed in, wherever its head or its message is, comes into view.
   useEffect(() => {
@@ -720,7 +756,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const newColumn = drafting === 'naming' ? columns.find((c) => c.p.id === NEW_PARTICIPANT) : undefined;
 
   // SeqDrawing is memoised: not drawn again on a zoom, which only resizes it.
-  const drawing = { layout, t: cssTokens, pickedItem: drafted ? DRAFT : pickedItem, pickedParticipant };
+  const drawing = { layout, t: cssTokens, pickedItem: drafted ? DRAFT : pickedItem, pickedParticipant, tabStop };
   const lifted = gesture?.kind === 'lift' ? gesture.keys : null;
   const rangeSet = useMemo(() => new Set(range), [range]);
   return (
@@ -731,6 +767,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       onClick={onClick}
       onContextMenu={onContextMenu}
       onDoubleClick={onDoubleClick}
+      onFocus={onFocus}
+      onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onRelease}
@@ -752,7 +790,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           {newColumn && <NamingContext value={handlers.draft.naming}>{nameField(newColumn, 0)}</NamingContext>}
         </div>
         <div className="seq-main">
-          <svg className="seq-body" ref={body} width={width * zoom} height={(height - headerHeight + PAD) * zoom} viewBox={`${x0 - PAD} ${headerHeight} ${width} ${height - headerHeight + PAD}`} aria-label="Sequence diagram">
+          <svg className="seq-body" ref={body} tabIndex={-1} width={width * zoom} height={(height - headerHeight + PAD) * zoom} viewBox={`${x0 - PAD} ${headerHeight} ${width} ${height - headerHeight + PAD}`} aria-label="Sequence diagram">
             <SeqDrawing {...drawing} part="body" labeling={labeling} range={rangeSet} lifted={lifted} fresh={fresh} />
             {gesture && preview(gesture)}
             {dot && !gesture && (

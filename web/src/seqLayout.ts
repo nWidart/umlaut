@@ -200,6 +200,16 @@ export function messageIn(items: SeqItem[], key: string): Message | null {
   return item?.type === 'message' ? item : null;
 }
 
+/** Whether item `it` itself (not what a frame holds) is about participant `id`. */
+export function involves(it: SeqItem, id: string): boolean {
+  switch (it.type) {
+    case 'message': return [it.from, it.to].some((e) => 'id' in e && e.id === id);
+    case 'note': case 'ref': return it.over.includes(id);
+    case 'lifecycle': return it.id === id;
+    default: return false;
+  }
+}
+
 /** The key of a message drafted with the keyboard, and the id of the participant drafted with it:
  *  no statement or participant has them (names are trimmed). */
 export const DRAFT = ' draft';

@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type SetStateAction } from 'react';
 import {
   Background, ConnectionMode, NodeToolbar, Position, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow, useStore,
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
@@ -37,13 +37,13 @@ import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './node
 import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
-import { SequenceCanvas, type DraftHandlers, type SequenceHandlers } from './SequenceCanvas';
-import { DRAFT, NEW_PARTICIPANT, answers, findItem, holderOf, insertItem, itemAt, layoutSequence, mapSlot, messageIn, rowsBetween, sameSlot, type SeqSlot, type SlotAt } from './seqLayout';
+import { SequenceCanvas, type DraftHandlers, type SeqTarget, type SequenceHandlers } from './SequenceCanvas';
+import { DRAFT, NEW_PARTICIPANT, answers, findItem, holderOf, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, rowsBetween, sameSlot, type SeqSlot, type SlotAt } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast, type ToastAction } from './toast';
 import { VersionsPanel } from './VersionsPanel';
 import { useRoutes } from './useRoutes';
-import { RelationIds, SequenceIds, type RelationRef } from './anchors';
+import { RelationIds, SequenceIds, flatItems, type RelationRef } from './anchors';
 import { applyEdits, diffEdit, mapOffset, mapThrough, reason, sequence, withAt, withId, type Step } from './textEdits';
 import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
 
@@ -179,10 +179,13 @@ export function App({ host }: { host: Host }) {
   );
 }
 
+/** What is selected on the sequence canvas (see seqPick). */
+type SeqPick = { at: number } | { item: string; through?: string } | { participant: string } | null;
+
 /** A message drafted on the sequence canvas with the keyboard, below row `after` (by key; null:
  *  last in the body). `from` and `to` are participants, or NEW_PARTICIPANT for the one named
- *  `fresh`, drafted with it past the last lifeline (`naming` while its name is typed). `back`: the
- *  row to select when the draft is dropped. */
+ *  `fresh`, drafted with it past the last lifeline (`naming` while its name is typed). `back`: what
+ *  to select when the draft is dropped. */
 interface Draft {
   after: string | null;
   from: string;
@@ -190,7 +193,7 @@ interface Draft {
   reply: boolean;
   fresh: string | null;
   naming: boolean;
-  back: string | null;
+  back: SeqTarget | null;
 }
 
 /** `s` with the drafted message (and participant) in it, as the canvas draws them. */
@@ -251,7 +254,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** What is selected on the sequence canvas: an item (by key; `through` another one side by
    *  side with it, and those between) or a participant picked there, or the item or declared
    *  participant whose text holds offset `at` of the source (which follows edits). */
-  const [seqPick, setSeqPick] = useState<{ at: number } | { item: string; through?: string } | { participant: string } | null>(null);
+  const [seqPick, setSeqPick] = useState<SeqPick>(null);
   /** A message drafted on the sequence canvas with the keyboard, not written yet, and the last
    *  one written from a draft. */
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -688,6 +691,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     return { participant: seq.participants.find((p) => p.declared && p.range.start <= at && at <= p.range.end)?.id };
   }, [seq, seqLayout, seqPick]);
   const participant = seq?.participants.find((p) => p.id === seqPicked.participant) ?? null;
+  /** The participant selected last, still in the diagram: its head is the strip's tab stop (else
+   *  the first one's), and ↑ from the first row goes back to it. */
+  const lastParticipant = useRef<string | null>(null);
+  if (participant) lastParticipant.current = participant.id;
+  const lastHead = seq?.participants.some((p) => p.id === lastParticipant.current) ? lastParticipant.current : null;
   const message = useMemo(() => (seq && seqPicked.item !== undefined ? messageIn(seq.items, seqPicked.item) : null), [seq, seqPicked.item]);
   /** The label being typed, while its message is the one selected: an undo may take the message
    *  away under the field. */
@@ -1086,8 +1094,23 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     else picked();
   }, [attempt, refuse]);
 
+  /** Selects on the sequence canvas, dropping a draft, and `range` in the source. */
+  const seqSelect = useCallback((pick: SetStateAction<SeqPick>, range: Range | null) => {
+    setDraft(null);
+    setSeqPick(pick);
+    if (range) editor.current?.select(range);
+  }, []);
+
+  /** Selects participant `id` of the sequence canvas, and its text in the source. */
+  const selectParticipant = useCallback((id: string) => {
+    seqSelect({ participant: id }, seqRef.current?.participants.find((p) => p.id === id)?.range ?? null);
+  }, [seqSelect]);
+
+  /** Deletes a participant, then selects the one beside it, so the keys go on from there. */
   const deleteParticipant = useCallback((id: string) => {
-    if (runEdit((t) => core.deleteParticipant(t, id).edits)) setSeqPick(null);
+    const ids = seqRef.current?.participants.map((p) => p.id) ?? [];
+    const next = neighbour(ids, id);
+    if (runEdit((t) => core.deleteParticipant(t, id).edits)) setSeqPick(next === id ? null : { participant: next });
   }, [runEdit]);
 
   /** The message with key `key` in the diagram as last parsed. */
@@ -1170,11 +1193,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
 
   /** Selects the row `key` of the sequence canvas, and its text in the source. */
   const pickRow = useCallback((key: string) => {
-    setDraft(null);
-    setSeqPick({ item: key });
     const item = seqRef.current && findItem(seqRef.current.items, key);
-    if (item) editor.current?.select(item.type === 'group' ? item.sections[0].headRange : item.range);
-  }, []);
+    seqSelect({ item: key }, item ? (item.type === 'group' ? item.sections[0].headRange : item.range) : null);
+  }, [seqSelect]);
 
   /** The message drafted now, written (one undo step) and selected; then the next drafted below
    *  it: the next call from its target, or the reply to it. False when it is refused. */
@@ -1194,7 +1215,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     }
     const from = m.to.id;
     const to = then === 'reply' ? m.from.id : neighbour(seqRef.current!.participants.map((p) => p.id), from);
-    setDraft({ after: key, from, to, reply: then === 'reply', fresh: null, naming: false, back: key });
+    setDraft({ after: key, from, to, reply: then === 'reply', fresh: null, naming: false, back: key === null ? null : { item: key } });
     return true;
   }, [slotRef, runEdit, pickStatement, messageOf]);
 
@@ -1222,9 +1243,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
         return !!d && !d.naming && commitDraft(d, label, then);
       },
       cancel: () => {
-        const back = draftRef.current?.back ?? null;
         setDraft(null);
-        setSeqPick(back === null ? null : { item: back });
+        setSeqPick(draftRef.current?.back ?? null);
       },
       naming: {
         id: NEW_PARTICIPANT,
@@ -1640,10 +1660,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     return {
       pick: (range, picked, extend) => {
         blurEditor(); // the shortcuts then act on the canvas (Esc clears the selection)
-        setDraft(null);
         // Shift: from the row selected to this one, when one section holds both.
-        setSeqPick((now) => (extend && picked && 'item' in picked && now && 'item' in now ? { item: now.item, through: picked.item } : picked ?? null));
-        if (range) editor.current?.select(range);
+        seqSelect((now) => (extend && picked && 'item' in picked && now && 'item' in now ? { item: now.item, through: picked.item } : picked ?? null), range);
       },
       moveRows,
       draft: draftHandlers,
@@ -1674,7 +1692,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       cancelLabel: () => setSeqLabel(null),
       context: () => contextFor.current(),
     };
-  }, [renameParticipant, moveParticipant, newParticipant, messageOf, drawMessage, updateMessage, editMessageLabel, commitLabel, moveRows, draftHandlers]);
+  }, [seqSelect, renameParticipant, moveParticipant, newParticipant, messageOf, drawMessage, updateMessage, editMessageLabel, commitLabel, moveRows, draftHandlers]);
 
   /** Adds a relation of the last used kind and selects it, so its type is one click (or key) away. */
   const connect = useCallback((from: string, to: string) => {
@@ -1876,10 +1894,22 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     goToward, walkRelations, focusElement, selectAll, copy, duplicate,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
-    newParticipant, renameParticipant, moveParticipant, deleteParticipant, editMessageLabel, updateMessage, deleteMessage,
+    newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editMessageLabel, updateMessage, deleteMessage,
     stepRow: (by) => {
       const rows = seqLayout?.rows ?? [], picked = seqPicked.rows ?? [];
+      if (!seq) return;
+      // Down from a participant's head: the first row about it (rows are in text order), else the first.
+      if (participant) {
+        const next = by > 0 && (flatItems(seq.items).find((it) => 'type' in it && involves(it, participant.id)) ?? rows[0]);
+        if (next) pickRow(next.key);
+        return;
+      }
       const at = rows.findIndex((r) => r.key === (by < 0 ? picked[0] : picked.at(-1)));
+      if (at === 0 && by < 0 && seq.participants.length) {
+        // Up from the first row: back to the participants' strip.
+        const first = seq.items[0];
+        return selectParticipant(lastHead ?? seq.participants.find((p) => involves(first, p.id))?.id ?? seq.participants[0].id);
+      }
       const next = at < 0 ? undefined : rows[at + by];
       if (next) pickRow(next.key);
     },
@@ -1904,7 +1934,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       if (!to) to = neighbour(ids, from);
       setMenu(null);
       setSeqLabel(null);
-      setDraft({ after, from, to, reply: false, fresh: null, naming: false, back: after });
+      const back = after !== null ? { item: after } : seqPicked.participant !== undefined ? { participant: seqPicked.participant } : null;
+      setDraft({ after, from, to, reply: false, fresh: null, naming: false, back });
     },
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
@@ -2019,7 +2050,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
         ? `↵ label · ⌫ delete · ${more}`
         : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · drag an end to another lifeline · ⌫ delete`
     : participant
-      ? `↵ rename · drag or ${ALT}+←/→ move · ⌫ delete · ${more}`
+      ? `←/→ select · ↓ rows · ↵ rename · drag or ${ALT}+←/→ move · M message · ⌫ delete`
     : inline
       ? inline.part === 'new-member' ? null : '↵ save · Esc cancel'
     : drop
@@ -2157,6 +2188,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
             <NamingContext value={seqNaming}>
               <SequenceCanvas
                 ref={seqCanvas} layout={canvasLayout!} pickedItem={draft ? null : seqPicked.item ?? null} pickedParticipant={draft ? null : seqPicked.participant ?? null}
+                tabStop={lastHead ?? seq?.participants[0]?.id ?? null}
                 labeling={labeling?.key ?? null} range={draft ? NO_ROWS : seqPicked.rows ?? NO_ROWS} drafting={draft ? (draft.naming ? 'naming' : 'typing') : null} fresh={drafted} handlers={seqHandlers}
               />
             </NamingContext>
