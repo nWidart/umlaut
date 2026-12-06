@@ -159,6 +159,8 @@ pub struct Message {
     pub deactivate: bool,
     pub create: bool,
     pub destroy: bool,
+    /// `autoactivate on` is in effect: the message activates its receiver whatever it says.
+    pub autoactivated: bool,
     /// Bare `note left` / `note right` lines right after it.
     pub notes: Vec<Note>,
 }
@@ -369,6 +371,7 @@ pub struct StatementRef {
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct SequenceModel {
     /// In display order.
     pub participants: Vec<Participant>,
@@ -378,6 +381,9 @@ pub struct SequenceModel {
     pub activations: Vec<Activation>,
     /// Whether an `autonumber` statement numbers messages.
     pub autonumber: bool,
+    /// The first `autonumber` that says more than `autonumber` (a start, a step, a format,
+    /// `stop`, `resume`, `inc`): the numbering is then the source's to change.
+    pub custom_autonumber: Option<Range>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -413,6 +419,7 @@ impl SequenceModel {
             .iter_mut()
             .for_each(|p| conv(&mut p.range));
         self.boxes.iter_mut().for_each(|b| conv(&mut b.range));
+        self.custom_autonumber.iter_mut().for_each(conv);
         self.items.iter_mut().for_each(|i| i.convert(&conv));
         self.diagnostics.iter_mut().for_each(|d| conv(&mut d.range));
         self
@@ -947,6 +954,7 @@ impl Builder {
             deactivate: suffix.contains("--"),
             create: suffix.contains("**"),
             destroy: suffix.contains("!!"),
+            autoactivated: self.autoactivate,
             notes: Vec::new(),
         };
         let sent = Sent {
@@ -1017,6 +1025,7 @@ impl Builder {
             deactivate: active.is_some(),
             create: false,
             destroy: false,
+            autoactivated: false,
             notes: Vec::new(),
         };
         if active.is_some() {
@@ -1182,6 +1191,9 @@ impl Builder {
     /// `autonumber`, `autonumber 10 5 "<b>[000]"`, `autonumber 1.1.1`, `autonumber stop`,
     /// `autonumber resume`, `autonumber inc A`.
     fn autonumber(&mut self, args: &str, range: Range) {
+        if !args.trim().is_empty() {
+            self.model.custom_autonumber.get_or_insert(range);
+        }
         let (plain, format) = match args.split_once('"') {
             Some((before, rest)) => (before, rest.rsplit_once('"').map(|(f, _)| f.to_string())),
             None => (args, None),

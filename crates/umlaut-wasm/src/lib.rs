@@ -536,7 +536,7 @@ fn slot_arg(src: &str, slot: &str) -> Result<umlaut_core::sequence::Slot, Refusa
 }
 
 /// Writes a statement into a gap `slot` (as in `slot_arg`) of a sequence diagram's body. `spec`:
-/// JSON `{ type: 'message', from, to, head, dashed, label }`, `{ type: 'divider', label }` or
+/// JSON `{ type: 'message', from, to, head, dashed, label, activate?, deactivate? }`, `{ type: 'divider', label }` or
 /// `{ type: 'delay', label }`. Returns `{ edits, at }`.
 #[wasm_bindgen]
 pub fn add_item(src: &str, slot: &str, spec: &str) -> Result<String, Refusal> {
@@ -551,6 +551,21 @@ pub fn update_message(src: &str, message: &str, spec: &str) -> Result<String, Re
     let r = statement_ref(src, message)?;
     let spec: umlaut_core::sequence::MessageSpec = serde_json::from_str(spec)?;
     item_edit_json(src, umlaut_core::sequence::update_message(src, &r, &spec))
+}
+
+/// Writes the reply to message `message` right below it, with `label` (none: no label).
+/// Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn add_reply(src: &str, message: &str, label: Option<String>) -> Result<String, Refusal> {
+    let r = statement_ref(src, message)?;
+    let reply = umlaut_core::sequence::add_reply(src, &r, label.as_deref());
+    item_edit_json(src, reply)
+}
+
+/// Numbers a sequence diagram's messages with a plain `autonumber` (`on`), or removes it.
+#[wasm_bindgen]
+pub fn set_autonumber(src: &str, on: bool) -> Result<String, Refusal> {
+    edits(src, umlaut_core::sequence::set_autonumber(src, on))
 }
 
 /// Deletes statement `item` with the lines that depend on it.

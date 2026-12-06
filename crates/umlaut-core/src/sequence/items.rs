@@ -149,6 +149,34 @@ pub(super) fn holder<'m>(items: &'m [Item], r: &StatementRef) -> Option<(&'m [It
     })
 }
 
+/// How an editor addresses `item`.
+pub(super) fn reference(item: &Item) -> StatementRef {
+    StatementRef {
+        at: item.range().start,
+        kind: item.kind().into(),
+    }
+}
+
+/// The slot right below the block of the statement `r`, in the list that holds it.
+pub(super) fn slot_below(items: &[Item], r: &StatementRef) -> Option<Slot> {
+    fn find(items: &[Item], r: &StatementRef, last: Slot) -> Option<Slot> {
+        if let Some(i) = index(items, r) {
+            let next = items.get(block_end(items, i) + 1);
+            return Some(next.map_or(last, |n| Slot::Before {
+                before: reference(n),
+            }));
+        }
+        items.iter().find_map(|it| match it {
+            Item::Group(g) => g.sections.iter().enumerate().find_map(|(section, s)| {
+                let end_of = reference(it);
+                find(&s.items, r, Slot::EndOf { end_of, section })
+            }),
+            _ => None,
+        })
+    }
+    find(items, r, Slot::End { end: true })
+}
+
 /// Whether `item` is a `/ note`, beside the note above it.
 pub(super) fn aligned(item: Option<&Item>) -> bool {
     matches!(item, Some(Item::Note(n)) if n.aligned)
@@ -334,6 +362,8 @@ pub fn set_item_label(src: &str, r: &StatementRef, label: &str) -> Result<ItemEd
             head: m.head,
             dashed: m.dashed,
             label: Some(label.to_string()),
+            activate: None,
+            deactivate: None,
         };
         return messages::update_message(src, r, &spec);
     }
