@@ -1,7 +1,8 @@
 // Versions of a diagram in the browser (src/VersionsPanel.tsx over src/browserLibrary.ts): release,
-// list, restore, edit, duplicate and delete, and how versions follow the diagram in the library.
+// list, restore, edit, duplicate and delete, what each version changed, and how versions follow the
+// diagram in the library.
 // The desktop host's side is in desktop.spec.ts.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { CHECKOUT, HARBOR, expect, openSample, source, test } from './helpers';
 
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Versions' });
@@ -9,9 +10,22 @@ const panel = (page: Page) => page.getByRole('dialog', { name: 'Versions' });
 const version = (page: Page, tag: string) => panel(page).getByRole('listitem', { name: new RegExp(`^${tag.replace('.', '\\.')}(,|$)`) });
 const tags = (page: Page) => panel(page).locator('.version-tag');
 const setText = (page: Page, text: string) => page.evaluate((t) => window.__umlaut.setText(t), text);
-const EDITED = HARBOR.replace('@enduml', 'class Lighthouse\n@enduml');
+const EDITED = HARBOR.replace('class VesselService\n', 'class VesselService {\n+sail()\n}\n').replace('@enduml', 'class Lighthouse\n@enduml');
+/** The line comparing the current text with the newest version. */
+const current = (page: Page) => panel(page).getByRole('region', { name: 'Current text' });
+/** The summary of what a version (or the current text) changed: a button when there is a list. */
+const summary = (scope: Locator) => scope.locator('.changes-summary, .changes-toggle');
+/** Opens the list of changes in `scope` from the keyboard and returns its lines. */
+async function changes(scope: Locator) {
+  const toggle = scope.locator('.changes-toggle');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await toggle.focus();
+  await toggle.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  return scope.getByRole('list', { name: 'Changes' }).getByRole('listitem');
+}
 
-test('release, restore and undo, edit details, delete and duplicate a version', async ({ page }) => {
+test('release, see what each version and the current text changed, restore and undo, edit details, delete and duplicate a version', async ({ page }) => {
   await openSample(page);
   // One click and Enter: the tag is suggested.
   await page.getByRole('button', { name: 'Versions' }).click();
@@ -24,20 +38,29 @@ test('release, restore and undo, edit details, delete and duplicate a version', 
   await expect(tags(page)).toHaveText(['v1']);
   await expect(tag).toHaveValue('v2');
   await expect(tag).toBeFocused();
-  // Its thumbnail draws the snapshot.
+  // Its thumbnail draws the snapshot; the oldest has nothing to compare with.
   await expect(version(page, 'v1').locator('.thumb-box').first()).toBeVisible();
+  await expect(summary(version(page, 'v1'))).toHaveText('First version');
+  await expect(summary(current(page))).toHaveText('No changes');
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
 
   // A second one, of other text, with a label and notes; newest first.
   await setText(page, EDITED);
   await page.getByRole('button', { name: 'Versions' }).click();
+  // What a release would contain.
+  await expect(current(page)).toContainText('compared with v1');
+  await expect(summary(current(page))).toHaveText('1 added, 1 changed');
+  await expect(await changes(current(page))).toHaveText(['+VesselService: added member +sail()', '+Added class Lighthouse']);
   await panel(page).getByRole('textbox', { name: 'Label' }).fill('With a lighthouse');
   await panel(page).getByRole('textbox', { name: 'Notes' }).fill('Adds the lighthouse.');
   await panel(page).getByRole('button', { name: 'Release' }).click();
   await expect(tags(page)).toHaveText(['v2', 'v1']);
   await expect(version(page, 'v2')).toContainText('With a lighthouse');
   await expect(version(page, 'v2')).toContainText('Adds the lighthouse.');
+  await expect(summary(version(page, 'v2'))).toHaveText('1 added, 1 changed');
+  await expect(summary(version(page, 'v1'))).toHaveText('First version');
+  await expect(summary(current(page))).toHaveText('No changes');
 
   // Restore is one undoable edit; the versions stay as they were.
   await panel(page).getByRole('button', { name: 'Restore v1' }).click();
@@ -74,6 +97,9 @@ test('release, restore and undo, edit details, delete and duplicate a version', 
   await expect(panel(page).getByRole('status')).toHaveText('Deleted v2.');
   await expect(tags(page)).toHaveText(['v1.0']);
   await expect(panel(page).getByRole('textbox', { name: 'Tag' })).toHaveValue('v2');
+  // The current text is compared with the newest left.
+  await expect(current(page)).toContainText('compared with v1.0');
+  await expect(summary(current(page))).toHaveText('1 added, 1 changed');
 
   // Versions are kept: they are there after a reload.
   await page.reload();
@@ -139,7 +165,7 @@ test('the library shows the latest tag of a diagram with versions, which follow 
   await expect(page.locator('.version-badge')).toHaveCount(0);
 });
 
-test('a sequence diagram has versions too; the palette releases one and shows them', async ({ page }) => {
+test('a sequence diagram has versions too, with what each changed; the palette releases one and shows them', async ({ page }) => {
   await openSample(page, CHECKOUT);
   await page.keyboard.press('ControlOrMeta+k');
   await page.keyboard.type('Release version');
@@ -160,4 +186,25 @@ test('a sequence diagram has versions too; the palette releases one and shows th
   await page.keyboard.type('Show versions');
   await page.keyboard.press('Enter');
   await expect(panel(page).getByRole('button', { name: 'Restore v1' })).toBeFocused();
+  await expect(summary(current(page))).toHaveText('No changes');
+  await page.keyboard.press('Escape');
+
+  // A message added, one removed in a nested group, one relabelled; `autonumber` renumbers the
+  // ones below the new one, which is not a change.
+  await setText(page, CHECKOUT
+    .replace('Checkout -> Order ** : new', 'Checkout -> Checkout : check fraud\nCheckout -> Order ** : new')
+    .replace('    Workers --> Events : packed\n', '')
+    .replace(': Thank you', ': Thanks'));
+  await page.getByRole('button', { name: 'Versions' }).click();
+  const lines = [
+    '+Added message Checkout -> Checkout : check fraud',
+    '−Removed message Workers --> Events : packed',
+    '~Changed message Shop --> Customer : Thanks (label Thank you → Thanks)',
+  ];
+  await expect(summary(current(page))).toHaveText('1 added, 1 changed, 1 removed');
+  await expect(await changes(current(page))).toHaveText(lines);
+  await panel(page).getByRole('button', { name: 'Release' }).click();
+  await expect(tags(page)).toHaveText(['v2', 'v1']);
+  await expect(summary(version(page, 'v2'))).toHaveText('1 added, 1 changed, 1 removed');
+  await expect(await changes(version(page, 'v2'))).toHaveText(lines);
 });

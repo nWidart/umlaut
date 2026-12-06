@@ -2086,6 +2086,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       {versionsShown && (
         <VersionsPanel
           versions={host.versions}
+          text={getText()}
           release={versionsShown.release}
           onRestore={restoreVersion}
           onDuplicate={duplicateVersion}

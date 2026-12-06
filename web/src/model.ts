@@ -217,6 +217,79 @@ export interface SequenceModel {
 export type Model = ClassModel | SequenceModel;
 export type DiagramKind = Model['diagram'];
 
+/** What changed from one text to another, as the diagrams they describe (`diff` in core.ts).
+ *  Comments, blank lines, formatting and a class diagram's statement order are not changes. */
+export type Diff =
+  | ({ diagram: 'class' } & ClassDiff)
+  | ({ diagram: 'sequence' } & SequenceDiff)
+  /** The texts are diagrams of different types: nothing in them compares. */
+  | { diagram: 'kind_changed'; summary: DiffSummary; before: DiagramKind; after: DiagramKind };
+
+export type DiffStatus = 'unchanged' | 'added' | 'removed' | 'changed' | 'moved'; // moved: only its `' @pos` changed
+
+export interface DiffSummary {
+  added: number;
+  removed: number;
+  changed: number;
+  moved: number;
+}
+
+/** One field of a changed thing, by its name in the model; null on the side without a value.
+ *  `order` is a place from 1; `statement` is a sequence row's first line. */
+export interface FieldChange {
+  field: string;
+  before: string | null;
+  after: string | null;
+}
+
+/** One thing of both diagrams: how each model addresses it (an id, or an index into the list that
+ *  holds it), null on the side that does not have it. */
+export interface DiffEntry<R> {
+  status: DiffStatus;
+  before: R | null;
+  after: R | null;
+  changes: FieldChange[];
+}
+
+/** Only what differs. */
+export interface ClassDiff {
+  summary: DiffSummary;
+  elements: ElementDiff[]; // by Element.id
+  packages: DiffEntry<string>[]; // by Package.id: added, removed or moved
+  relations: RelationDiff[]; // by Relation.index
+}
+
+export type ElementDiff = DiffEntry<string> & {
+  kind: ElementKind;
+  name: string; // a note's first line
+  members: MemberDiff[]; // the members of both sides in one order, by index; empty when the same
+};
+
+export type MemberDiff = DiffEntry<number> & { text: string };
+
+export type RelationDiff = DiffEntry<number> & { text: string }; // `Order *-- Line : holds`
+
+export interface SequenceDiff {
+  summary: DiffSummary;
+  participants: ParticipantDiff[]; // every participant of both, in one display order, by id
+  rows: RowDiff[]; // both bodies as one tree
+}
+
+export type ParticipantDiff = DiffEntry<string> & { kind: ParticipantKind; name: string };
+
+/** A statement of the body, by index into the items of its section (of the body at the top). */
+export type RowDiff = DiffEntry<number> & {
+  type: SeqItem['type'];
+  text: string; // its first line
+  sections?: SectionDiff[]; // a group's
+};
+
+/** A group's section, by index into Group.sections; the first has its group's status. */
+export type SectionDiff = DiffEntry<number> & {
+  text: string; // `alt paid`, `else declined`
+  rows: RowDiff[];
+};
+
 // Non-overlapping, sorted, relative to the text passed in.
 export interface TextEdit {
   start: number;

@@ -2,7 +2,7 @@
 import init, * as wasm from './wasm/umlaut_wasm.js';
 import type { RelationRef } from './anchors';
 import { withAt, type Step } from './textEdits';
-import type { DiagramKind, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, Slot, StatementRef, TextEdit } from './model';
+import type { DiagramKind, Diff, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, Slot, StatementRef, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -16,6 +16,9 @@ export const parse = (text: string, undecided: DiagramKind = 'class'): Model => 
 
 /** The diagram type `text` asks for; null when nothing in it decides (an empty diagram). */
 export const detect = (text: string): DiagramKind | null => JSON.parse(wasm.detect(text));
+
+/** What changed from the diagram `before` describes to the one `after` describes. */
+export const diff = (before: string, after: string): Diff => JSON.parse(wasm.diff(before, after));
 
 export const setPositions = (text: string, positions: Record<string, [number, number]>): TextEdit[] =>
   JSON.parse(wasm.set_positions(text, JSON.stringify(positions)));

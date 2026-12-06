@@ -29,6 +29,7 @@
   --danger-soft: #fef2f2;
   --danger-border: #fecaca;
   --warning-text: #a16207;
+  --added-text: #15803d;
   --warning-strong: #92400e;
   --warning-soft: #fffbeb;
   --warning-border: #fde68a;
@@ -113,6 +114,7 @@
   --danger-soft: rgba(248, 113, 113, 0.12);
   --danger-border: rgba(248, 113, 113, 0.35);
   --warning-text: #fbbf24;
+  --added-text: #4ade80;
   --warning-strong: #fcd34d;
   --warning-soft: rgba(251, 191, 36, 0.1);
   --warning-border: rgba(251, 191, 36, 0.3);
@@ -1168,7 +1170,7 @@ dialog.versions-dialog:not([open]) { display: none; }
 .version-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .versions-dialog .version-edit { padding: 0; }
 .version-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
-.version-tag { font-weight: 600; }
+.version-tag, .versions-current-name { font-weight: 600; }
 .version-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .version-date { color: var(--text-secondary); font-size: 12px; }
 .version-notes { margin: 0; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; }
@@ -1178,3 +1180,13 @@ dialog.versions-dialog:not([open]) { display: none; }
 .version .btn.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
 .version .btn.danger:hover { background: var(--danger-hover); border-color: var(--danger-hover); }
 .versions-dialog .toast { bottom: 16px; }
+.versions-current { display: flex; flex-direction: column; gap: 4px; padding: 10px 20px; border-bottom: 1px solid var(--border-subtle); font-size: 13px; }
+.changes-summary { margin: 0; color: var(--text-secondary); font-size: 12px; }
+.changes-toggle { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 2px 4px; margin-left: -4px; border: 0; border-radius: 4px; background: none; color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
+.changes-toggle:hover { color: var(--text-primary); background: var(--border-subtle); }
+.changes-list { list-style: none; margin: 4px 0 0; padding: 0; max-height: 40vh; overflow-y: auto; font-size: 12px; line-height: 1.5; }
+.change { display: flex; gap: 6px; overflow-wrap: anywhere; }
+.change-glyph { flex: none; width: 1ch; font-family: ui-monospace, monospace; font-weight: 600; }
+.change-added .change-glyph { color: var(--added-text); }
+.change-removed .change-glyph { color: var(--danger-text); }
+.change-changed .change-glyph { color: var(--warning-text); }
