@@ -15,9 +15,9 @@ import type { Interaction } from './interaction';
 import {
   EDITABLE_KINDS,
   type ClassModel, type DiagramKind, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
-  type SeqItem, type SeqNote, type SequenceModel,
+  type Group, type GroupKind, type SeqItem, type SeqNote, type SequenceModel,
 } from './model';
-import { isBand, type BandType, type SlotAt } from './seqLayout';
+import { GROUP_KINDS, isBand, rowsIn, takesElse, type BandType, type SlotAt } from './seqLayout';
 import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -106,8 +106,8 @@ export interface AppCommands extends Interaction {
   /** Deletes a participant with every statement that is only about it (one undo step). */
   deleteParticipant(id: string): void;
   /** Opens the label field on a row of the sequence canvas that has one: a message, a divider, a
-   *  delay (by key). */
-  editLabel(key: string): void;
+   *  delay, a group (by key; `section` of a group: 0 its head line, then one per `else`). */
+  editLabel(key: string, section?: number): void;
   /** Changes what a message says (one undo step) and keeps it selected. */
   updateMessage(key: string, change: Partial<core.MessageSpec>): void;
   /** Writes the reply to a message right below it (one undo step), selects it and opens its
@@ -135,6 +135,18 @@ export interface AppCommands extends Interaction {
   insertNote(slot: SlotAt | null, over: string[] | null): void;
   /** Changes what a note of a sequence diagram says (one undo step) and keeps it selected. */
   updateNote(key: string, change: Partial<core.SeqNoteSpec>): void;
+  /** Wraps the selected rows in an `alt` (one undo step), selects it and opens its label field,
+   *  with the kinds to pick from. */
+  wrapRows(): void;
+  /** Writes an empty `alt` into gap `slot` (null: below the selected rows), selects it and opens
+   *  its label field, with the kinds to pick from. */
+  insertGroup(slot: SlotAt | null): void;
+  /** Changes the kind of group `key` (one undo step), keeping it selected. */
+  setGroupKind(key: string, kind: GroupKind): void;
+  /** Adds an `else` at the end of group `key` and opens its label field. */
+  addElse(key: string): void;
+  /** Unwraps group `key`: what it held stays, selected. */
+  unwrapGroup(key: string): void;
 }
 
 export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
@@ -572,11 +584,49 @@ const messageActions: Action[] = [
 const ROW_INSERTS = [['divider', 'Divider', 'D'], ['delay', 'Delay', '.']] as const;
 
 /** What the gutter's `+` and a row's "Insert below" offer. */
-const INSERT_MENU = ['sequence.draftMessage', 'sequence.insert.note', ...ROW_INSERTS.map(([type]) => `sequence.insert.${type}`)];
+const INSERT_MENU = ['sequence.draftMessage', 'sequence.insert.note', ...ROW_INSERTS.map(([type]) => `sequence.insert.${type}`), 'sequence.insert.group'];
 const insertBelow = { label: 'Insert below', items: INSERT_MENU };
 
 /** The selected row, when it is a divider or a delay: a band across the diagram, with its label. */
 const band = (c: ActionContext) => (isBand(c.item) ? c.item : null);
+
+/** The selected row, when it is a group. */
+const groupOf = (c: ActionContext): Group | null => (c.item?.type === 'group' ? c.item : null);
+
+const groupActions: Action[] = [
+  {
+    id: 'sequence.wrap', group: 'Row', label: 'Wrap in group', keys: ['G'],
+    enabled: (c) => !!c.sequence && c.rows.length > 0,
+    run: (c) => c.app.wrapRows(),
+  },
+  {
+    id: 'sequence.insert.group', group: 'Diagram', label: 'New group', menuLabel: 'Group', keys: ['G'],
+    enabled: (c) => !!c.sequence,
+    run: (c) => c.app.insertGroup(c.slot),
+  },
+  {
+    id: 'group.editLabel', group: 'Group', keys: ['Enter', 'F2'],
+    label: (c) => (groupOf(c)?.sections[0].label ? 'Edit label' : 'Add label'),
+    enabled: (c) => !!groupOf(c),
+    run: (c) => c.app.editLabel(c.item!.key, 0),
+  },
+  ...GROUP_KINDS.map((kind): Action => ({
+    id: `group.kind.${kind}`, group: 'Group', label: `Make it ${kind === 'group' ? 'a plain group' : `\`${kind}\``}`, menuLabel: kind,
+    checked: (c) => groupOf(c)?.kind === kind,
+    enabled: (c) => !!groupOf(c) && groupOf(c)!.kind !== kind,
+    run: (c) => c.app.setGroupKind(c.item!.key, kind),
+  })),
+  {
+    id: 'group.addElse', group: 'Group', label: 'Add else',
+    enabled: (c) => !!groupOf(c) && takesElse(groupOf(c)!),
+    run: (c) => c.app.addElse(c.item!.key),
+  },
+  {
+    id: 'group.unwrap', group: 'Group', label: 'Unwrap', keys: ['Shift+G'],
+    enabled: (c) => !!groupOf(c),
+    run: (c) => c.app.unwrapGroup(c.item!.key),
+  },
+];
 
 const rowActions: Action[] = [
   ...([['previous', 'above', -1, 'ArrowUp'], ['next', 'below', 1, 'ArrowDown']] as const).map(([id, where, by, key]): Action => ({
@@ -618,7 +668,11 @@ const rowActions: Action[] = [
     run: (c) => c.app.showInSource(c.item!.range),
   },
   {
-    id: 'row.delete', group: 'Row', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
+    id: 'row.delete', group: 'Row', keys: ['Backspace', 'Delete'], danger: true,
+    label: (c) => {
+      const g = groupOf(c), n = g ? rowsIn(g) : 0;
+      return !g ? 'Delete' : n ? `Delete group and ${plural(n, 'row')}` : 'Delete group';
+    },
     enabled: (c) => !!c.item && !c.message && !c.seqNote,
     run: (c) => c.app.deleteRow(c.item!.key),
   },
@@ -770,6 +824,7 @@ export const ACTIONS: ActionSource[] = [
   ...participantKindActions,
   ...messageActions,
   ...noteActions,
+  ...groupActions,
   ...rowActions,
 
   // Note actions come before class ones: with a note selected, its Enter / ⌫ win.
@@ -1102,7 +1157,7 @@ export const MENUS = {
   message: [
     'message.editLabel', 'message.note', '-', ...MESSAGE_STYLES.map((s) => `message.style.${s.id}`), 'message.dashed', '-',
     ...MESSAGE_BARS.map((b) => `message.${b.id}`), 'message.reply', '-',
-    'message.swap', insertBelow, 'message.showInSource', '-', 'message.delete',
+    'message.swap', 'sequence.wrap', insertBelow, 'message.showInSource', '-', 'message.delete',
   ],
   /** A note of a sequence diagram: on a message, nothing goes below it (its message's block). */
   seqNote: [
@@ -1113,9 +1168,14 @@ export const MENUS = {
     'seqNote.showInSource', '-', 'seqNote.delete',
   ],
   /** A divider or a delay. */
-  band: ['row.editLabel', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
+  band: ['row.editLabel', 'sequence.wrap', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
+  /** A group (`alt`, `loop`...). */
+  group: [
+    'group.editLabel', { label: 'Kind', items: GROUP_KINDS.map((k) => `group.kind.${k}`) }, 'group.addElse', 'group.unwrap', '-',
+    'sequence.wrap', insertBelow, '-', 'row.showInSource', '-', 'row.delete',
+  ],
   /** Any other row of a sequence diagram. */
-  row: [insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
+  row: ['sequence.wrap', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
   /** The gutter's `+` at a gap of a sequence diagram. */
   insert: INSERT_MENU,
 } satisfies Record<string, MenuSpec[]>;

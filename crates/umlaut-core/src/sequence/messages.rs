@@ -13,7 +13,8 @@ use super::edit::{
     statement, written, written_ends,
 };
 use super::items::{
-    ItemEdit, ItemSpec, Slot, checked, entry_at, reference, slot_below, write_item, write_lines,
+    ItemEdit, ItemSpec, Slot, checked, entry_at, item_edit, reference, slot_below, write_item,
+    write_lines,
 };
 use super::model::{Activation, End, Item, Message, SeqHead, StatementRef, split_arrow};
 use super::parser::RIGHT_HEADS;
@@ -372,11 +373,7 @@ pub fn update_message(
     let entry = entry_at(&outline, m.range.start);
     let mut expect = outline;
     expect[entry].text = message_entry(&want, &same);
-    let (edits, outline) = checked(&ctx, edits, &expect)?;
-    Ok(ItemEdit {
-        edits,
-        at: outline[entry].at,
-    })
+    item_edit(&ctx, edits, &expect, entry)
 }
 
 /// Writes the reply to message `r` right below its block, with `label`: an explicit dashed arrow

@@ -3,7 +3,7 @@
 // export and the library's miniature draw the same picture. Participants are columns, spaced so
 // that every label between two of them fits; the body's items are rows, top to bottom.
 import { FONTS, GAP, ICON, LINE_H, NOTE_BAR, TITLE_PAD, stereoText, textWidth, type Rect } from './geometry';
-import type { Group, Message, Participant, ParticipantBox, Range, SeqEnd, SeqItem, SeqNote, SequenceModel, Slot } from './model';
+import type { Group, GroupKind, Message, Participant, ParticipantBox, Range, SeqEnd, SeqItem, SeqNote, SequenceModel, Slot } from './model';
 
 export const SEQ_FONTS = {
   name: FONTS.title,
@@ -40,7 +40,7 @@ const NOTE_OVER = 18;
 export const NOTE_PAD = { x: 10, y: 6, bar: NOTE_BAR };
 /** A frame: `foot` is under its last statement, so that the gap that ends its last section and
  *  the gap below the frame are far enough apart to point at. */
-export const GROUP = { pad: 12, head: 26, section: 24, margin: 5, foot: 10 };
+export const GROUP = { pad: 12, head: 26, section: 24, margin: 5, foot: 10, empty: 30 };
 const BOX_TITLE = 24;
 /** Around a frame's tab and the label beside it. */
 const HEAD_SLACK = 52;
@@ -96,6 +96,9 @@ export interface GroupRow extends RowBase {
   label: string | null;
   /** The `else` lines: their label and the y of their band (`GROUP.section` high). */
   sections: { label: string | null; y: number }[];
+  /** The sections that hold nothing (by index, 0 under the head line): the room they keep, from
+   *  `y` down `GROUP.empty`. */
+  empty: { section: number; y: number }[];
 }
 
 export type SeqRow =
@@ -189,6 +192,13 @@ function groupHead(g: Group): { tab: string; label: string | null; width: number
 
 const bracketed = (label: string | null) => (label ? `[${label}]` : '');
 
+/** A frame section as its tab and label read: "alt [paid]"; `label` instead of the head line's. */
+export const groupTitle = (g: Group, label = groupHead(g).label) => `${groupHead(g).tab}${label ? ` ${bracketed(label)}` : ''}`;
+
+/** The left edge of a frame's tab pill, its width, and where the label beside it starts. */
+export const tabWidth = (tab: string) => textWidth(tab, SEQ_FONTS.tab) + 14;
+export const groupLabelX = (r: GroupRow) => r.frame.x + 6 + tabWidth(r.tab) + 8;
+
 /** The item with key `key`. */
 export function findItem(items: SeqItem[], key: string): SeqItem | undefined {
   const h = holderOf(items, key);
@@ -203,6 +213,17 @@ export const isBand = <T extends { type: string }>(it: T | null | undefined): it
 /** Whether item or row `it` has a label typed over it on the canvas: a message, a divider, a delay. */
 export const hasLabel = <T extends { type: string }>(it: T | null | undefined): it is Extract<T, { type: 'message' | BandType }> =>
   it?.type === 'message' || isBand(it);
+
+/** The kinds of group the canvas writes, in the order its pickers list them. */
+export const GROUP_KINDS: GroupKind[] = ['alt', 'opt', 'loop', 'par', 'break', 'critical', 'group'];
+/** The kinds of group whose sections the canvas offers to split with `else`: those that read as
+ *  alternatives (PlantUML takes an `else` in any group). */
+export const ELSE_KINDS: readonly GroupKind[] = ['alt', 'par', 'critical', 'group'];
+/** Whether the canvas offers `+ else` on group `g`: one of ELSE_KINDS, or one with an `else` already. */
+export const takesElse = (g: Group) => ELSE_KINDS.includes(g.kind) || g.sections.length > 1;
+/** How many rows group `g` holds, those of the groups in it included. */
+export const rowsIn = (g: Group): number =>
+  g.sections.reduce((n, s) => n + s.items.reduce((m, it) => m + 1 + (it.type === 'group' ? rowsIn(it) : 0), 0), 0);
 
 /** The message with key `key`, if that item is one. */
 export function messageIn(items: SeqItem[], key: string): Message | null {
@@ -497,6 +518,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
         rows.push(null!); // the frame's row comes before its content's
         y += GROUP.head;
         const sections: GroupRow['sections'] = [];
+        const empty: GroupRow['empty'] = [];
         const head = groupHead(it);
         let glo = Infinity, ghi = -Infinity;
         it.sections.forEach((s, i) => {
@@ -506,10 +528,14 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
           }
           const before = y;
           const label = i ? s.label ?? 'else' : head.label;
-          const [a, b] = place(s.items, depth + 1, { endOf: it.key, section: i }, `${head.tab}${label ? ` [${label}]` : ''}`, it.key);
+          const [a, b] = place(s.items, depth + 1, { endOf: it.key, section: i }, groupTitle(it, label), it.key);
           glo = Math.min(glo, a);
           ghi = Math.max(ghi, b);
-          if (y === before) y += 12; // an empty section keeps some room
+          if (y === before) {
+            // An empty section keeps room for rows to be dropped in.
+            empty.push({ section: i, y });
+            y += GROUP.empty;
+          }
         });
         y += GROUP.foot;
         if (glo > ghi) {
@@ -520,7 +546,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
         const frame = { x: glo - GROUP.pad, y: top, width: Math.max(ghi - glo + 2 * GROUP.pad, labels), height: y - top };
         growRect(frame);
         eventY.set(it.key, top + GROUP.head / 2);
-        rows[slot] = { ...base, y: top, height: GROUP.head, type: 'group', group: it, frame, tab: head.tab, label: head.label, sections };
+        rows[slot] = { ...base, y: top, height: GROUP.head, type: 'group', group: it, frame, tab: head.tab, label: head.label, sections, empty };
         y += GROUP.margin;
       } else if (it.type === 'divider') {
         rows.push({ ...row(32), type: 'divider', label: it.label });

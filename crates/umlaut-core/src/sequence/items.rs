@@ -13,14 +13,16 @@ use std::ops::Range as Span;
 use serde::{Deserialize, Serialize};
 
 use super::edit::{
-    Broken, Ctx, Entry, err, labelled_entry, lead, listed, node_of, read, same, shape, statement,
-    verdict,
+    Broken, Ctx, Entry, err, labelled_entry, lead, listed, node_of, read, same, section_entry,
+    shape, statement, verdict,
 };
+use super::groups;
 use super::messages::{self, MessageSpec};
-use super::model::{Item, Participant, StatementRef, band_label};
+use super::model::{Group, GroupKind, Item, Participant, SequenceModel, StatementRef, band_label};
 use super::notes::{self, NoteSpec};
-use crate::edit::{EditError, TextEdit, line_start, next_line};
+use crate::edit::{Cause, EditError, TextEdit, line_start, next_line};
 use crate::model::{Range, tokens};
+use crate::parser::line_end;
 use crate::refactor::{removal_edits, whole_lines};
 use crate::syntax::SyntaxKind::*;
 
@@ -55,6 +57,11 @@ pub enum ItemSpec {
     },
     /// A note beside or over participants, or across them all.
     Note(NoteSpec),
+    /// An empty group: `alt label` and its `end`.
+    Group {
+        kind: GroupKind,
+        label: Option<String>,
+    },
 }
 
 /// An edit of a statement, and where the statement starts in the edited text.
@@ -89,10 +96,7 @@ impl Band {
 
     /// `label` trimmed, None when blank; refused when PlantUML would read it otherwise.
     fn label(self, label: Option<&str>) -> Result<Option<&str>, EditError> {
-        let label = label.map(str::trim).filter(|l| !l.is_empty());
-        if label.is_some_and(|l| l.contains(['\n', '\r'])) {
-            return err(format!("a {}'s label is one line", self.kind()));
-        }
+        let label = one_line(label, self.kind())?;
         if matches!(self, Band::Divider)
             && label.is_some_and(|l| l.starts_with('=') || l.ends_with('='))
         {
@@ -119,19 +123,53 @@ impl Band {
     }
 }
 
+/// `label` trimmed, None when blank; refused when it is not one line (the label of a `what`).
+pub(super) fn one_line<'l>(
+    label: Option<&'l str>,
+    what: &str,
+) -> Result<Option<&'l str>, EditError> {
+    let label = label.map(str::trim).filter(|l| !l.is_empty());
+    if label.is_some_and(|l| l.contains(['\n', '\r'])) {
+        return err(format!("a {what}'s label is one line"));
+    }
+    Ok(label)
+}
+
 /// The blanks one level of nesting adds: what the first statement in a group has more than the
 /// group.
-fn unit(ctx: &Ctx, items: &[Item]) -> Option<String> {
+pub(super) fn unit(ctx: &Ctx) -> String {
+    unit_in(ctx, &ctx.model.items).unwrap_or_else(|| "    ".into())
+}
+
+fn unit_in(ctx: &Ctx, items: &[Item]) -> Option<String> {
     items.iter().find_map(|item| {
         let Item::Group(g) = item else { return None };
-        let outer = ctx.indent(g.range.start as usize);
-        let first = g.sections.iter().find_map(|s| s.items.first());
-        let inner = first.map(|i| ctx.indent(i.range().start as usize));
-        let more = inner.and_then(|i| i.strip_prefix(outer));
-        more.filter(|u| !u.is_empty())
+        group_unit(ctx, g)
             .map(str::to_string)
-            .or_else(|| g.sections.iter().find_map(|s| unit(ctx, &s.items)))
+            .or_else(|| g.sections.iter().find_map(|s| unit_in(ctx, &s.items)))
     })
+}
+
+/// The blanks the first statement in group `g` has more than `g`; None when it has no more, or
+/// holds nothing.
+pub(super) fn group_unit<'a>(ctx: &Ctx<'a>, g: &Group) -> Option<&'a str> {
+    let outer = ctx.indent(g.range.start as usize);
+    let first = g.sections.iter().find_map(|s| s.items.first())?;
+    let more = ctx.indent(first.range().start as usize).strip_prefix(outer);
+    more.filter(|u| !u.is_empty())
+}
+
+/// Where each line from `from` to `to` that is not blank starts.
+pub(super) fn filled_lines(src: &str, from: usize, to: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut at = from;
+    while at < to {
+        if !src[at..line_end(src, at)].trim().is_empty() {
+            out.push(at);
+        }
+        at = next_line(src, at);
+    }
+    out
 }
 
 /// The place of the statement `r` in `items`.
@@ -182,6 +220,57 @@ pub(super) fn slot_below(items: &[Item], r: &StatementRef) -> Option<Slot> {
     find(items, r, Slot::End { end: true })
 }
 
+/// The blocks from `first` to `last` (either first), side by side in one list (the body, or a
+/// section of a group): the list, and their places in it in text order. Statements of different
+/// lists are refused with `refused`, naming the blocks of one list that hold them both.
+pub(super) fn blocks<'m>(
+    model: &'m SequenceModel,
+    first: &StatementRef,
+    last: &StatementRef,
+    refused: &str,
+) -> Result<(&'m [Item], usize, usize), EditError> {
+    /// The list that holds the statements at `a` and `b` (a <= b), the deepest one, and the places
+    /// in it of the blocks that do.
+    fn around(items: &[Item], a: u32, b: u32) -> Option<(&[Item], usize, usize)> {
+        let at = |x: u32| {
+            let holds =
+                |it: &Item| it.range().start <= x && x < it.range().end.max(it.range().start + 1);
+            items.iter().position(holds)
+        };
+        let (i, j) = (at(a)?, at(b)?);
+        if let (true, Item::Group(g)) = (i == j, &items[i])
+            && g.range.start < a
+        {
+            let section = |x: u32| g.sections.iter().rposition(|s| s.head_range.start < x);
+            if let Some(k) = section(a).filter(|&k| section(b) == Some(k)) {
+                return around(&g.sections[k].items, a, b).or(Some((items, i, j)));
+            }
+        }
+        Some((items, i, j))
+    }
+    statement(model, first)?;
+    statement(model, last)?;
+    let (a, b) = (first.at.min(last.at), first.at.max(last.at));
+    let gone = || EditError::new(format!("the {} is no longer there", first.kind));
+    let (list, i, j) = around(&model.items, a, b).ok_or_else(gone)?;
+    if let (Some(x), Some(y)) = (index(list, first), index(list, last)) {
+        return Ok((list, x.min(y), x.max(y)));
+    }
+    let cause = Cause::Cuts {
+        first: list[i].range().start,
+        last: list[j].range().start,
+    };
+    Err(EditError::because(refused, cause))
+}
+
+/// The whole lines of `r`, with their line break; None when another statement shares one.
+pub(super) fn own_lines(src: &str, r: Range) -> Option<Range> {
+    let (start, end) = (r.start as usize, r.end as usize);
+    let alone = src[line_start(src, start)..start].trim().is_empty()
+        && src[end..line_end(src, end)].trim().is_empty();
+    alone.then(|| whole_lines(src, r))
+}
+
 /// Whether `item` is a `/ note`, beside the note above it.
 pub(super) fn aligned(item: Option<&Item>) -> bool {
     matches!(item, Some(Item::Note(n)) if n.aligned)
@@ -207,6 +296,11 @@ pub(super) struct Place {
     apart: bool,
 }
 
+/// Whether a line of the outline closes a group's section: an `else`, or the `end`.
+fn is_closer(text: &str) -> bool {
+    text == "end" || text.starts_with("else ")
+}
+
 pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, EditError> {
     let src = ctx.src;
     // After the statement `last` of a list, with its blanks.
@@ -214,8 +308,8 @@ pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, 
         let at = next_line(src, last.range().end as usize);
         (at, ctx.indent(last.range().start as usize).to_string())
     };
-    let entry = |at: u32, texts: &[&str]| {
-        let found = |e: &Entry| e.at == at && (texts.is_empty() || texts.contains(&&*e.text));
+    let entry = |at: u32, closes: bool| {
+        let found = |e: &Entry| e.at == at && (!closes || is_closer(&e.text));
         outline
             .iter()
             .position(found)
@@ -230,7 +324,7 @@ pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, 
             }
             let from = item.range().start;
             let line = line_start(src, from as usize);
-            (line, ctx.indent(line).to_string(), entry(from, &[])?)
+            (line, ctx.indent(line).to_string(), entry(from, false)?)
         }
         Slot::EndOf { end_of, section } => {
             let Item::Group(g) = statement(&ctx.model, end_of)? else {
@@ -242,7 +336,7 @@ pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, 
             let (at, indent) = s.items.last().map_or_else(
                 || {
                     let outer = ctx.indent(g.range.start as usize);
-                    let unit = unit(ctx, &ctx.model.items).unwrap_or_else(|| "    ".into());
+                    let unit = unit(ctx);
                     let under = next_line(src, s.head_range.end as usize);
                     (under, format!("{outer}{unit}"))
                 },
@@ -251,7 +345,7 @@ pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, 
             // What closes the section: the next `else`, or the group's `end`.
             let closer = g.sections.get(section + 1);
             let closer = closer.map_or(g.range.end, |next| next.head_range.start);
-            (at, indent, entry(closer, &["else", "end"])?)
+            (at, indent, entry(closer, true)?)
         }
         Slot::End { .. } => {
             let (at, indent) = ctx.model.items.last().map_or_else(
@@ -303,6 +397,21 @@ pub(super) fn checked(
     Ok((edits, outline))
 }
 
+/// `edits` checked against the outline `expect` (see `checked`), with where the statement at
+/// `entry` of it starts then.
+pub(super) fn item_edit(
+    ctx: &Ctx,
+    edits: Vec<TextEdit>,
+    expect: &[Entry],
+    entry: usize,
+) -> Result<ItemEdit, EditError> {
+    let (edits, outline) = checked(ctx, edits, expect)?;
+    Ok(ItemEdit {
+        edits,
+        at: outline[entry].at,
+    })
+}
+
 /// Writes the statement `spec` into `slot`, with the blanks of the statement beside it (in a
 /// group that holds nothing yet: one level more than the group).
 pub fn add_item(src: &str, slot: &Slot, spec: &ItemSpec) -> Result<ItemEdit, EditError> {
@@ -322,6 +431,12 @@ pub(super) fn write_item(ctx: &Ctx, slot: &Slot, spec: &ItemSpec) -> Result<Item
         ItemSpec::Note(spec) => {
             let (lines, entry) = notes::note_lines(ctx, spec)?;
             (lines, vec![entry])
+        }
+        ItemSpec::Group { kind, label } => {
+            let label = groups::section_label(label.as_deref())?;
+            let head = groups::head_line(kind.keyword(), label);
+            let entry = section_entry(0, *kind, label);
+            (format!("{head}\nend"), vec![entry, "end".into()])
         }
     };
     write_lines(ctx, slot, &lines, new)
@@ -348,11 +463,12 @@ pub(super) fn write_lines(
     let mut expect = outline;
     let added = new.into_iter().map(|text| Entry { at: u32::MAX, text });
     expect.splice(place.entry..place.entry, added);
-    let (edits, outline) = checked(ctx, vec![TextEdit::insert(place.at, text)], &expect)?;
-    Ok(ItemEdit {
-        edits,
-        at: outline[place.entry].at,
-    })
+    item_edit(
+        ctx,
+        vec![TextEdit::insert(place.at, text)],
+        &expect,
+        place.entry,
+    )
 }
 
 /// Deletes the statement `r` with the lines that depend on it: a message's bare notes and the
@@ -391,6 +507,9 @@ pub fn set_item_label(src: &str, r: &StatementRef, label: &str) -> Result<ItemEd
         return notes::update_note(src, r, &spec);
     }
     let item = statement(&ctx.model, r)?;
+    if let Item::Group(g) = item {
+        return groups::relabel_section(&ctx, r, g, 0, label);
+    }
     if let Item::Message(m) = item {
         let spec = MessageSpec {
             from: m.from.clone(),
@@ -432,9 +551,5 @@ pub fn set_item_label(src: &str, r: &StatementRef, label: &str) -> Result<ItemEd
     let mut expect = shape(&ctx.model, &same, None);
     let entry = entry_at(&expect, r.at);
     expect[entry].text = labelled_entry(item.kind(), label);
-    let (edits, outline) = checked(&ctx, vec![edit], &expect)?;
-    Ok(ItemEdit {
-        edits,
-        at: outline[entry].at,
-    })
+    item_edit(&ctx, vec![edit], &expect, entry)
 }

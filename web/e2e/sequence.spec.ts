@@ -649,7 +649,7 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   await selectedRows(page).click({ button: 'right' });
   await expect(menu(page).locator('.ctx-item')).toHaveText([
     'Edit label↵', 'Add noteN', 'Sync (->)1', 'Async (->>)2', 'Reply (-->)3', 'Dashed line4', 'Activate targetX', /^Deactivate source(⇧X|Shift\+X)$/, 'Add replyR',
-    'Swap endsS', 'Insert below', 'Show in source', 'Delete⌫',
+    'Swap endsS', 'Wrap in groupG', 'Insert below', 'Show in source', 'Delete⌫',
   ]);
   await menu(page).locator('.ctx-item', { hasText: 'Delete' }).click();
   await expectSource(page, 'participant Carol\n\nBob -> Carol : forward\n');
@@ -886,7 +886,7 @@ test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert bel
     await page.mouse.move(body.x + 12, row.y + row.height + 2);
     await expect(page.locator('.seq-scope')).toHaveText('Inside alt [ok]');
     await plus.click();
-    await expect(menu(page).locator('.ctx-item')).toHaveText(['MessageM', 'NoteN', 'DividerD', 'Delay.']);
+    await expect(menu(page).locator('.ctx-item')).toHaveText(['MessageM', 'NoteN', 'DividerD', 'Delay.', 'GroupG']);
   };
 
   // From the gutter, last in the frame's first section: a divider with its label, then a delay
@@ -938,7 +938,7 @@ test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert bel
   await page.keyboard.press('Backspace');
   await expectSource(page, 'note right: first\n== Begin ==\nalt ok\n');
   await band('divider').click({ button: 'right' });
-  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit label↵', 'Insert below', 'Show in source', 'Delete⌫']);
+  await expect(menu(page).locator('.ctx-item')).toHaveText(['Edit label↵', 'Wrap in groupG', 'Insert below', 'Show in source', 'Delete⌫']);
   await menu(page).getByText('Delete').click();
   await expectSource(page, 'note right: first\nalt ok\n');
   for (let i = 0; i < 3; i++) await undo(page);
@@ -1141,5 +1141,87 @@ test('N writes a note right of the selected message or over the selected partici
   await expectNotInSource(page, 'both');
   // Each was one step.
   for (let i = 0; i < 10; i++) await undo(page);
+  expect(await source(page)).toBe(MOVES);
+});
+
+test('G wraps the selected rows in a group, whose kind is picked and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands, it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
+  await openSequence(page, MOVES);
+  const field = (name: string) => page.getByRole('textbox', { name });
+  const groupHead = (n: number) => page.locator('.seq-row[data-type="group"]:not([data-section])').nth(n);
+
+  // A range wrapped: a kind picked and a label typed, written with it as one undo step.
+  await (await rowOf(page, 'hello')).click();
+  await (await rowOf(page, 'done')).click({ modifiers: ['Shift'] });
+  await page.keyboard.press('g');
+  await expect(field('Group label')).toBeFocused();
+  await page.locator('.seq-kinds').getByRole('button', { name: 'loop' }).click();
+  await expect(field('Group label')).toBeFocused();
+  await page.keyboard.type('retry');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '\nloop retry\n  Alice -> Bob : hello\n  note right: first\n  alt ok\n    Bob -> Carol : forward\n  else no\n    Bob -> Alice : sorry\n  end\n  Carol --> Alice : done\nend\n@enduml');
+  await expect(groupHead(0)).toHaveAttribute('aria-selected', 'true');
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // One row, left without a label; its menu changes the kind, a double-click on its tab the label.
+  await (await rowOf(page, 'hello')).click();
+  await page.keyboard.press('g');
+  await page.keyboard.press('Escape');
+  await expectSource(page, '\nalt\n  Alice -> Bob : hello\n  note right: first\nend\nalt ok\n');
+  await groupHead(0).click({ button: 'right' });
+  await expect(menu(page).locator('.ctx-item').last()).toHaveText('Delete group and 1 row⌫');
+  await menu(page).getByText('Kind').click();
+  await page.locator('.ctx-menu .ctx-item', { hasText: /^opt$/ }).click();
+  await expectSource(page, '\nopt\n  Alice -> Bob : hello\n');
+  await groupHead(0).dblclick();
+  await expect(field('Group label')).toHaveValue('');
+  await page.keyboard.type('maybe');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '\nopt maybe\n  Alice -> Bob : hello\n');
+
+  // The selected alt's + else adds a section, labelled over its band; a double-click on the band
+  // edits it, and the inspector lists it.
+  await groupHead(1).click();
+  await page.getByRole('button', { name: '+ else' }).click();
+  await expect(field('Else label')).toBeFocused();
+  await page.keyboard.type('later');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '  Bob -> Alice : sorry\nelse later\nend\n');
+  await page.locator('.seq-row[data-type="group"][data-section="2"]').dblclick();
+  await expect(field('Else label')).toHaveValue('later');
+  await page.keyboard.type('never');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '  Bob -> Alice : sorry\nelse never\nend\n');
+  await expect(inspector(page).getByRole('textbox', { name: 'Else 2 label' })).toHaveValue('never');
+  await inspector(page).getByRole('button', { name: 'Remove else 1' }).click();
+  await expectSource(page, 'alt ok\n  Bob -> Carol : forward\n  Bob -> Alice : sorry\nelse never\nend\n');
+
+  // Unwrapped from its menu: its rows stay, selected.
+  await groupHead(0).click({ button: 'right' });
+  await menu(page).getByText('Unwrap').click();
+  await expectSource(page, 'participant Carol\n\nAlice -> Bob : hello\nnote right: first\nalt ok\n');
+  await expect(await rowOf(page, 'hello')).toHaveAttribute('aria-selected', 'true');
+
+  // An empty group from the gutter shows where rows go; one dropped there goes in.
+  const done = (await (await rowOf(page, 'done')).boundingBox())!;
+  const body = (await page.locator('.seq-body').boundingBox())!;
+  await page.mouse.move(body.x + 12, done.y + done.height + 2);
+  await page.locator('.seq-gutter').click();
+  await menu(page).getByText('Group').click();
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'Carol --> Alice : done\nalt\nend\n@enduml');
+  // The emptied `else` has one too.
+  const zone = page.locator('.seq-drop-zone').last();
+  await expect(page.locator('.seq-drop-zone')).toHaveCount(2);
+  await expect(zone).toHaveText('Drop rows here or press M');
+  const from = await labelOf(page, 'done'), to = await center(zone);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, to.y, { steps: 10 });
+  await expect(page.locator('.seq-scope')).toHaveText('Inside alt');
+  await page.mouse.up();
+  await expectSource(page, '\nalt\n  Carol --> Alice : done\nend\n@enduml');
+  await expect(page.locator('.seq-drop-zone')).toHaveCount(1);
+  for (let i = 0; i < 9; i++) await undo(page);
   expect(await source(page)).toBe(MOVES);
 });

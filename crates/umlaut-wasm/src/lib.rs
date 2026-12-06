@@ -537,8 +537,9 @@ fn slot_arg(src: &str, slot: &str) -> Result<umlaut_core::sequence::Slot, Refusa
 
 /// Writes a statement into a gap `slot` (as in `slot_arg`) of a sequence diagram's body. `spec`:
 /// JSON `{ type: 'message', from, to, head, dashed, label, activate?, deactivate? }`,
-/// `{ type: 'divider', label }`, `{ type: 'delay', label }` or
-/// `{ type: 'note', placement, over, shape, text, color }`. Returns `{ edits, at }`.
+/// `{ type: 'divider', label }`, `{ type: 'delay', label }`,
+/// `{ type: 'note', placement, over, shape, text, color }` or `{ type: 'group', kind, label }`.
+/// Returns `{ edits, at }`.
 #[wasm_bindgen]
 pub fn add_item(src: &str, slot: &str, spec: &str) -> Result<String, Refusal> {
     let slot = slot_arg(src, slot)?;
@@ -625,4 +626,75 @@ pub fn move_blocks(src: &str, first: &str, last: &str, slot: &str) -> Result<Str
         edits_json(src, r.edits),
         to_json(&moved)
     ))
+}
+
+/// `kind`: a group's keyword (`alt`, `loop`...).
+fn group_kind(kind: &str) -> Result<umlaut_core::sequence::GroupKind, Refusal> {
+    kind.parse().map_err(|e: String| Refusal::new(&e))
+}
+
+/// Wraps the blocks from `first` to `last` (side by side in one section) in a group of `kind`
+/// labelled `label` (blank: none). Returns `{ edits, at }`, `at` where the group starts.
+#[wasm_bindgen]
+pub fn wrap_blocks(
+    src: &str,
+    first: &str,
+    last: &str,
+    kind: &str,
+    label: &str,
+) -> Result<String, Refusal> {
+    let (first, last) = (statement_ref(src, first)?, statement_ref(src, last)?);
+    let r = umlaut_core::sequence::wrap_blocks(src, &first, &last, group_kind(kind)?, Some(label));
+    item_edit_json(src, r)
+}
+
+/// Unwraps group `group`: its head, `else` and `end` lines go, what it holds stays.
+#[wasm_bindgen]
+pub fn unwrap_group(src: &str, group: &str) -> Result<String, Refusal> {
+    let r = statement_ref(src, group)?;
+    edits(src, umlaut_core::sequence::unwrap_group(src, &r))
+}
+
+/// Makes group `group` one of `kind`. Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn set_group_kind(src: &str, group: &str, kind: &str) -> Result<String, Refusal> {
+    let r = statement_ref(src, group)?;
+    item_edit_json(
+        src,
+        umlaut_core::sequence::set_group_kind(src, &r, group_kind(kind)?),
+    )
+}
+
+/// Labels section `section` of group `group` (0: its head, then one per `else`; blank: none).
+/// Returns `{ edits, at }`, `at` where the group starts.
+#[wasm_bindgen]
+pub fn set_section_label(
+    src: &str,
+    group: &str,
+    section: usize,
+    label: &str,
+) -> Result<String, Refusal> {
+    let r = statement_ref(src, group)?;
+    item_edit_json(
+        src,
+        umlaut_core::sequence::set_section_label(src, &r, section, label),
+    )
+}
+
+/// Writes an `else` labelled `label` (blank: none) into gap `slot` (as in `slot_arg`) of a group.
+/// Returns `{ edits, at }`, `at` where the `else` starts.
+#[wasm_bindgen]
+pub fn add_else(src: &str, slot: &str, label: &str) -> Result<String, Refusal> {
+    let slot = slot_arg(src, slot)?;
+    item_edit_json(
+        src,
+        umlaut_core::sequence::add_else(src, &slot, Some(label)),
+    )
+}
+
+/// Removes the `else` opening section `section` (from 1) of group `group`. Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn remove_else(src: &str, group: &str, section: usize) -> Result<String, Refusal> {
+    let r = statement_ref(src, group)?;
+    item_edit_json(src, umlaut_core::sequence::remove_else(src, &r, section))
 }
