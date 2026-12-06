@@ -434,3 +434,61 @@ pub fn set_participant_order(src: &str, id: &str, order: &str) -> Result<String,
 pub fn remove_participant_orders(src: &str) -> Result<String, JsError> {
     edits(src, umlaut_core::sequence::remove_participant_orders(src))
 }
+
+/// `r`: JSON `{ at, kind }`, `at` a UTF-16 offset where the statement's text starts.
+fn statement_ref(src: &str, r: &str) -> Result<umlaut_core::StatementRef, JsError> {
+    let mut r: umlaut_core::StatementRef = serde_json::from_str(r)?;
+    r.at = Utf16Map::new(src).byte(r.at);
+    Ok(r)
+}
+
+/// `{ edits, at }`: an edit of a message with the UTF-16 offset where the message starts in the
+/// edited text.
+fn message_edit_json(
+    src: &str,
+    result: Result<umlaut_core::sequence::MessageEdit, umlaut_core::EditError>,
+) -> Result<String, JsError> {
+    let r = result?;
+    let at = Utf16Map::new(&umlaut_core::apply(src, &r.edits)).offset(r.at);
+    Ok(format!(
+        r#"{{"edits":{},"at":{at}}}"#,
+        edits_json(src, r.edits)
+    ))
+}
+
+fn message_spec(spec: &str) -> Result<umlaut_core::sequence::MessageSpec, JsError> {
+    Ok(serde_json::from_str(spec)?)
+}
+
+/// Writes a message into a gap of a sequence diagram's body. `slot`: JSON `{ before: ref }`,
+/// `{ endOf: ref, section }` or `{ end: true }`, `ref` as `{ at, kind }`. `spec`: JSON
+/// `{ from, to, head, dashed, label }`. Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn add_message(src: &str, slot: &str, spec: &str) -> Result<String, JsError> {
+    use umlaut_core::sequence::Slot;
+    let mut slot: Slot = serde_json::from_str(slot)?;
+    if let Slot::Before { before: r } | Slot::EndOf { end_of: r, .. } = &mut slot {
+        r.at = Utf16Map::new(src).byte(r.at);
+    }
+    message_edit_json(
+        src,
+        umlaut_core::sequence::add_message(src, &slot, &message_spec(spec)?),
+    )
+}
+
+/// Makes message `message` say `spec`, rewriting only what differs. Returns `{ edits, at }`.
+#[wasm_bindgen]
+pub fn update_message(src: &str, message: &str, spec: &str) -> Result<String, JsError> {
+    let r = statement_ref(src, message)?;
+    message_edit_json(
+        src,
+        umlaut_core::sequence::update_message(src, &r, &message_spec(spec)?),
+    )
+}
+
+/// Deletes message `message` with the lines that depend on it.
+#[wasm_bindgen]
+pub fn delete_message(src: &str, message: &str) -> Result<String, JsError> {
+    let r = statement_ref(src, message)?;
+    edits(src, umlaut_core::sequence::delete_message(src, &r))
+}

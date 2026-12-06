@@ -87,7 +87,7 @@ pub struct ParticipantBox {
     pub range: Range,
 }
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     Left,
@@ -96,7 +96,7 @@ pub enum Side {
 
 /// Where a message starts or ends: a participant, or the edge of the diagram (`[`, `]`; `short`
 /// for `?`, an arrow that stops near its participant).
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum End {
     Participant { id: String },
@@ -113,7 +113,7 @@ impl End {
 }
 
 /// The arrowhead at one end of a message. `Half*`: only the barb above (`up`) or below the line.
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SeqHead {
     None,
@@ -600,16 +600,16 @@ fn head_of(dressing: &str, left: bool) -> SeqHead {
 }
 
 /// An arrow as written, split at its line: `o<`, `--`, `#red`, `>x`.
-struct ArrowParts<'a> {
-    left: &'a str,
+pub(super) struct ArrowParts<'a> {
+    pub left: &'a str,
     /// How many `-` the line has: more than one draws it dashed.
     dashes: usize,
     /// What is written between `[` and `]` inside the line.
-    style: &'a str,
-    right: &'a str,
+    pub style: &'a str,
+    pub right: &'a str,
 }
 
-fn split_arrow(arrow: &str) -> ArrowParts<'_> {
+pub(super) fn split_arrow(arrow: &str) -> ArrowParts<'_> {
     let dashes = |at: usize| arrow[at..].bytes().take_while(|&c| c == b'-').count();
     let start = arrow.find('-').unwrap_or(arrow.len());
     let first = dashes(start);

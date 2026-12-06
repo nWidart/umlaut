@@ -1,7 +1,8 @@
 //! Sequence diagrams: their grammar (on the tree the class grammar shares), their model and the
-//! canvas edits of their participants.
+//! canvas edits of their participants and messages.
 
 pub mod edit;
+pub mod messages;
 pub mod model;
 pub mod parser;
 
@@ -11,6 +12,7 @@ pub use edit::{
     set_participant_alias, set_participant_color, set_participant_kind, set_participant_order,
     set_participant_stereotypes, statement,
 };
+pub use messages::{MessageEdit, MessageSpec, Slot, add_message, delete_message, update_message};
 pub use model::{
     Activation, End, Group, GroupKind, Item, LifecycleOp, Message, Note, NoteShape, Participant,
     ParticipantBox, ParticipantKind, Placement, Section, SeqHead, SequenceModel, Side,
