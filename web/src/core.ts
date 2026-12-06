@@ -1,6 +1,6 @@
 // Thin typed wrapper over the wasm core. The generated package lives in ./wasm (built by scripts/build-wasm.sh).
 import init, * as wasm from './wasm/umlaut_wasm.js';
-import type { ElementKind, Model, RelationKind, TextEdit } from './model';
+import type { DiagramKind, ElementKind, Model, RelationKind, TextEdit } from './model';
 import type { RelationRef } from './relationIds';
 
 let ready: Promise<unknown> | null = null;
@@ -11,6 +11,9 @@ export function loadCore(): Promise<unknown> {
 
 /** The model of `text`: a class diagram's or a sequence diagram's, as the text asks. */
 export const parse = (text: string): Model => JSON.parse(wasm.parse(text));
+
+/** The diagram type `text` asks for; null when nothing in it decides (an empty diagram). */
+export const detect = (text: string): DiagramKind | null => JSON.parse(wasm.detect(text));
 
 export const setPositions = (text: string, positions: Record<string, [number, number]>): TextEdit[] =>
   JSON.parse(wasm.set_positions(text, JSON.stringify(positions)));

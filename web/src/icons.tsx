@@ -111,6 +111,8 @@ export const MinimapIcon = () => <Svg><rect x="1.5" y="2.5" width="13" height="1
 export const FocusIcon = ({ size = 16 }: { size?: number }) => <Svg size={size}><circle cx="8" cy="8" r="2" /><circle cx="8" cy="8" r="5.5" /><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15" /></Svg>;
 export const MoreIcon = () => <Svg><circle cx="3.5" cy="8" r=".6" fill="currentColor" /><circle cx="8" cy="8" r=".6" fill="currentColor" /><circle cx="12.5" cy="8" r=".6" fill="currentColor" /></Svg>;
 export const DiagramIcon = () => <Svg><rect x="2" y="2.5" width="6" height="4.5" rx=".8" /><rect x="8" y="9" width="6" height="4.5" rx=".8" /><path d="M5 7v4h3" /></Svg>;
+/** Two lifelines and a message between them. */
+export const SequenceIcon = () => <Svg><rect x="2" y="2" width="4" height="3" rx=".8" /><rect x="10" y="2" width="4" height="3" rx=".8" /><path d="M4 5v9M12 5v9M4 9.5h7.5m-2-2 2 2-2 2" /></Svg>;
 export const Chevron = ({ open }: { open: boolean }) => <Svg size={12}><path d={open ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} /></Svg>;
 /** Points up: for a control whose menu opens above it. */
 export const ChevronUpIcon = () => <Svg size={12}><path d="m4 10 4-4 4 4" /></Svg>;

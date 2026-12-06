@@ -11,7 +11,8 @@ use serde::Serialize;
 use crate::model::{Model, analyze};
 use crate::sequence::{self, SequenceModel};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum DiagramKind {
     Class,
     Sequence,

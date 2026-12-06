@@ -4,7 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { isTyping } from './actions';
 import { ContextMenu, type MenuItem, type MenuState } from './ContextMenu';
 import type { Host } from './host';
-import { Chevron, DiagramIcon, FolderIcon, GridIcon, ImportIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, StarIcon } from './icons';
+import type { DiagramKind } from './model';
+import { Chevron, DiagramIcon, FolderIcon, GridIcon, ImportIcon, LibraryIcon, ListIcon, LogoMark, MoreIcon, PlusIcon, SearchIcon, SequenceIcon, StarIcon } from './icons';
 import {
   EXTENSIONS, SORTS, TEMPLATES, baseName, displayName, extensionOf, isDiagramFile, isInside, joinPath, matchedSymbols, matches, nameError, parentOf, sortEntries,
   type LibraryEntry, type Listing, type SortKey, type Template,
@@ -23,6 +24,12 @@ type Dialog =
   | { kind: 'rename'; entry: LibraryEntry }
   | { kind: 'move'; entry: LibraryEntry }
   | { kind: 'delete'; entry: LibraryEntry };
+
+/** The diagram types a new diagram can be, as the new-diagram dialog offers them. */
+const DIAGRAM_TYPES: { kind: DiagramKind; label: string; icon: ReactNode }[] = [
+  { kind: 'class', label: 'Class diagram', icon: <DiagramIcon /> },
+  { kind: 'sequence', label: 'Sequence diagram', icon: <SequenceIcon /> },
+];
 
 const DRAG_TYPE = 'application/x-umlaut-path';
 const DOTTED = EXTENSIONS.map((e) => `.${e}`);
@@ -725,7 +732,7 @@ function EmptyState({ searching, query, scope, onNew, onClear }: { searching: bo
   return (
     <div className="lib-empty">
       <h2>{scope.kind === 'folder' && scope.path ? 'This folder is empty' : 'No diagrams yet'}</h2>
-      <p>Create a class diagram, import a .puml file, or drag one here.</p>
+      <p>Create a class or sequence diagram, import a .puml file, or drag one here.</p>
       <div className="lib-empty-actions"><button className="btn primary" onClick={onNew}><PlusIcon />New diagram</button></div>
     </div>
   );
@@ -756,7 +763,12 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [template, setTemplate] = useState(TEMPLATES[0]);
+  // The type chosen last time, so someone who draws sequence diagrams lands on them.
+  const [type, setType] = useStored<DiagramKind>('umlaut.library.newDiagram', DIAGRAM_TYPES.map((t) => t.kind), 'class');
+  const [picked, setPicked] = useState<Template | null>(null);
+  const templates = TEMPLATES.filter((t) => t.diagram === type);
+  // Each type starts on its own first template.
+  const template = picked?.diagram === type ? picked : templates[0];
 
   useLayoutEffect(() => {
     ref.current?.showModal();
@@ -795,6 +807,16 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
     <dialog ref={ref} className="editor-dialog lib-dialog" onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}>
       <form onSubmit={submit}>
         <div className="dialog-head"><h1>{heading}</h1></div>
+        {dialog.kind === 'new-diagram' && (
+          <div className="segmented" role="radiogroup" aria-label="Diagram type">
+            {DIAGRAM_TYPES.map((t) => (
+              <label key={t.kind} className={t.kind === type ? 'checked' : ''}>
+                <input type="radio" name="diagram" checked={t.kind === type} onChange={() => setType(t.kind)} />
+                {t.icon}{t.label}
+              </label>
+            ))}
+          </div>
+        )}
         {named && (
           <div className="field">
             <label htmlFor="lib-name">Name</label>
@@ -813,9 +835,9 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
         {dialog.kind === 'new-diagram' && (
           <fieldset className="templates">
             <legend>Start from</legend>
-            {TEMPLATES.map((t) => (
+            {templates.map((t) => (
               <label key={t.name} className="template">
-                <input type="radio" name="template" checked={t === template} onChange={() => setTemplate(t)} />
+                <input type="radio" name="template" checked={t === template} onChange={() => setPicked(t)} />
                 <span className="template-name">{t.name}</span>
                 <span className="template-desc">{t.description}</span>
                 <TemplateThumbnail template={t} />

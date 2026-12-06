@@ -41,6 +41,13 @@ pub fn parse(src: &str) -> String {
     to_json(&umlaut_core::read(src).into_utf16(src))
 }
 
+/// The diagram type `src` asks for: JSON `"class"` or `"sequence"`, `null` when its text does not
+/// decide.
+#[wasm_bindgen]
+pub fn detect(src: &str) -> String {
+    to_json(&umlaut_core::detect(src))
+}
+
 /// `positions`: JSON object `{ "<element id>": [x, y] }`.
 #[wasm_bindgen]
 pub fn set_positions(src: &str, positions: &str) -> Result<String, JsError> {
