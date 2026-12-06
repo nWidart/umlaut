@@ -219,19 +219,23 @@ export interface MessageSpec {
 /** What `m` says now: the spec that changes nothing. */
 export const messageSpec = (m: Message): MessageSpec => ({ from: m.from, to: m.to, head: m.head, dashed: m.dashed, label: m.label });
 
-export interface MessageEdit {
+/** What a new statement of a sequence diagram's body says. */
+export type ItemSpec = ({ type: 'message' } & MessageSpec) | { type: 'divider' | 'delay'; label: string | null };
+
+export interface ItemEdit {
   edits: TextEdit[];
-  /** Where the message starts in the edited text. */
+  /** Where the statement starts in the edited text. */
   at: number;
 }
 
-/** Writes a message into a gap of the body, between two participants that are there. */
-export const addMessage = (text: string, slot: Slot, spec: MessageSpec): MessageEdit =>
-  JSON.parse(wasm.add_message(text, JSON.stringify(slot), JSON.stringify(spec)));
+/** Writes a statement into a gap of the body (a message between two participants that are there),
+ *  with the blanks of the statement beside it. */
+export const addItem = (text: string, slot: Slot, spec: ItemSpec): ItemEdit =>
+  JSON.parse(wasm.add_item(text, JSON.stringify(slot), JSON.stringify(spec)));
 
 /** Rewrites what differs from `spec`: an end, the arrow's head or line, the label. The side the
  *  arrow points to, its colour and a `++` after it stay as written. */
-export const updateMessage = (text: string, message: StatementRef, spec: MessageSpec): MessageEdit =>
+export const updateMessage = (text: string, message: StatementRef, spec: MessageSpec): ItemEdit =>
   JSON.parse(wasm.update_message(text, JSON.stringify(message), JSON.stringify(spec)));
 
 /** The step that changes what message `m`, at `ref`, says by `change`; `got` hears where it starts
@@ -239,8 +243,13 @@ export const updateMessage = (text: string, message: StatementRef, spec: Message
 export const messageUpdate = (ref: StatementRef, m: Message, change: Partial<MessageSpec>, got: (at: number) => void): Step =>
   withAt((t) => updateMessage(t, ref, { ...messageSpec(m), ...change }), got);
 
-/** Deletes a message with the lines that depend on it (its notes, `activate`...). */
-export const deleteMessage = (text: string, message: StatementRef) => edits(wasm.delete_message(text, JSON.stringify(message)));
+/** Gives a message, a divider or a delay a label (blank: none), rewriting only the label where it can. */
+export const setItemLabel = (text: string, item: StatementRef, label: string): ItemEdit =>
+  JSON.parse(wasm.set_item_label(text, JSON.stringify(item), label));
+
+/** Deletes a statement with the lines that depend on it (a message's notes and `activate`
+ *  lines, all a group holds, the `/ note` beside a note). */
+export const deleteItem = (text: string, item: StatementRef) => edits(wasm.delete_item(text, JSON.stringify(item)));
 
 export interface BlockMove {
   edits: TextEdit[];

@@ -20,7 +20,7 @@ use crate::edit::{Cause, EditError, TextEdit, apply, line_start, next_line};
 use crate::model::{Range, Severity, child, tokens};
 use crate::parser::{line_end, skip_ws};
 use crate::refactor::{diff, removal_edits, stereotype_names, whole_lines};
-use crate::syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
+use crate::syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
 
 pub(super) fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
     Err(EditError::new(msg))
@@ -177,6 +177,18 @@ pub(super) fn end(node: &SyntaxNode) -> usize {
     node.text_range().end().into()
 }
 
+/// The node of one of `kinds` that starts at `at`: the statement `r` refers to.
+pub(super) fn node_of(
+    ctx: &Ctx,
+    r: &StatementRef,
+    at: u32,
+    kinds: &[SyntaxKind],
+) -> Result<SyntaxNode, EditError> {
+    let mut nodes = ctx.root.descendants();
+    let node = nodes.find(|n| kinds.contains(&n.kind()) && start(n) == at as usize);
+    node.ok_or_else(|| EditError::new(format!("the {} is no longer there", r.kind)))
+}
+
 fn token_end(token: &SyntaxToken) -> usize {
     token.text_range().end().into()
 }
@@ -270,6 +282,11 @@ pub(super) fn message_entry(m: &Message, rename: &dyn Fn(&str) -> String) -> Str
     )
 }
 
+/// A divider's or a delay's line in the outline.
+pub(super) fn labelled_entry(kind: &str, label: Option<&str>) -> String {
+    format!("{kind} {label:?}")
+}
+
 /// What the body says, statement by statement, with participants named through `rename` and
 /// without what only concerns `drop`: an edit must leave it as it was, but for what it means to
 /// change.
@@ -324,6 +341,9 @@ pub(super) fn shape(
                         at: g.range.end,
                         text: "end".into(),
                     });
+                }
+                Item::Divider { label, .. } | Item::Delay { label, .. } => {
+                    push(labelled_entry(item.kind(), label.as_deref()));
                 }
                 other => push(other.kind().into()),
             }

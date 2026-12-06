@@ -15,8 +15,9 @@ import type { Interaction } from './interaction';
 import {
   EDITABLE_KINDS,
   type ClassModel, type DiagramKind, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
-  type SequenceModel,
+  type SeqItem, type SequenceModel,
 } from './model';
+import { isBand, type BandType, type SlotAt } from './seqLayout';
 import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -104,20 +105,25 @@ export interface AppCommands extends Interaction {
   moveParticipant(id: string, to: number): void;
   /** Deletes a participant with every statement that is only about it (one undo step). */
   deleteParticipant(id: string): void;
-  /** Opens the label field on a message of the sequence canvas (by key). */
-  editMessageLabel(key: string): void;
+  /** Opens the label field on a row of the sequence canvas that has one: a message, a divider, a
+   *  delay (by key). */
+  editLabel(key: string): void;
   /** Changes what a message says (one undo step) and keeps it selected. */
   updateMessage(key: string, change: Partial<core.MessageSpec>): void;
-  /** Deletes a message with the lines that depend on it (one undo step). */
-  deleteMessage(key: string): void;
+  /** Deletes a row of the sequence canvas with the lines that depend on it (one undo step). */
+  deleteRow(key: string): void;
   /** Selects the row above (-1) or below (1) the selected rows of the sequence canvas. Below a
    *  selected participant: the first row about it, else the first row. Above the first row: the
    *  participant selected last, else the first one that row is about. */
   stepRow(by: 1 | -1): void;
   /** Moves the selected rows one gap up (-1) or down (1), into and out of frames (one undo step). */
   moveRowsBy(by: 1 | -1): void;
-  /** Drafts a message below the selected row, typed and aimed with the keyboard. */
-  draftMessage(): void;
+  /** Drafts a message, typed and aimed with the keyboard, into gap `slot` (null: below the
+   *  selected rows). */
+  draftMessage(slot: SlotAt | null): void;
+  /** Writes a divider or a delay into gap `slot` (null: below the selected rows), selects it and
+   *  opens its label field. */
+  insertRow(type: BandType, slot: SlotAt | null): void;
 }
 
 export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
@@ -177,6 +183,11 @@ export interface ActionContext {
   collateral: core.Collateral | null;
   /** The message selected on the sequence canvas (or right-clicked). */
   message: Message | null;
+  /** The row selected on the sequence canvas (or right-clicked), whatever its type. */
+  item: SeqItem | null;
+  /** The gap of the sequence canvas a new row goes into: the one the gutter's `+` picked, or the
+   *  one under the row right-clicked; null: under the selected rows. */
+  slot: SlotAt | null;
   /** The rows selected on the sequence canvas (by key), side by side, in text order. */
   rows: string[];
   /** Selected elements (one for actions that need a single target). */
@@ -475,7 +486,7 @@ const messageActions: Action[] = [
     id: 'message.editLabel', group: 'Message', keys: ['Enter', 'F2'],
     label: (c) => (c.message?.label ? 'Edit label' : 'Add label'),
     enabled: (c) => !!c.message,
-    run: (c) => c.app.editMessageLabel(c.message!.key),
+    run: (c) => c.app.editLabel(c.message!.key),
   },
   ...messageStyleActions,
   {
@@ -499,11 +510,22 @@ const messageActions: Action[] = [
   {
     id: 'message.delete', group: 'Message', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
     enabled: (c) => !!c.message,
-    run: (c) => c.app.deleteMessage(c.message!.key),
+    run: (c) => c.app.deleteRow(c.message!.key),
   },
 ];
 
 // ---- Sequence diagrams: rows.
+
+/** The rows a gap takes besides a message (drafted with M), with their keys: the gutter's `+` and
+ *  "Insert below" list them after it, in this order. */
+const ROW_INSERTS = [['divider', 'Divider', 'D'], ['delay', 'Delay', '.']] as const;
+
+/** What the gutter's `+` and a row's "Insert below" offer. */
+const INSERT_MENU = ['sequence.draftMessage', ...ROW_INSERTS.map(([type]) => `sequence.insert.${type}`)];
+const insertBelow = { label: 'Insert below', items: INSERT_MENU };
+
+/** The selected row, when it is a divider or a delay: a band across the diagram, with its label. */
+const band = (c: ActionContext) => (isBand(c.item) ? c.item : null);
 
 const rowActions: Action[] = [
   ...([['previous', 'above', -1, 'ArrowUp'], ['next', 'below', 1, 'ArrowDown']] as const).map(([id, where, by, key]): Action => ({
@@ -517,9 +539,30 @@ const rowActions: Action[] = [
     run: (c) => c.app.moveRowsBy(by),
   })),
   {
-    id: 'sequence.draftMessage', group: 'Diagram', label: 'New message', keys: ['M'],
+    id: 'sequence.draftMessage', group: 'Diagram', label: 'New message', menuLabel: 'Message', keys: ['M'],
     enabled: (c) => !!c.sequence?.participants.length,
-    run: (c) => c.app.draftMessage(),
+    run: (c) => c.app.draftMessage(c.slot),
+  },
+  ...ROW_INSERTS.map(([type, label, key]): Action => ({
+    id: `sequence.insert.${type}`, group: 'Diagram', label: `New ${label.toLowerCase()}`, menuLabel: label, keys: [key],
+    enabled: (c) => !!c.sequence,
+    run: (c) => c.app.insertRow(type, c.slot),
+  })),
+  {
+    id: 'row.editLabel', group: 'Row', keys: ['Enter', 'F2'],
+    label: (c) => (band(c)?.label ? 'Edit label' : 'Add label'),
+    enabled: (c) => !!band(c),
+    run: (c) => c.app.editLabel(c.item!.key),
+  },
+  {
+    id: 'row.showInSource', group: 'Row', label: 'Show in source',
+    enabled: (c) => !!c.item,
+    run: (c) => c.app.showInSource(c.item!.range),
+  },
+  {
+    id: 'row.delete', group: 'Row', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
+    enabled: (c) => !!c.item && !c.message,
+    run: (c) => c.app.deleteRow(c.item!.key),
   },
 ];
 
@@ -931,8 +974,14 @@ export const MENUS = {
   /** A message of a sequence diagram. */
   message: [
     'message.editLabel', '-', ...MESSAGE_STYLES.map((s) => `message.style.${s.id}`), 'message.dashed', '-',
-    'message.swap', 'message.showInSource', '-', 'message.delete',
+    'message.swap', insertBelow, 'message.showInSource', '-', 'message.delete',
   ],
+  /** A divider or a delay. */
+  band: ['row.editLabel', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
+  /** Any other row of a sequence diagram. */
+  row: [insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
+  /** The gutter's `+` at a gap of a sequence diagram. */
+  insert: INSERT_MENU,
 } satisfies Record<string, MenuSpec[]>;
 
 /** Builds a context menu whose items run their actions on `c`. A submenu whose items are all

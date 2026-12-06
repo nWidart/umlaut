@@ -28,7 +28,8 @@ interface Props {
   tabStop?: string | null;
   /** The participant being dragged along the strip, and how far. */
   drag?: { id: string; dx: number } | null;
-  /** The message whose label is typed in a field over it: the label is not drawn. */
+  /** The row (a message, a divider, a delay) whose label is typed in a field over it: the label
+   *  is not drawn. */
   labeling?: string | null;
   /** More rows selected with the picked item: a range of rows side by side. */
   range?: ReadonlySet<string>;
@@ -342,7 +343,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
         return (
           <g key={r.key} data-divider={r.key}>
             <path d={`M${x0 + 8},${mid - 1.5}H${x0 + width - 8}M${x0 + 8},${mid + 1.5}H${x0 + width - 8}`} {...stroke(t('border-strong'))} />
-            {r.label && (
+            {r.label && r.key !== labeling && (
               <>
                 <rect x={centre - w / 2 + 0.5} y={mid - 10.5} width={w - 1} height={21} rx={10.5} {...fill(t('surface-node'))} {...stroke(t('border-strong'))} />
                 <text x={centre} y={baseline(mid, 11.5)} textAnchor="middle" {...sans(11.5, 600)} fill={t('text-primary')}>{r.label}</text>
@@ -352,7 +353,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
         );
       }
       case 'delay':
-        return r.label && (
+        return r.label && r.key !== labeling && (
           <text key={r.key} x={centre} y={baseline(mid, 11.5)} textAnchor="middle" {...sans(11.5, undefined, true)} fill={t('text-secondary')} {...rim}>{r.label}</text>
         );
       case 'space': return null;

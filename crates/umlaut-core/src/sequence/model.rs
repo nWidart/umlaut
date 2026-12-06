@@ -561,6 +561,25 @@ fn text(node: &SyntaxNode) -> String {
         .join("\n")
 }
 
+/// Where the label of a divider (`== label ==`, `divider` true) or a delay (`...label...`) is in
+/// its line, without the blanks around it; None when it has none.
+pub(super) fn band_label(line: &str, divider: bool) -> Option<std::ops::Range<usize>> {
+    let line = line.trim_end();
+    let (from, to) = if divider {
+        let edge = ['=', ' ', '\t'];
+        let from = line.len() - line.trim_start_matches(edge).len();
+        (from, line.trim_end_matches(edge).len().max(from))
+    } else if line.len() > 6 {
+        (3, line.len() - 3)
+    } else {
+        return None;
+    };
+    let inner = &line[from..to];
+    let start = from + inner.len() - inner.trim_start().len();
+    let end = from + inner.trim_end().len();
+    (start < end).then_some(start..end)
+}
+
 fn non_empty(s: &str) -> Option<String> {
     let s = s.trim();
     (!s.is_empty()).then(|| s.to_string())
@@ -697,21 +716,22 @@ impl Builder {
                     }
                 }
                 GROUP => out.push(Item::Group(self.group(&n))),
-                DIVIDER => {
-                    let label = non_empty(text(&n).trim_matches(['=', ' ', '\t']));
-                    out.push(Item::Divider {
-                        key: key("divider", &n),
-                        range,
-                        label,
-                    });
-                }
-                DELAY => {
+                DIVIDER | DELAY => {
                     let line = text(&n);
-                    let label = line.strip_prefix("...").and_then(|l| l.strip_suffix("..."));
-                    out.push(Item::Delay {
-                        key: key("delay", &n),
-                        range,
-                        label: label.and_then(non_empty),
+                    let divider = n.kind() == DIVIDER;
+                    let label = band_label(&line, divider).map(|s| line[s].to_string());
+                    out.push(if divider {
+                        Item::Divider {
+                            key: key("divider", &n),
+                            range,
+                            label,
+                        }
+                    } else {
+                        Item::Delay {
+                            key: key("delay", &n),
+                            range,
+                            label,
+                        }
                     });
                 }
                 SPACE => out.push(Item::Space {
