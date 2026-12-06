@@ -12,11 +12,12 @@ export function applyEdits(text: string, edits: TextEdit[]): string {
 }
 
 /** Where `pos` ends up after `edits` (sorted, on the same text); a position inside a replaced
- *  range moves to the start of the replacement. */
-export function mapOffset(edits: TextEdit[], pos: number): number {
+ *  range moves to the start of the replacement. Text inserted at `pos` goes after it, or before
+ *  it with `pushed`: the start of a statement that lines are inserted above. */
+export function mapOffset(edits: TextEdit[], pos: number, pushed = false): number {
   let shift = 0;
   for (const e of edits) {
-    if (e.end <= pos && e.start < pos) shift += e.insert.length - (e.end - e.start);
+    if (e.end <= pos && (pushed || e.start < pos)) shift += e.insert.length - (e.end - e.start);
     else if (e.start < pos) return e.start + shift;
   }
   return pos + shift;
@@ -35,13 +36,21 @@ export function sequence(text: string, steps: Step[]): { batches: TextEdit[][]; 
   return { batches, text };
 }
 
-/** A step from a command that also gives the id of what it made or renamed: `got` hears it each
- *  time the step runs. */
-export const withId = (command: (text: string) => { edits: TextEdit[]; id: string }, got: (id: string) => void): Step => (text) => {
+/** A step from a command that gives more than its edits: `got` hears the result each time the
+ *  step runs. */
+const hearing = <R extends { edits: TextEdit[] }>(command: (text: string) => R, got: (result: R) => void): Step => (text) => {
   const r = command(text);
-  got(r.id);
+  got(r);
   return r.edits;
 };
+
+/** A step from a command that also gives the id of what it made or renamed. */
+export const withId = (command: (text: string) => { edits: TextEdit[]; id: string }, got: (id: string) => void): Step =>
+  hearing(command, (r) => got(r.id));
+
+/** A step from a command that also says where what it made or changed starts in the edited text. */
+export const withAt = (command: (text: string) => { edits: TextEdit[]; at: number }, got: (at: number) => void): Step =>
+  hearing(command, (r) => got(r.at));
 
 /** One edit turning `from` into `to`: the part between their common prefix and suffix, so a
  *  whole-text replacement keeps the cursor and touches only what changed. */

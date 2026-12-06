@@ -1,51 +1,62 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { COMMON_KINDS } from './actions';
-import * as core from './core';
-import { join, shortName } from './names';
-import { KIND_LABELS, KindIcon } from './icons';
-import type { ElementKind, RelationKind } from './model';
+import { KIND_LABELS, KindIcon, PARTICIPANT_KINDS, PARTICIPANT_LABELS, type KindRef } from './icons';
+import type { ElementKind, ParticipantKind } from './model';
 import { TextInput } from './TextInput';
 import { refusal, type Step } from './textEdits';
 
-/** A connection dropped on empty canvas: create an element there, connected from `from`. */
-export interface QuickCreateRequest {
-  from: string;
-  relation: RelationKind;
-  /** Package frame under the release point (null = root). */
-  pkg: string | null;
-  /** Where the new box goes, in flow coordinates. */
-  anchor: [number, number];
+/** A kind the popover offers. */
+export interface QuickKind<K extends string> {
+  kind: K;
+  label: string;
+  /** In the grid, when the label is too long for it. */
+  short?: string;
+  icon: KindRef;
+}
+
+/** A connection dropped where nothing is: create what it connects to there, named and of a kind
+ *  picked in the popover (a class on empty canvas, a participant past the last lifeline). */
+export interface QuickCreateRequest<K extends string = string> {
+  /** What it makes, as the dialog is named: "New element connected from Order". */
+  title: string;
+  /** The first is picked. */
+  kinds: QuickKind<K>[];
+  /** The edit that makes it under `name` as a `kind`, with its connection. */
+  steps(name: string, kind: K): Step[];
+  /** After the edit ran: selects what it made. */
+  created(name: string, kind: K): void;
   /** Release point on screen, where the popover opens. */
   screen: { x: number; y: number };
 }
 
-const SHORT: Partial<Record<ElementKind, string>> = { abstract_class: 'Abstract' };
+export const ELEMENT_CHOICES: QuickKind<ElementKind>[] = COMMON_KINDS.map((kind) => (
+  { kind, label: KIND_LABELS[kind], short: kind === 'abstract_class' ? 'Abstract' : undefined, icon: kind }
+));
+export const PARTICIPANT_CHOICES: QuickKind<ParticipantKind>[] = PARTICIPANT_KINDS.map((kind) => (
+  { kind, label: PARTICIPANT_LABELS[kind], icon: { participant: kind } }
+));
 
 interface Props {
   request: QuickCreateRequest;
   getText: () => string;
-  /** Applies the steps as one edit and selects `id`; false when refused. */
-  onCreate: (steps: Step[], id: string) => boolean;
+  /** Applies the steps as one edit; false when refused. */
+  onCreate: (steps: Step[]) => boolean;
   onClose: () => void;
 }
 
-/** Name and kind of an element to create where a connection was dropped. Enter (or Create)
- *  creates it and the relation in one edit; Escape or a click elsewhere cancels. */
+/** Name and kind of what to create where a connection was dropped. Enter (or Create) creates it
+ *  and the connection in one edit; Escape or a click elsewhere cancels. */
 export function QuickCreate({ request, getText, onCreate, onClose }: Props) {
-  const { from, relation, pkg, anchor, screen } = request;
+  const { title, kinds, screen } = request;
   const [typed, setTyped] = useState('');
-  const [kind, setKind] = useState<ElementKind>('class');
+  const [kind, setKind] = useState(kinds[0].kind);
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(screen);
   const fieldId = useId();
 
   // Trimmed only here: the core's reason for a name with spaces inside shows as typed.
   const name = typed.trim();
-  const id = join(pkg, name);
-  const steps = useMemo((): Step[] => [
-    (t) => core.addElement(t, pkg, kind, name, anchor),
-    (t) => core.addRelation(t, from, id, relation),
-  ], [pkg, kind, name, anchor, from, id, relation]);
+  const steps = useMemo(() => request.steps(name, kind), [request, name, kind]);
 
   // Dry run, so the core's reason (invalid name, already exists) shows before Enter.
   const error = useMemo(() => (name ? refusal(getText(), steps) : null), [name, steps, getText]);
@@ -75,7 +86,9 @@ export function QuickCreate({ request, getText, onCreate, onClose }: Props) {
 
   const canCreate = !!name && !error;
   const create = () => {
-    if (canCreate && onCreate(steps, id)) onClose();
+    if (!canCreate || !onCreate(steps)) return;
+    request.created(name, kind);
+    onClose();
   };
   const onKeyDown = (e: KeyboardEvent) => {
     e.stopPropagation(); // canvas shortcuts must not fire while typing here
@@ -93,7 +106,7 @@ export function QuickCreate({ request, getText, onCreate, onClose }: Props) {
       ref={box}
       className="quick-create"
       role="dialog"
-      aria-label={`New element connected from ${shortName(from)}`}
+      aria-label={title}
       style={{ left: at.x, top: at.y }}
       onKeyDown={onKeyDown}
     >
@@ -109,11 +122,11 @@ export function QuickCreate({ request, getText, onCreate, onClose }: Props) {
         onChange={(e) => setTyped(e.target.value)}
       />
       <div className="quick-kinds" role="radiogroup" aria-label="Kind">
-        {COMMON_KINDS.map((k) => (
-          <label key={k} className={k === kind ? 'checked' : ''} title={KIND_LABELS[k]}>
-            <input type="radio" name={`${fieldId}-kind`} aria-label={KIND_LABELS[k]} checked={k === kind} onChange={() => setKind(k)} />
-            <KindIcon kind={k} size={16} />
-            {SHORT[k] ?? KIND_LABELS[k]}
+        {kinds.map((k) => (
+          <label key={k.kind} className={k.kind === kind ? 'checked' : ''} title={k.label}>
+            <input type="radio" name={`${fieldId}-kind`} aria-label={k.label} checked={k.kind === kind} onChange={() => setKind(k.kind)} />
+            <KindIcon kind={k.icon} size={16} />
+            {k.short ?? k.label}
           </label>
         ))}
       </div>

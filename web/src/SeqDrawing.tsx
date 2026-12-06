@@ -24,6 +24,8 @@ interface Props {
   pickedParticipant?: string | null;
   /** The participant being dragged along the strip, and how far. */
   drag?: { id: string; dx: number } | null;
+  /** The message whose label is typed in a field over it: the label is not drawn. */
+  labeling?: string | null;
 }
 
 /** A colour as PlantUML writes it (`#red`, `#FF8800`), for SVG; null when it is not a plain one. */
@@ -34,7 +36,7 @@ function cssColor(c: string | null): string | null {
 }
 
 /** The head at one end of an arrow: its tip at `x`, pointing along `dir` (1: to the right). */
-function arrowHead(kind: SeqHead, x: number, y: number, dir: number, color: string): ReactNode {
+export function arrowHead(kind: SeqHead, x: number, y: number, dir: number, color: string): ReactNode {
   const back = x - dir * 9;
   const line = { fill: 'none', stroke: color, strokeWidth: 1.25, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
   const solid = { ...line, fill: color };
@@ -51,7 +53,7 @@ function arrowHead(kind: SeqHead, x: number, y: number, dir: number, color: stri
 }
 
 // Memoised: a dragged head redraws the strip on every move, not the body under it.
-export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, drag = null }: Props) {
+export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, drag = null, labeling = null }: Props) {
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
   const sans = sansFont(t);
@@ -199,7 +201,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     return (
       <g key={r.key} data-message={r.key}>
         {shapes}
-        {r.label.lines.length > 0 && (
+        {r.label.lines.length > 0 && r.key !== labeling && (
           <text textAnchor={r.label.anchor} {...sans(12)} fill={t('text-primary')} {...rim} style={{ whiteSpace: 'pre' }}>
             {r.label.lines.map((l, i) => (
               <tspan key={i} x={r.label.x} y={baseline(r.label.y + i * LINE, 12)}>

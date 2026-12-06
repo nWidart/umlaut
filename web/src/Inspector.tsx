@@ -1,11 +1,15 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { hintOf, type ActionContext } from './actions';
+import { MESSAGE_STYLES, hintOf, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
 import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
 import { ActionButtons, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
 import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, PARTICIPANT_KINDS, PARTICIPANT_LABELS, SwapIcon } from './icons';
-import { EDITABLE_KINDS, type Element, type ClassModel, type Package, type Participant, type ParticipantKind, type Relation, type SeqItem, type SequenceModel } from './model';
+import { ArrowGlyph } from './MessageBar';
+import {
+  EDITABLE_KINDS,
+  type Element, type ClassModel, type Message, type Package, type Participant, type ParticipantKind, type Relation, type SeqEnd, type SeqItem, type SequenceModel, type StatementRef,
+} from './model';
 import { join, parentOf, plural, shortName, splitList, tail, within } from './names';
 import type { RelationRef } from './anchors';
 import type { Place } from './geometry';
@@ -38,8 +42,9 @@ export interface FocusRequest {
 }
 
 /** What the inspector shows, as one key: a new key starts it with fresh fields. */
-export function selectionKey({ participant, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'relation' | 'package' | 'elements'>) {
+export function selectionKey({ participant, message, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'message' | 'relation' | 'package' | 'elements'>) {
   if (participant) return `participant:${participant.id}`;
+  if (message) return `message:${message.key}`;
   if (relation) return `rel:${relation.key}`;
   if (pkg) return `pkg:${pkg.id}`;
   if (elements.length === 1) return `el:${elements[0].id}`;
@@ -51,6 +56,8 @@ export interface InspectorProps {
   getText(): string;
   /** How the core addresses relation `key` in the current text. */
   relationRef(key: string): RelationRef | null;
+  /** How the core addresses an item of a sequence diagram in the current text. */
+  statementRef(item: SeqItem): StatementRef;
   /** Where a type created from the class inspector goes, beside class `id`, for its size. */
   placeBeside(id: string): Place | undefined;
   focus: FocusRequest | null;
@@ -65,10 +72,10 @@ export interface InspectorProps {
 
 /** The right-hand panel: the fields of the selection (class, note, relation, package, several
  *  elements) or, with nothing selected, the diagram. Every field writes its own edit. */
-export function Inspector({ context, getText, relationRef, placeBeside, focus, onFocused, floating, size, onResize, onClose }: InspectorProps) {
+export function Inspector({ context, getText, relationRef, statementRef, placeBeside, focus, onFocused, floating, size, onResize, onClose }: InspectorProps) {
   const panel = useRef<HTMLElement>(null);
   const panelId = useId();
-  const { model, app, sequence, participant, relation, package: pkg, elements } = context;
+  const { model, app, sequence, participant, message, relation, package: pkg, elements } = context;
   const key = selectionKey(context);
 
   // Move the keyboard to the requested field once this selection's fields are rendered.
@@ -86,6 +93,9 @@ export function Inspector({ context, getText, relationRef, placeBeside, focus, o
   if (participant) {
     title = <><KindIcon kind={{ participant: participant.kind }} size={16} /><span title={participant.id}>{participant.label}</span></>;
     body = <ParticipantFields context={context} p={participant} />;
+  } else if (message && sequence) {
+    title = 'Message';
+    body = <MessageFields context={context} m={message} participants={sequence.participants} statementRef={statementRef} />;
   } else if (sequence) {
     body = <SequenceFields sequence={sequence} />;
   } else if (relation) {
@@ -478,6 +488,83 @@ function ParticipantFields({ p, context }: { p: Participant; context: ActionCont
   );
 }
 
+/** A message of a sequence diagram: its ends, its label and its arrow, each written as its own
+ *  edit. A `return` has its label only: the rest is the message's it answers. */
+function MessageFields({ m, participants, context, statementRef }: { m: Message; participants: Participant[]; context: ActionContext; statementRef(item: SeqItem): StatementRef }) {
+  const id = useId();
+  const { apply, message } = useApply();
+  // Where the message is once written, to keep it selected: an edit may move its line.
+  let at = m.range.start;
+  const select = () => ({ statement: at });
+  const steps = (change: Partial<core.MessageSpec>): Step[] => {
+    const ref = statementRef(m);
+    return [core.messageUpdate(ref, m, change, (a) => { at = a; })];
+  };
+  const end = (name: 'from' | 'to', label: string) => {
+    const now: SeqEnd = m[name];
+    return (
+      <div className="field">
+        <label htmlFor={`${id}-${name}`}>{label}</label>
+        {'id' in now ? (
+          <select id={`${id}-${name}`} value={now.id} disabled={m.isReturn} onChange={(e) => apply(steps({ [name]: { id: e.target.value } }), select)}>
+            {participants.map((p) => <option key={p.id} value={p.id}>{p.label.replace(/\\n/g, ' ')}</option>)}
+          </select>
+        ) : (
+          <select id={`${id}-${name}`} disabled><option>{`The diagram's ${now.edge} edge`}</option></select>
+        )}
+      </div>
+    );
+  };
+  const style = MESSAGE_STYLES.find((s) => s.head === m.head && s.dashed === m.dashed);
+  return (
+    <>
+      {end('from', 'From')}
+      {end('to', 'To')}
+      <div className="field">
+        <label htmlFor={`${id}-label`}>Label</label>
+        <CommitInput
+          id={`${id}-label`}
+          data-inspect="label"
+          value={m.label ?? ''}
+          placeholder="None"
+          steps={(text) => steps({ label: text })}
+          select={select}
+        />
+      </div>
+      {!m.isReturn && (
+        <>
+          <div className="field">
+            <span className="label" id={`${id}-arrow`}>Arrow</span>
+            <div className="segmented" role="radiogroup" aria-labelledby={`${id}-arrow`}>
+              {MESSAGE_STYLES.map((s) => (
+                <label key={s.id} className={s === style ? 'checked' : ''} title={`${s.label} (${s.arrow})`}>
+                  <input type="radio" name={`${id}-arrow`} checked={s === style} onChange={() => apply(steps({ head: s.head, dashed: s.dashed }), select)} />
+                  <ArrowGlyph head={s.head} dashed={s.dashed} />
+                  {s.label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="field">
+            <span className="label" id={`${id}-line`}>Line</span>
+            <div className="segmented" role="radiogroup" aria-labelledby={`${id}-line`}>
+              {([['Solid', false], ['Dashed', true]] as const).map(([name, dashed]) => (
+                <label key={name} className={m.dashed === dashed ? 'checked' : ''}>
+                  <input type="radio" name={`${id}-line`} checked={m.dashed === dashed} onChange={() => apply(steps({ dashed }), select)} />
+                  {name}
+                </label>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+      {message}
+      {m.isReturn && <p className="muted">A <code>return</code> goes back along the message it answers: its ends and its arrow are that message's.</p>}
+      <ActionButtons ids={['message.swap', 'message.showInSource', 'message.delete']} context={context} />
+    </>
+  );
+}
+
 function SequenceFields({ sequence }: { sequence: SequenceModel }) {
   const messages = (items: SeqItem[]): number =>
     items.reduce((n, it) => n + (it.type === 'message' ? 1 : it.type === 'group' ? it.sections.reduce((m, s) => m + messages(s.items), 0) : 0), 0);
@@ -487,7 +574,9 @@ function SequenceFields({ sequence }: { sequence: SequenceModel }) {
         <div><dt>Participants</dt><dd>{sequence.participants.length}</dd></div>
         <div><dt>Messages</dt><dd>{messages(sequence.items)}</dd></div>
       </dl>
-      <p className="muted">Select a participant to edit it here. Double-click its name to rename it on the canvas, or drag it to another place.</p>
+      <p className="muted">
+        Select a participant or a message to edit it here. Double-click a name or a label to edit it on the canvas. Drag from a lifeline to another to add a message.
+      </p>
     </>
   );
 }

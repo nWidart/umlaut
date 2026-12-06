@@ -753,7 +753,7 @@ struct MessageShape {
 }
 
 const LEFT_HEADS: &[&str] = &["<<", "<", "//", "/", "\\\\", "\\"];
-const RIGHT_HEADS: &[&str] = &[">>", ">", "//", "/", "\\\\", "\\"];
+pub(super) const RIGHT_HEADS: &[&str] = &[">>", ">", "//", "/", "\\\\", "\\"];
 const SUFFIXES: &[&str] = &["--++", "++--", "++", "--", "**", "!!"];
 
 /// `(10)`: how far a slanted arrow drops.

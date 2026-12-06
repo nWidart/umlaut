@@ -12,7 +12,7 @@ import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Inspector, InspectorRail, selectionKey, useInspector, type FocusRequest } from './Inspector';
-import { QuickCreate, type QuickCreateRequest } from './QuickCreate';
+import { ELEMENT_CHOICES, PARTICIPANT_CHOICES, QuickCreate, type QuickCreateRequest } from './QuickCreate';
 import * as core from './core';
 import type { ChangeDesc } from '@codemirror/state';
 import { Editor, type EditorHandle } from './Editor';
@@ -31,20 +31,20 @@ import { InteractionContext, type InlineTarget, type Interaction, type Selection
 import { NAME_CHAR, displayName, type Version } from './library';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
-import type { ClassModel, Element, ElementKind, Package, ParticipantKind, Range, RelationKind, SequenceModel, TextEdit } from './model';
+import type { ClassModel, Element, ElementKind, Package, ParticipantKind, Range, RelationKind, SeqItem, SequenceModel, TextEdit } from './model';
 import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { SequenceCanvas, type SequenceHandlers } from './SequenceCanvas';
-import { itemAt, layoutSequence } from './seqLayout';
+import { answers, findItem, itemAt, layoutSequence, mapSlot, messageIn, type SeqSlot } from './seqLayout';
 import { useTheme } from './theme';
 import { useToast } from './toast';
 import { VersionsPanel } from './VersionsPanel';
 import { useRoutes } from './useRoutes';
 import { RelationIds, SequenceIds, type RelationRef } from './anchors';
-import { diffEdit, errorMessage, mapThrough, reason, sequence, withId, type Step } from './textEdits';
+import { diffEdit, errorMessage, mapOffset, mapThrough, reason, sequence, withAt, withId, type Step } from './textEdits';
 import { Minimap, ViewportPill, useMinimap } from './ViewportPill';
 
 type Positions = Map<string, [number, number]>;
@@ -189,6 +189,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   /** The participant whose name is typed on its head (see InlineName). A new one has the kind it
    *  was created with and the text before it was. */
   const [seqName, setSeqName] = useState<{ id: string; fresh?: { kind: ParticipantKind; before: string } } | null>(null);
+  /** The message (by key) whose label is typed over it. One just drawn has the text before it
+   *  was, the steps that draw it with a label, and where those put it. */
+  const [seqLabel, setSeqLabel] = useState<{ key: string; fresh?: { before: string; create(label: string): Step[]; made(): number } } | null>(null);
+  /** A message is being drawn on the sequence canvas: by a drag, or by a click on its target. */
+  const [seqConnecting, setSeqConnecting] = useState<'drag' | 'click' | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [toast, showToast] = useToast();
   const [fallback, setFallback] = useState<Positions>(new Map());
@@ -576,6 +581,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     return { participant: seq.participants.find((p) => p.declared && p.range.start <= at && at <= p.range.end)?.id };
   }, [seq, seqLayout, seqPick]);
   const participant = seq?.participants.find((p) => p.id === seqPicked.participant) ?? null;
+  const message = useMemo(() => (seq && seqPicked.item !== undefined ? messageIn(seq.items, seqPicked.item) : null), [seq, seqPicked.item]);
+  /** The label being typed, while its message is the one selected: an undo may take the message
+   *  away under the field. */
+  const labeling = seqLabel && message?.key === seqLabel.key ? seqLabel : null;
   // modelText is the text `seq` came from: parse sets both together.
   const collateral = useMemo(() => (participant ? collateralOf(modelText.current, participant.id) : null), [participant]);
 
@@ -978,6 +987,102 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     if (runEdit((t) => core.deleteParticipant(t, id).edits)) setSeqPick(null);
   }, [runEdit]);
 
+  /** The message with key `key` in the diagram as last parsed. */
+  const messageOf = useCallback((key: string) => (seqRef.current ? messageIn(seqRef.current.items, key) : null), []);
+  /** Selects the statement that starts at `at` of the text just parsed; its key. */
+  const pickStatement = useCallback((at: number) => {
+    const key = (seqRef.current && itemAt(seqRef.current.items, at)?.key) ?? null;
+    setSeqPick(key === null ? null : { item: key });
+    return key;
+  }, []);
+  const statementRef = useCallback((item: SeqItem) => seqIds.ref(item), [seqIds]);
+
+  const updateMessage = useCallback((key: string, change: Partial<core.MessageSpec>) => {
+    const m = messageOf(key);
+    if (!m) return;
+    const ref = seqIds.ref(m);
+    let at = -1;
+    if (runEdit(core.messageUpdate(ref, m, change, (a) => { at = a; }))) pickStatement(at);
+  }, [messageOf, seqIds, runEdit, pickStatement]);
+
+  const deleteMessage = useCallback((key: string) => {
+    const m = messageOf(key);
+    if (m && runEdit((t) => core.deleteMessage(t, seqIds.ref(m)))) setSeqPick(null);
+  }, [messageOf, seqIds, runEdit]);
+
+  const editMessageLabel = useCallback((key: string) => {
+    setMenu(null);
+    setSeqPick({ item: key });
+    setSeqLabel({ key });
+  }, []);
+
+  /** Writes a message drawn on the canvas into gap `slot`, selects it and opens its label field.
+   *  `to` null: asks at (x, y) for a participant to declare, which the message then goes to. Its
+   *  arrow is a call, or the reply when the row above is the same call the other way. */
+  const drawMessage = useCallback((slot: SeqSlot, from: string, to: string | null, x: number, y: number) => {
+    const s = seqRef.current;
+    if (!s) return;
+    const at = mapSlot(slot.at, (key) => seqIds.ref(findItem(s.items, key)!));
+    const before = getText();
+    let made = -1;
+    /** Draws it to participant `id`, in the gap as it is after `shift` (edits above it). */
+    const add = (id: string, label: string | null, shift: TextEdit[] = []): Step => {
+      const gap = mapSlot(at, (r) => ({ ...r, at: mapOffset(shift, r.at, true) }));
+      const style = answers(slot.prev, from, id) ? { head: 'filled', dashed: true } as const : { head: 'filled', dashed: false } as const;
+      return withAt((t) => core.addMessage(t, gap, { from: { id: from }, to: { id }, ...style, label }), (a) => { made = a; });
+    };
+    /** Selects the message `create` drew and opens its label field. */
+    const label = (create: (label: string | null) => Step[]) => {
+      const key = pickStatement(made);
+      if (key !== null) setSeqLabel({ key, fresh: { before, create, made: () => made } });
+    };
+    if (to !== null) {
+      const create = (text: string | null) => [add(to, text)];
+      if (runEdit(create(null))) label(create);
+      return;
+    }
+    /** Declares the participant, then draws the message to it. */
+    const withParticipant = (name: string, kind: ParticipantKind, text: string | null): Step[] => {
+      let id = name, declared: TextEdit[] = [];
+      return [
+        (t) => {
+          const r = core.addParticipant(t, kind, name);
+          id = r.id;
+          declared = r.edits;
+          return r.edits;
+        },
+        (t) => add(id, text, declared)(t),
+      ];
+    };
+    setQuick({
+      title: `New participant, with a message from ${s.participants.find((p) => p.id === from)?.label ?? from}`,
+      kinds: PARTICIPANT_CHOICES,
+      steps: (name, kind) => withParticipant(name, kind as ParticipantKind, null),
+      created: (name, kind) => label((text) => withParticipant(name, kind as ParticipantKind, text)),
+      screen: { x, y },
+    });
+  }, [seqIds, getText, runEdit, pickStatement]);
+
+  /** Writes the label typed over a message; false when it is refused. A message just drawn is
+   *  drawn again with its label, as one undo step. */
+  const commitLabel = useCallback((typed: string, final: boolean) => {
+    const n = seqLabel;
+    const m = n && messageOf(n.key);
+    const text = typed.trim();
+    if (!n || !m || text === (m.label ?? '') || !editor.current) {
+      setSeqLabel(null);
+      return true;
+    }
+    const ref = seqIds.ref(m);
+    let at = -1;
+    const relabel = [core.messageUpdate(ref, m, { label: text }, (a) => { at = a; })];
+    const steps = n.fresh ? nameCreated(text, n.fresh.before, n.fresh.create(text), relabel) : relabel;
+    const written = !!steps && !!runEdit(steps);
+    if (written) pickStatement(n.fresh ? n.fresh.made() : at);
+    if (written || final) setSeqLabel(null);
+    return written;
+  }, [seqLabel, messageOf, seqIds, nameCreated, runEdit, pickStatement]);
+
   const seqNaming = useMemo((): Naming => {
     /** Writes the name typed on the head: the participant's id then, or null when refused. */
     const write = (typed: string): string | null => {
@@ -1255,12 +1360,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     }
   }, [openEditor, relationByKey, selectEdge, inspect]);
 
-  /** Writes a quick-created element (and its relation) and selects it. */
-  const saveDialog = useCallback((steps: Step[], selectId: string) => {
-    if (!runEdit(steps)) return false;
-    selectOnly([selectId]);
-    return true;
-  }, [runEdit, selectOnly]);
+  /** Runs the edit of a dialog; whether it was written. */
+  const saveDialog = useCallback((steps: Step[]) => !!runEdit(steps), [runEdit]);
 
   const deleteElements = useCallback((ids: string[]) => {
     runEdit(ids.map((id) => (t: string) => core.deleteElement(t, id)));
@@ -1334,6 +1435,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       const target = typeof select === 'function' ? select() : select;
       if (target && 'element' in target) selectOnly([target.element]);
       else if (target && 'participant' in target) setSeqPick(target);
+      else if (target && 'statement' in target) pickStatement(target.statement);
       else if (target) {
         selectNode(null);
         setSelectedEdge(null);
@@ -1341,7 +1443,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       }
       return null;
     },
-  }), [openEditor, openRelationEditor, runEdit, attempt, relationByKey, relationRef, selectAlone, selectOnly, selectNode, getText, getZoom, setCenter]);
+  }), [openEditor, openRelationEditor, runEdit, attempt, relationByKey, relationRef, selectAlone, selectOnly, selectNode, getText, getZoom, setCenter, pickStatement]);
 
   const seqHandlers = useMemo((): SequenceHandlers => {
     /** The action context of participant `id`, for the menu opened on it; `collateral`: for a
@@ -1363,14 +1465,27 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
         const c = target(id, false);
         if (c) setMenu({ x, y, title: 'Kind', items: buildMenu(MENUS.participantKind, c) });
       },
-      menu: (id, x, y) => {
-        const c = id === null ? contextFor.current() : target(id, true);
-        if (!c) return;
-        if (id !== null) setSeqPick({ participant: id });
-        setMenu({ x, y, title: id === null ? undefined : c.participant!.label, items: buildMenu(id === null ? MENUS.sequence : MENUS.participant, c) });
+      menu: (on, x, y) => {
+        if (on && 'participant' in on) {
+          const c = target(on.participant, true);
+          if (!c) return;
+          setSeqPick(on);
+          return setMenu({ x, y, title: c.participant!.label, items: buildMenu(MENUS.participant, c) });
+        }
+        const message = on && messageOf(on.item);
+        if (!message) return setMenu({ x, y, items: buildMenu(MENUS.sequence, contextFor.current()) });
+        setSeqPick(on);
+        setMenu({ x, y, title: message.label ?? 'Message', items: buildMenu(MENUS.message, contextFor.current({ participant: null, collateral: null, message })) });
       },
+      connect: drawMessage,
+      connecting: setSeqConnecting,
+      retarget: (key, end, id) => updateMessage(key, { [end]: { id } }),
+      editLabel: editMessageLabel,
+      commitLabel,
+      cancelLabel: () => setSeqLabel(null),
+      context: () => contextFor.current(),
     };
-  }, [renameParticipant, moveParticipant, newParticipant]);
+  }, [renameParticipant, moveParticipant, newParticipant, messageOf, drawMessage, updateMessage, editMessageLabel, commitLabel]);
 
   /** Adds a relation of the last used kind and selects it, so its type is one click (or key) away. */
   const connect = useCallback((from: string, to: string) => {
@@ -1391,16 +1506,24 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
       if (from && (!to || to.startsWith('pkg:')) && hit?.closest('.react-flow__pane, .react-flow__node-package')) {
         if (isNote(from)) return;
         const at = screenToFlowPosition({ x: p.clientX, y: p.clientY });
+        const pkg = frameAt(frames, at)?.pkg.id ?? null, source = from;
+        const anchor: [number, number] = [Math.round(at.x - 60), Math.round(at.y - 15)];
         setQuick({
-          from, relation: lastKind, pkg: frameAt(frames, at)?.pkg.id ?? null,
-          anchor: [Math.round(at.x - 60), Math.round(at.y - 15)], screen: { x: p.clientX, y: p.clientY },
+          title: `New element connected from ${shortName(from)}`,
+          kinds: ELEMENT_CHOICES,
+          steps: (name, kind) => [
+            (t) => core.addElement(t, pkg, kind as ElementKind, name, anchor),
+            (t) => core.addRelation(t, source, join(pkg, name), lastKind),
+          ],
+          created: (name) => selectOnly([join(pkg, name)]),
+          screen: { x: p.clientX, y: p.clientY },
         });
         return;
       }
     }
     if (!from || !to || from === to || to.startsWith('pkg:')) return;
     connect(from, to);
-  }, [connect, screenToFlowPosition, lastKind, frames]);
+  }, [connect, screenToFlowPosition, lastKind, frames, selectOnly]);
 
   /** Centres the view on `r`, zoomed in to a readable size if the view is further out. */
   const centreOn = useCallback((r: Rect) => {
@@ -1564,7 +1687,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     goToward, walkRelations, focusElement, selectAll, copy, duplicate,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
-    newParticipant, renameParticipant, moveParticipant, deleteParticipant,
+    newParticipant, renameParticipant, moveParticipant, deleteParticipant, editMessageLabel, updateMessage, deleteMessage,
     editPackage: (id) => openPackage.current(id),
     toggleSource: togglePane,
     toggleInspector: inspector.toggle,
@@ -1593,6 +1716,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
     sequenceSelected: (seqPicked.item ?? seqPicked.participant) !== undefined,
     participant,
     collateral,
+    message,
     elements: selectedIds.map((id) => model?.elements.find((e) => e.id === id)).filter((e): e is Element => !!e),
     relation: selectedRel ?? null,
     relationFrom,
@@ -1661,6 +1785,16 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
   const barFor = selectedOne && selectedOne.kind !== 'note' && newName?.id !== selectedOne.id ? selectedOne : undefined;
   const hint = seqName
       ? seqName.fresh ? '↵ save · Tab save and add the next · Esc keeps the name' : '↵ save · Esc cancel'
+    : labeling
+      ? `↵ save · ${isMac ? '⇧↵' : 'Shift+↵'} line break · Esc ${labeling.fresh ? 'leaves it without a label' : 'cancel'}`
+    : seqConnecting
+      ? seqConnecting === 'drag'
+        ? 'Release on a lifeline · right of its own for a message to self · past the last for a new participant · Esc cancels'
+        : 'Click a lifeline to add a message to it · Esc cancels'
+    : message
+      ? message.isReturn
+        ? `↵ label · ⌫ delete · ${more}`
+        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · drag an end to another lifeline · ⌫ delete`
     : participant
       ? `↵ rename · drag or ${ALT}+←/→ move · ⌫ delete · ${more}`
     : inline
@@ -1798,7 +1932,10 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
           <MarkerDefs />
           {seqLayout ? (
             <NamingContext value={seqNaming}>
-              <SequenceCanvas ref={seqCanvas} layout={seqLayout} pickedItem={seqPicked.item ?? null} pickedParticipant={seqPicked.participant ?? null} handlers={seqHandlers} />
+              <SequenceCanvas
+                ref={seqCanvas} layout={seqLayout} pickedItem={seqPicked.item ?? null} pickedParticipant={seqPicked.participant ?? null}
+                labeling={labeling?.key ?? null} handlers={seqHandlers}
+              />
             </NamingContext>
           ) : (
           <InteractionContext value={interaction}><NamingContext value={naming}>
@@ -1922,6 +2059,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt }: { host: Hos
               context={{ ...context, model }}
               getText={getText}
               relationRef={relationRef}
+              statementRef={statementRef}
               placeBeside={placeBeside}
               focus={focusReq}
               onFocused={clearFocus}

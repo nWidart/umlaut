@@ -8,9 +8,10 @@ export type InlineTarget =
   | { id: string; part: 'member'; index: number }
   | { id: string; part: 'new-member' };
 
-/** What to select after an edit that gives an element, a package or a participant its id;
+/** What to select after an edit that gives an element, a package or a participant its id, or
+ *  that says where the statement of a sequence diagram it wrote starts in the edited text;
  *  `rename`: then edit the element's name in place. */
-export type Selection = { element: string; rename?: boolean } | { package: string } | { participant: string };
+export type Selection = { element: string; rename?: boolean } | { package: string } | { participant: string } | { statement: number };
 /** A selection, or one worked out once the edit ran (when the edit gives the id). */
 export type SelectionTarget = Selection | (() => Selection);
 

@@ -14,7 +14,8 @@ import { PARTICIPANT_KINDS, PARTICIPANT_LABELS, type KindRef } from './icons';
 import type { Interaction } from './interaction';
 import {
   EDITABLE_KINDS,
-  type ClassModel, type Element, type ElementKind, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SequenceModel,
+  type ClassModel, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
+  type SequenceModel,
 } from './model';
 import type { Step } from './textEdits';
 
@@ -97,6 +98,12 @@ export interface AppCommands extends Interaction {
   moveParticipant(id: string, to: number): void;
   /** Deletes a participant with every statement that is only about it (one undo step). */
   deleteParticipant(id: string): void;
+  /** Opens the label field on a message of the sequence canvas (by key). */
+  editMessageLabel(key: string): void;
+  /** Changes what a message says (one undo step) and keeps it selected. */
+  updateMessage(key: string, change: Partial<core.MessageSpec>): void;
+  /** Deletes a message with the lines that depend on it (one undo step). */
+  deleteMessage(key: string): void;
 }
 
 export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
@@ -151,6 +158,8 @@ export interface ActionContext {
    *  takes with it. */
   participant: Participant | null;
   collateral: core.Collateral | null;
+  /** The message selected on the sequence canvas (or right-clicked). */
+  message: Message | null;
   /** Selected elements (one for actions that need a single target). */
   elements: Element[];
   relation: Relation | null;
@@ -371,6 +380,67 @@ function deleteParticipantLabel(c: ActionContext): string {
   return `Delete ${c.participant.label}${more.length ? ` and ${more.join(', ')}` : ''}`;
 }
 
+// ---- Sequence diagrams: messages.
+
+/** The arrows the canvas draws: a call, a call that does not wait for its answer, an answer. */
+export const MESSAGE_STYLES: { id: string; label: string; arrow: string; head: SeqHead; dashed: boolean }[] = [
+  { id: 'sync', label: 'Sync', arrow: '->', head: 'filled', dashed: false },
+  { id: 'async', label: 'Async', arrow: '->>', head: 'open', dashed: false },
+  { id: 'reply', label: 'Reply', arrow: '-->', head: 'filled', dashed: true },
+];
+
+/** The selected message, when its ends and its arrow are its own: a `return` takes them from the
+ *  message it answers. */
+const drawn = (c: ActionContext) => (c.message && !c.message.isReturn ? c.message : undefined);
+
+const messageStyleActions = MESSAGE_STYLES.map(({ id, label, arrow, head, dashed }, i): Action => {
+  const checked = (c: ActionContext) => c.message?.head === head && c.message.dashed === dashed;
+  return {
+    id: `message.style.${id}`,
+    group: 'Message',
+    label: `${label} (${arrow})`,
+    keys: [String(i + 1)],
+    checked,
+    enabled: (c) => !!drawn(c) && !checked(c),
+    run: (c) => c.app.updateMessage(c.message!.key, { head, dashed }),
+  };
+});
+
+const messageActions: Action[] = [
+  {
+    id: 'message.editLabel', group: 'Message', keys: ['Enter', 'F2'],
+    label: (c) => (c.message?.label ? 'Edit label' : 'Add label'),
+    enabled: (c) => !!c.message,
+    run: (c) => c.app.editMessageLabel(c.message!.key),
+  },
+  ...messageStyleActions,
+  {
+    id: 'message.dashed', group: 'Message', label: 'Dashed line', keys: ['4'],
+    checked: (c) => !!c.message?.dashed,
+    enabled: (c) => !!drawn(c),
+    run: (c) => c.app.updateMessage(c.message!.key, { dashed: !c.message!.dashed }),
+  },
+  {
+    id: 'message.swap', group: 'Message', label: 'Swap ends', keys: ['S'],
+    // Not a message to self, nor one from or to the diagram's edge.
+    enabled: (c) => {
+      const m = drawn(c);
+      return !!m && 'id' in m.from && 'id' in m.to && m.from.id !== m.to.id;
+    },
+    run: (c) => c.app.updateMessage(c.message!.key, { from: c.message!.to, to: c.message!.from }),
+  },
+  {
+    id: 'message.showInSource', group: 'Message', label: 'Show in source',
+    enabled: (c) => !!c.message,
+    run: (c) => c.app.showInSource(c.message!.range),
+  },
+  {
+    id: 'message.delete', group: 'Message', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
+    enabled: (c) => !!c.message,
+    run: (c) => c.app.deleteMessage(c.message!.key),
+  },
+];
+
 const isEmptyPackage = (c: ActionContext, pkg: Package) => !c.model?.elements.some((e) => e.package && within(e.package, pkg.id));
 
 const packageMoveActions = (c: ActionContext): Action[] => {
@@ -446,6 +516,7 @@ export const ACTIONS: ActionSource[] = [
     run: (c) => c.app.deleteParticipant(c.participant!.id),
   },
   ...participantKindActions,
+  ...messageActions,
 
   // Note actions come before class ones: with a note selected, its Enter / ⌫ win.
   {
@@ -767,6 +838,11 @@ export const MENUS = {
     'participant.showInSource',
     '-',
     'participant.delete',
+  ],
+  /** A message of a sequence diagram. */
+  message: [
+    'message.editLabel', '-', ...MESSAGE_STYLES.map((s) => `message.style.${s.id}`), 'message.dashed', '-',
+    'message.swap', 'message.showInSource', '-', 'message.delete',
   ],
 } satisfies Record<string, MenuSpec[]>;
 

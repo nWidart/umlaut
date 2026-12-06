@@ -1,7 +1,8 @@
 // Thin typed wrapper over the wasm core. The generated package lives in ./wasm (built by scripts/build-wasm.sh).
 import init, * as wasm from './wasm/umlaut_wasm.js';
 import type { RelationRef } from './anchors';
-import type { DiagramKind, ElementKind, Model, ParticipantKind, RelationKind, TextEdit } from './model';
+import { withAt, type Step } from './textEdits';
+import type { DiagramKind, ElementKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, Slot, StatementRef, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -186,3 +187,40 @@ export interface Collateral {
 
 export const deleteParticipant = (text: string, id: string): { edits: TextEdit[]; removed: Collateral } =>
   JSON.parse(wasm.delete_participant(text, id));
+
+/** What a message says. The canvas writes the heads `filled` (`>`) and `open` (`>>`). */
+export interface MessageSpec {
+  from: SeqEnd;
+  to: SeqEnd;
+  /** The arrowhead at `to`. */
+  head: SeqHead;
+  dashed: boolean;
+  /** As written: a literal `\n` breaks its lines; null for none. */
+  label: string | null;
+}
+
+/** What `m` says now: the spec that changes nothing. */
+export const messageSpec = (m: Message): MessageSpec => ({ from: m.from, to: m.to, head: m.head, dashed: m.dashed, label: m.label });
+
+export interface MessageEdit {
+  edits: TextEdit[];
+  /** Where the message starts in the edited text. */
+  at: number;
+}
+
+/** Writes a message into a gap of the body, between two participants that are there. */
+export const addMessage = (text: string, slot: Slot, spec: MessageSpec): MessageEdit =>
+  JSON.parse(wasm.add_message(text, JSON.stringify(slot), JSON.stringify(spec)));
+
+/** Rewrites what differs from `spec`: an end, the arrow's head or line, the label. The side the
+ *  arrow points to, its colour and a `++` after it stay as written. */
+export const updateMessage = (text: string, message: StatementRef, spec: MessageSpec): MessageEdit =>
+  JSON.parse(wasm.update_message(text, JSON.stringify(message), JSON.stringify(spec)));
+
+/** The step that changes what message `m`, at `ref`, says by `change`; `got` hears where it starts
+ *  in the edited text. */
+export const messageUpdate = (ref: StatementRef, m: Message, change: Partial<MessageSpec>, got: (at: number) => void): Step =>
+  withAt((t) => updateMessage(t, ref, { ...messageSpec(m), ...change }), got);
+
+/** Deletes a message with the lines that depend on it (its notes, `activate`...). */
+export const deleteMessage = (text: string, message: StatementRef) => edits(wasm.delete_message(text, JSON.stringify(message)));

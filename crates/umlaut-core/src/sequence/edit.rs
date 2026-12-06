@@ -1,4 +1,5 @@
-//! Canvas commands on a sequence diagram's participants, as minimal text edits.
+//! Canvas commands on a sequence diagram's participants, as minimal text edits, and what the
+//! commands on its messages (`messages.rs`) share with them.
 //!
 //! PlantUML orders participants by where the text first names them, so an edit that adds, moves
 //! or removes such a place can reorder the others. Every command here keeps the order it does
@@ -10,7 +11,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::model::{
-    self, End, Item, Participant, ParticipantKind, SequenceModel, naming, order_tokens,
+    self, End, Item, Message, Participant, ParticipantKind, SequenceModel, naming, order_tokens,
 };
 use super::parser::{self, is_name_char};
 use crate::diagram::DiagramKind;
@@ -20,7 +21,7 @@ use crate::parser::skip_ws;
 use crate::refactor::{diff, removal_edits, stereotype_names, whole_lines};
 use crate::syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
 
-fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
+pub(super) fn err<T>(msg: impl Into<String>) -> Result<T, EditError> {
     Err(EditError(msg.into()))
 }
 
@@ -126,14 +127,14 @@ impl Head {
     }
 }
 
-struct Ctx<'a> {
-    src: &'a str,
-    root: SyntaxNode,
-    model: SequenceModel,
+pub(super) struct Ctx<'a> {
+    pub src: &'a str,
+    pub root: SyntaxNode,
+    pub model: SequenceModel,
     mentions: Vec<Mention>,
 }
 
-fn read(src: &str) -> Result<Ctx<'_>, EditError> {
+pub(super) fn read(src: &str) -> Result<Ctx<'_>, EditError> {
     let parse = parser::parse(src);
     if parse.kind == Some(DiagramKind::Class) {
         return err("this is a class diagram, which has no participants");
@@ -167,11 +168,11 @@ fn read(src: &str) -> Result<Ctx<'_>, EditError> {
     })
 }
 
-fn start(node: &SyntaxNode) -> usize {
+pub(super) fn start(node: &SyntaxNode) -> usize {
     node.text_range().start().into()
 }
 
-fn end(node: &SyntaxNode) -> usize {
+pub(super) fn end(node: &SyntaxNode) -> usize {
     node.text_range().end().into()
 }
 
@@ -179,7 +180,7 @@ fn token_end(token: &SyntaxToken) -> usize {
     token.text_range().end().into()
 }
 
-fn replace(token: &SyntaxToken, text: String) -> Option<TextEdit> {
+pub(super) fn replace(token: &SyntaxToken, text: String) -> Option<TextEdit> {
     let r: Range = token.text_range().into();
     (token.text() != text).then_some(TextEdit {
         start: r.start,
@@ -193,7 +194,7 @@ fn is_bare(name: &str) -> bool {
     !name.is_empty() && name.chars().all(is_name_char)
 }
 
-fn written(name: &str) -> String {
+pub(super) fn written(name: &str) -> String {
     if is_bare(name) {
         name.to_string()
     } else {
@@ -227,7 +228,7 @@ fn checked(name: &str) -> Result<&str, EditError> {
 }
 
 /// The edits sorted, with those that touch joined into one.
-fn joined(mut edits: Vec<TextEdit>) -> Vec<TextEdit> {
+pub(super) fn joined(mut edits: Vec<TextEdit>) -> Vec<TextEdit> {
     edits.sort_by_key(|e| (e.start, e.end));
     let mut out: Vec<TextEdit> = Vec::new();
     for e in edits {
@@ -242,22 +243,48 @@ fn joined(mut edits: Vec<TextEdit>) -> Vec<TextEdit> {
     out
 }
 
-type Listed = (String, String, ParticipantKind);
+pub(super) type Listed = (String, String, ParticipantKind);
 
-fn listed(p: &Participant) -> Listed {
+pub(super) fn listed(p: &Participant) -> Listed {
     (p.id.clone(), p.label.clone(), p.kind)
 }
 
+/// One line of a diagram's outline (see `shape`), and where its statement is in the text.
+pub(super) struct Entry {
+    pub at: u32,
+    pub text: String,
+}
+
+/// The text of each line of an outline.
+pub(super) fn texts(outline: &[Entry]) -> Vec<String> {
+    outline.iter().map(|e| e.text.clone()).collect()
+}
+
+/// A message's line in the outline: its ends, its label and how it is drawn, but not what the
+/// statements around it decide (its number, the bar it starts).
+pub(super) fn message_entry(m: &Message, rename: &dyn Fn(&str) -> String) -> String {
+    let end = |e: &End| e.id().map_or_else(|| format!("{e:?}"), rename);
+    let drawn = (m.head, m.tail, m.dashed, &m.color, m.reversed);
+    let does = (m.deactivate, m.create, m.destroy);
+    let (from, to, notes) = (end(&m.from), end(&m.to), m.notes.len());
+    let kind = if m.is_return { "return" } else { "message" };
+    format!(
+        "{kind} {from}>{to} {:?} {notes} {drawn:?} {does:?}",
+        m.label
+    )
+}
+
 /// What the body says, statement by statement, with participants named through `rename` and
-/// without what only concerns `drop`: an edit of participants must leave it as it was.
-fn shape(
+/// without what only concerns `drop`: an edit must leave it as it was, but for what it means to
+/// change.
+pub(super) fn shape(
     model: &SequenceModel,
     rename: &dyn Fn(&str) -> String,
     drop: Option<&str>,
-) -> Vec<String> {
+) -> Vec<Entry> {
     fn walk(
         items: &[Item],
-        out: &mut Vec<String>,
+        out: &mut Vec<Entry>,
         rename: &dyn Fn(&str) -> String,
         drop: Option<&str>,
     ) {
@@ -268,37 +295,41 @@ fn shape(
         };
         let only_dropped = |ids: &[String]| ids.len() == 1 && dropped(Some(&ids[0]));
         for item in items {
+            let at = item.range().start;
+            let mut push = |text: String| out.push(Entry { at, text });
             match item {
                 Item::Message(m) => {
-                    if dropped(m.from.id()) || dropped(m.to.id()) {
-                        continue;
+                    if !dropped(m.from.id()) && !dropped(m.to.id()) {
+                        push(message_entry(m, rename));
                     }
-                    let end = |e: &End| e.id().map_or("|".to_string(), rename);
-                    let (from, to) = (end(&m.from), end(&m.to));
-                    out.push(format!(
-                        "message {from}>{to} {:?} {}",
-                        m.label,
-                        m.notes.len()
-                    ));
                 }
                 Item::Note(n) if !only_dropped(&n.over) => {
-                    out.push(format!("note {} {}", names(&n.over), n.text));
+                    push(format!("note {} {}", names(&n.over), n.text));
                 }
                 Item::Ref { over, text, .. } if !only_dropped(over) => {
-                    out.push(format!("ref {} {text}", names(over)));
+                    push(format!("ref {} {text}", names(over)));
                 }
                 Item::Lifecycle { op, id, .. } if !dropped(Some(id)) => {
-                    out.push(format!("lifecycle {op:?} {}", rename(id)));
+                    push(format!("lifecycle {op:?} {}", rename(id)));
                 }
                 Item::Note(_) | Item::Ref { .. } | Item::Lifecycle { .. } => {}
                 Item::Group(g) => {
-                    out.push(format!("group {:?} {}", g.kind, g.sections.len()));
-                    for s in &g.sections {
+                    push(format!("group {:?}", g.kind));
+                    for (i, s) in g.sections.iter().enumerate() {
+                        if i > 0 {
+                            out.push(Entry {
+                                at: s.head_range.start,
+                                text: "else".into(),
+                            });
+                        }
                         walk(&s.items, out, rename, drop);
                     }
-                    out.push("end".into());
+                    out.push(Entry {
+                        at: g.range.end,
+                        text: "end".into(),
+                    });
                 }
-                other => out.push(other.kind().into()),
+                other => push(other.kind().into()),
             }
         }
     }
@@ -308,7 +339,17 @@ fn shape(
 }
 
 /// Whether the edited diagram `after` has exactly the participants `expect`, in that order, and
-/// the same body (see `shape`), and no error more.
+/// no error more.
+pub(super) fn keeps(ctx: &Ctx, after: &SequenceModel, expect: &[Listed]) -> bool {
+    let errors = |m: &SequenceModel| {
+        let all = m.diagnostics.iter();
+        all.filter(|d| d.severity == Severity::Error).count()
+    };
+    let listed = after.participants.iter().map(listed);
+    listed.eq(expect.iter().cloned()) && errors(after) <= errors(&ctx.model)
+}
+
+/// Whether `after` keeps the participants `expect` (see `keeps`) and the same body (see `shape`).
 fn holds(
     ctx: &Ctx,
     after: &SequenceModel,
@@ -316,25 +357,16 @@ fn holds(
     rename: &dyn Fn(&str) -> String,
     drop: Option<&str>,
 ) -> bool {
-    let errors = |m: &SequenceModel| {
-        let all = m.diagnostics.iter();
-        all.filter(|d| d.severity == Severity::Error).count()
-    };
-    after
-        .participants
-        .iter()
-        .map(listed)
-        .eq(expect.iter().cloned())
-        && shape(&ctx.model, rename, drop) == shape(after, &same, None)
-        && errors(after) <= errors(&ctx.model)
+    keeps(ctx, after, expect)
+        && texts(&shape(&ctx.model, rename, drop)) == texts(&shape(after, &same, None))
 }
 
-fn same(id: &str) -> String {
+pub(super) fn same(id: &str) -> String {
     id.to_string()
 }
 
 impl<'a> Ctx<'a> {
-    fn participant(&self, id: &str) -> Result<&Participant, EditError> {
+    pub(super) fn participant(&self, id: &str) -> Result<&Participant, EditError> {
         let found = self.model.participant(id);
         found.ok_or_else(|| EditError(format!("the participant `{id}` is no longer there")))
     }
@@ -475,7 +507,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// The blanks the line of `at` starts with.
-    fn indent(&self, at: usize) -> &'a str {
+    pub(super) fn indent(&self, at: usize) -> &'a str {
         let from = line_start(self.src, at);
         &self.src[from..skip_ws(self.src, from, self.src.len())]
     }
@@ -509,7 +541,7 @@ impl<'a> Ctx<'a> {
 
     /// Where declarations go when there is none to go after: above the body, else at the end of
     /// the diagram.
-    fn top(&self) -> usize {
+    pub(super) fn top(&self) -> usize {
         let end = self.root.children_with_tokens().find(|e| {
             e.kind() == DIRECTIVE && e.to_string().to_ascii_lowercase().starts_with("@end")
         });
@@ -518,6 +550,34 @@ impl<'a> Ctx<'a> {
             Some(directive.text_range().start().into())
         });
         at.map_or(self.src.len(), |at| line_start(self.src, at))
+    }
+
+    /// `edits` with the declarations that keep the participants `keep` (in the order they show
+    /// in) where they are, when the edited text alone would move or lose one: those the edit
+    /// leaves without a first mention are declared. Returns the diagram they leave too.
+    pub(super) fn pinned(
+        &self,
+        edits: Vec<TextEdit>,
+        keep: &[&Participant],
+    ) -> Result<(Vec<TextEdit>, SequenceModel), EditError> {
+        let text = apply(self.src, &edits);
+        let after = read(&text)?;
+        if after.ids().iter().eq(keep.iter().map(|p| &p.id)) {
+            return Ok((edits, after.model));
+        }
+        let kept = |id: &String| keep.iter().any(|p| p.id == *id);
+        let desired: Vec<String> = self.order().into_iter().filter(kept).collect();
+        let gone = keep
+            .iter()
+            .filter(|p| after.model.participant(&p.id).is_none());
+        let plain = |p: &&Participant| {
+            let line = declaration(ParticipantKind::Participant, &p.label, &p.id);
+            (p.id.clone(), line)
+        };
+        let pins = after.arrange(&desired, None, None, &gone.map(plain).collect())?;
+        let edits = diff(self.src, &apply(&text, &pins));
+        let model = self.edited(&edits);
+        Ok((edits, model))
     }
 
     /// Declares participants so that the text first names them in the order `desired`: those
@@ -1097,8 +1157,6 @@ pub fn delete_participant(src: &str, id: &str) -> Result<ParticipantDelete, Edit
         }
     }
     walk(&ctx, &ctx.model.items, id, &mut ranges, &mut removed);
-    let mut edits = removal_edits(ranges);
-
     // The others stay, in their order: those the deleted statements named first are declared.
     let rest: Vec<&Participant> = ctx
         .model
@@ -1106,22 +1164,7 @@ pub fn delete_participant(src: &str, id: &str) -> Result<ParticipantDelete, Edit
         .iter()
         .filter(|p| p.id != id)
         .collect();
-    let text = apply(src, &edits);
-    let after = read(&text)?;
-    let mut result = after.model.clone();
-    if !after.ids().iter().eq(rest.iter().map(|p| &p.id)) {
-        let desired: Vec<String> = ctx.order().into_iter().filter(|x| x != id).collect();
-        let gone = rest
-            .iter()
-            .filter(|p| after.model.participant(&p.id).is_none());
-        let plain = |p: &&Participant| {
-            let line = declaration(ParticipantKind::Participant, &p.label, &p.id);
-            (p.id.clone(), line)
-        };
-        let pins = after.arrange(&desired, None, None, &gone.map(plain).collect())?;
-        edits = diff(src, &apply(&text, &pins));
-        result = ctx.edited(&edits);
-    }
+    let (edits, result) = ctx.pinned(removal_edits(ranges), &rest)?;
     let expect: Vec<Listed> = rest.into_iter().map(listed).collect();
     if !holds(&ctx, &result, &expect, &same, Some(id)) {
         return err(format!(
