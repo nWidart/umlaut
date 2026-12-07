@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom';
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import * as core from './core';
 import {
-  ActionButtons, AddOptions, ChipInput, CommitInput, CommitWrapInput, KindPicker, PackageOptions, Picker, Section, TypeRefs, useApply, useSections, type FieldsProps, type RefItem,
+  ActionButtons, AddOptions, ChipInput, CommitInput, CommitWrapInput, KindPicker, PackageOptions, Section, TypeRefs, useApply, useSections, type FieldsProps, type RefItem,
 } from './fields';
 import { CloseIcon } from './icons';
 import { placed, type Place } from './geometry';
@@ -10,6 +10,7 @@ import { Tip } from './ui/Tooltip';
 import type { Element, ElementKind } from './model';
 import { VISIBILITY, join, shortName, splitList, visibilityOf } from './names';
 import type { Step } from './textEdits';
+import { Select } from './ui/Select';
 
 type Supers = { extends: string[]; implements: string[] };
 /** A member's visibility: each marker, then none. */
@@ -233,11 +234,10 @@ export function ClassFields({ el, getText, context, placeBeside }: FieldsProps &
             return (
               <li key={i}>
                 {el.kind !== 'enum' && (
-                  <Picker
+                  <Select
                     value={mark}
                     options={VISIBILITY_OPTIONS}
-                    name={`Visibility of member ${i + 1}`}
-                    listName="Visibilities"
+                    iconOnly={`Visibility of member ${i + 1}`}
                     onChange={(v) => setVisibility(i, v)}
                   />
                 )}

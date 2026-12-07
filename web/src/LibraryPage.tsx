@@ -16,6 +16,9 @@ import { ThemeToggle } from './ThemeToggle';
 import { Thumbnail, usePreview, type Preview } from './Thumbnail';
 import { useToast } from './toast';
 import { Dialog, DialogTitle } from './ui/Dialog';
+import { Field, FieldControl } from './ui/Field';
+import { Radio, RadioGroup } from './ui/RadioGroup';
+import { Toggle, ToggleGroup } from './ui/ToggleGroup';
 import { TextInput } from './TextInput';
 
 type Scope = { kind: 'all' } | { kind: 'starred' } | { kind: 'folder'; path: string };
@@ -458,10 +461,10 @@ export function LibraryPage({ host }: { host: Host }) {
               {SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
             </select>
           </label>
-          <div className="view-toggle" role="group" aria-label="View">
-            <Tip label="Grid"><button aria-pressed={view === 'grid'} aria-label="Grid" onClick={() => setView('grid')}><GridIcon /></button></Tip>
-            <Tip label="List"><button aria-pressed={view === 'list'} aria-label="List" onClick={() => setView('list')}><ListIcon /></button></Tip>
-          </div>
+          <ToggleGroup className="view-toggle" aria-label="View" value={view} onChange={setView}>
+            <Tip label="Grid"><Toggle value="grid" aria-label="Grid"><GridIcon /></Toggle></Tip>
+            <Tip label="List"><Toggle value="list" aria-label="List"><ListIcon /></Toggle></Tip>
+          </ToggleGroup>
         </div>
 
         <div className="lib-content" ref={content}>
@@ -794,6 +797,8 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
   const named = dialog.kind !== 'move' && dialog.kind !== 'delete';
   const problem = named ? nameError(value) : null;
   const unchanged = (dialog.kind === 'rename' || dialog.kind === 'move') && value === initial;
+  /** Why the dialog cannot do what it asks: under the name, when it has one. */
+  const shown = error ?? (problem && value !== initial ? problem : null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -824,42 +829,39 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
       <form onSubmit={submit}>
         <div className="dialog-head"><DialogTitle render={<h1 />}>{heading}</DialogTitle></div>
         {dialog.kind === 'new-diagram' && (
-          <div className="segmented" role="radiogroup" aria-label="Diagram type">
-            {DIAGRAM_TYPES.map((t) => (
-              <label key={t.kind} className={t.kind === type ? 'checked' : ''}>
-                <input type="radio" name="diagram" checked={t.kind === type} onChange={() => setType(t.kind)} />
-                {t.icon}{t.label}
-              </label>
-            ))}
-          </div>
+          <RadioGroup className="segmented" aria-label="Diagram type" value={type} onChange={setType}>
+            {DIAGRAM_TYPES.map((t) => <Radio key={t.kind} value={t.kind}>{t.icon}{t.label}</Radio>)}
+          </RadioGroup>
         )}
         {named && (
           <div className="field">
             <label htmlFor="lib-name">Name</label>
-            <TextInput
-              id="lib-name"
-              ref={input}
-              value={value}
-              autoComplete="off"
-              spellCheck={false}
-              aria-invalid={!!(error || (problem && value !== initial))}
-              onChange={(e) => { setValue(e.target.value); setError(null); }}
-            />
+            <Field error={shown} errorClass="dialog-error">
+              <FieldControl
+                id="lib-name"
+                ref={input}
+                render={<TextInput />}
+                value={value}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => { setValue(e.target.value); setError(null); }}
+              />
+            </Field>
             {dialog.kind === 'rename' && dialog.entry.kind === 'diagram' && <p className="field-note">The file keeps its {extensionOf(dialog.entry.path)} extension.</p>}
           </div>
         )}
         {dialog.kind === 'new-diagram' && (
-          <fieldset className="templates">
-            <legend>Start from</legend>
+          <RadioGroup className="templates" aria-labelledby="lib-templates" value={template} onChange={setPicked}>
+            <span className="label" id="lib-templates">Start from</span>
             {templates.map((t) => (
-              <label key={t.name} className="template">
-                <input type="radio" name="template" checked={t === template} onChange={() => setPicked(t)} />
+              <Radio key={t.name} value={t} className="template">
+                <span className="template-dot" aria-hidden />
                 <span className="template-name">{t.name}</span>
                 <span className="template-desc">{t.description}</span>
                 <TemplateThumbnail template={t} />
-              </label>
+              </Radio>
             ))}
-          </fieldset>
+          </RadioGroup>
         )}
         {dialog.kind === 'move' && (
           <div className="field">
@@ -876,7 +878,7 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
               : 'The diagram will be deleted from this browser. This cannot be undone.'}
           </p>
         )}
-        <p className="dialog-error" role="alert">{error ?? (problem && value !== initial ? problem : '')}</p>
+        {!named && <p className="dialog-error" role="alert">{shown ?? ''}</p>}
         <div className="dialog-foot">
           <button type="button" onClick={onClose}>Cancel</button>
           <button type="submit" className={dialog.kind === 'delete' ? 'danger-solid' : 'primary'} disabled={busy || !!problem || unchanged}>{confirm}</button>

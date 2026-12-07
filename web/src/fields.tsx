@@ -1,14 +1,17 @@
 import { Button } from '@base-ui/react/button';
 import { Toolbar } from '@base-ui/react/toolbar';
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { actionById, hintOf, isEnabled, labelOf, matchesKey, type Action, type ActionContext, type AppCommands } from './actions';
 import type { Lookup } from './core';
-import { Chevron, CloseIcon, KindIcon } from './icons';
+import { CloseIcon, KindIcon } from './icons';
 import type { Selection, SelectionTarget } from './interaction';
 import type { ElementKind, ClassModel, Package } from './model';
 import { ELEMENT_KINDS, plural, tail } from './names';
 import { TextArea, TextInput } from './TextInput';
 import type { Step } from './textEdits';
+import { Checkbox, Switch } from './ui/Check';
+import { Field, FieldControl } from './ui/Field';
+import { Select, type SelectOption } from './ui/Select';
 import { Tip } from './ui/Tooltip';
 
 /** The app's commands, for the fields below (provided by the inspector). */
@@ -48,7 +51,6 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>(
   before?: (e: KeyboardEvent<E>) => void,
 ) {
   const app = useFieldApp();
-  const id = useId();
   // The change, with the value it started from: once the diagram's value changes under it (an
   // undo, an edit in the source, another member in this row), the change no longer applies.
   const [edit, setEdit] = useState<{ base: string; text: string } | null>(null);
@@ -93,14 +95,11 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>(
     }
   };
 
-  const message = error ?? (dirty ? refused : null);
   return {
-    /** The reason under the field, when the change is refused. */
-    error: message && <p id={`${id}-error`} className="field-error" role="alert">{message}</p>,
+    /** Why the change is refused, if it is. */
+    error: error ?? (dirty ? refused : null),
     props: {
       value: draft ?? value,
-      'aria-invalid': !!error,
-      'aria-describedby': message ? `${id}-error` : undefined,
       onChange: (e: { target: { value: string } }) => {
         setRefused(null);
         // A wrapped line stays one line: breaks typed or pasted become spaces.
@@ -116,11 +115,15 @@ function useCommit<E extends HTMLInputElement | HTMLTextAreaElement>(
  *  first; preventing the default skips the field's own keys. */
 export function CommitInput({ value, steps, select, onEnter, onKeyDown, ...rest }: Omit<ComponentProps<'input'>, 'value' | 'onChange' | 'select'> & CommitOptions) {
   const { error, props } = useCommit<HTMLInputElement>({ value, steps, select, onEnter }, 'line', onKeyDown);
+  return <Committed control={<TextInput />} error={error} {...rest} {...props} />;
+}
+
+/** `control` (a TextInput or TextArea) taking `props`, with the reason under it when `error`. */
+function Committed({ control, error, ...props }: { control: ReactElement; error: string | null } & Record<string, unknown>) {
   return (
-    <>
-      <TextInput {...rest} {...props} />
-      {error}
-    </>
+    <Field error={error}>
+      <FieldControl {...props} render={control} />
+    </Field>
   );
 }
 
@@ -153,23 +156,13 @@ export function CommitWrapInput({ value, steps, select, onEnter, onKeyDown, ...r
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  return (
-    <>
-      <TextArea ref={ref} rows={1} {...rest} {...props} />
-      {error}
-    </>
-  );
+  return <Committed control={<TextArea rows={1} />} error={error} ref={ref} {...rest} {...props} />;
 }
 
 /** A multi-line field written to the diagram on blur or ⌘↵ (see useCommit). */
 export function CommitTextArea({ value, steps, select, ...rest }: Omit<ComponentProps<'textarea'>, 'value' | 'onChange' | 'select'> & CommitOptions) {
   const { error, props } = useCommit<HTMLTextAreaElement>({ value, steps, select }, 'lines');
-  return (
-    <>
-      <TextArea {...rest} {...props} />
-      {error}
-    </>
-  );
+  return <Committed control={<TextArea />} error={error} {...rest} {...props} />;
 }
 
 /** Optional parts of an editor: hidden until they have a value (in `values`, read on the first
@@ -297,9 +290,7 @@ function MissingRef({ name, defaultKind, defaultPkg, packages, onCreate }: {
     <li className="ref missing">
       <span><code>{name}</code> is not in the diagram.</span>
       <span className="ref-create">
-        <select aria-label={`Kind of ${name}`} value={kind} onChange={(e) => setKind(e.target.value as ElementKind)}>
-          {ELEMENT_KINDS.map(([k, label]) => <option key={k} value={k}>{label.toLowerCase()}</option>)}
-        </select>
+        <Select aria-label={`Kind of ${name}`} value={kind} options={KIND_OPTIONS} onChange={setKind} />
         in
         <select aria-label={`Package of ${name}`} value={pkg ?? ''} onChange={(e) => setPkg(e.target.value || null)}>
           <PackageOptions packages={packages} />
@@ -357,130 +348,11 @@ export function ChipInput({ id, values, onChange, suggestions, placeholder }: {
   );
 }
 
-/** One choice of a Picker: its value, its name in the list, and what shows it. */
-export interface PickerOption<T> {
-  value: T;
-  label: string;
-  icon: ReactNode;
-}
+const KIND_OPTIONS: SelectOption<ElementKind>[] = ELEMENT_KINDS.map(([value, label]) => ({ value, label, icon: <KindIcon kind={value} size={18} /> }));
 
-/** A select-only combobox listing each option with its icon. The button shows only the
- *  current option's icon, leaving the row to the field beside it; its name says the option. */
-export function Picker<T>({ value, options, name, listName, onChange }: {
-  value: T;
-  options: PickerOption<T>[];
-  /** What is picked: the button's name and tooltip, followed by the current option. */
-  name: string;
-  /** The list's accessible name. */
-  listName: string;
-  onChange(value: T): void;
-}) {
-  const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
-  const list = useRef<HTMLUListElement>(null);
-  const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
-  const current = Math.max(0, options.findIndex((o) => o.value === value));
-  const label = `${name}: ${options[current].label}`;
-
-  // The list is a popover, in the top layer, placed under the button.
-  useLayoutEffect(() => {
-    const l = list.current, b = button.current;
-    if (!l || !b) return;
-    if (!open) {
-      if (l.matches(':popover-open')) l.hidePopover();
-      return;
-    }
-    l.showPopover();
-    const r = b.getBoundingClientRect();
-    const below = r.bottom + 4 + l.offsetHeight <= innerHeight;
-    l.style.left = `${Math.min(r.left, innerWidth - l.offsetWidth - 4)}px`;
-    l.style.top = `${below ? r.bottom + 4 : Math.max(4, r.top - 4 - l.offsetHeight)}px`;
-    l.style.minWidth = `${r.width}px`;
-  }, [open]);
-  useEffect(() => {
-    if (open) list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [open, active]);
-
-  const show = () => {
-    setActive(current);
-    setOpen(true);
-  };
-  const pick = (i: number) => {
-    setOpen(false);
-    if (options[i].value !== value) onChange(options[i].value);
-  };
-  const keys = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (!open) {
-      if (['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) {
-        e.preventDefault();
-        show();
-      }
-      return;
-    }
-    const last = options.length - 1;
-    const moves: Record<string, number> = { ArrowDown: Math.min(active + 1, last), ArrowUp: Math.max(active - 1, 0), Home: 0, End: last };
-    if (e.key in moves) {
-      e.preventDefault();
-      setActive(moves[e.key]);
-    } else if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      pick(active);
-    } else if (e.key === 'Escape') {
-      e.preventDefault(); // closes the list only
-      setOpen(false);
-    } else if (e.key === 'Tab') pick(active);
-  };
-
-  return (
-    <>
-      <Tip label={label} side="top">
-        <button
-          ref={button}
-          type="button"
-          className="picker"
-          role="combobox"
-          aria-label={label}
-          aria-haspopup="listbox"
-          aria-expanded={open}
-          aria-controls={`${id}-list`}
-          aria-activedescendant={open ? `${id}-${active}` : undefined}
-          // Keyboard clicks (detail 0) are handled in onKeyDown.
-          onClick={(e) => { if (e.detail) (open ? setOpen(false) : show()); }}
-          onKeyDown={keys}
-          onBlur={() => setOpen(false)}
-        >
-          {options[current].icon}
-          <Chevron open />
-        </button>
-      </Tip>
-      <ul ref={list} id={`${id}-list`} className="picker-list" role="listbox" aria-label={listName} popover="manual">
-        {options.map((o, i) => (
-          <li
-            key={o.label}
-            id={`${id}-${i}`}
-            data-index={i}
-            role="option"
-            aria-selected={o.value === value}
-            className={i === active ? 'active' : undefined}
-            onPointerMove={() => i !== active && setActive(i)}
-            onMouseDown={(e) => e.preventDefault()} // keeps focus on the button
-            onClick={() => pick(i)}
-          >
-            {o.icon}
-            {o.label}
-          </li>
-        ))}
-      </ul>
-    </>
-  );
-}
-
-const KIND_OPTIONS: PickerOption<ElementKind>[] = ELEMENT_KINDS.map(([value, label]) => ({ value, label, icon: <KindIcon kind={value} size={18} /> }));
-
-/** An element kind, picked from a list of every kind. */
+/** An element kind, picked from a list of every kind; the button shows the kind's icon only. */
 export function KindPicker({ value, onChange }: { value: ElementKind; onChange(kind: ElementKind): void }) {
-  return <Picker value={value} options={KIND_OPTIONS} name="Kind" listName="Kinds" onChange={onChange} />;
+  return <Select value={value} options={KIND_OPTIONS} iconOnly="Kind" onChange={onChange} />;
 }
 
 /** A button running a registry action, as its menu item would: disabled when it does not apply,
@@ -523,15 +395,18 @@ export function ActionButton({ action: a, context, label = labelOf(a, context), 
  *  it holds, disabled with the reason as its tooltip where it cannot run, its key beside it. */
 export function ActionCheck({ action: a, context, label = labelOf(a, context), toggle }: { action: Action; context: ActionContext; label?: string; toggle?: boolean }) {
   const hint = hintOf(a);
-  const input = <input type="checkbox" role={toggle ? 'switch' : undefined} checked={!!a.checked?.(context)} disabled={!isEnabled(a, context)} onChange={() => a.run(context)} />;
+  const Control = toggle ? Switch : Checkbox;
+  const control = <Control checked={!!a.checked?.(context)} disabled={!isEnabled(a, context)} onChange={() => a.run(context)} />;
   // A switch after its label, a check box before it.
   return (
-    <label className={toggle ? 'switch' : 'check'} title={a.blocked?.(context) ?? undefined}>
-      {!toggle && input}
-      {label}
-      {toggle && input}
-      {hint && <kbd aria-hidden>{hint}</kbd>}
-    </label>
+    <Tip label={a.blocked?.(context)}>
+      <label className={toggle ? 'switch' : 'check'}>
+        {!toggle && control}
+        {label}
+        {toggle && control}
+        {hint && <kbd aria-hidden>{hint}</kbd>}
+      </label>
+    </Tip>
   );
 }
 

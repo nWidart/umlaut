@@ -354,7 +354,8 @@ test('a participant is renamed on its box (Enter, F2, a double-click) and in the
   await name.fill('Web store');
   await name.press('Enter');
   await expectSource(page, 'queue "Web store" as Shop\n');
-  await inspector(page).getByLabel('Kind').selectOption('database');
+  await inspector(page).getByLabel('Kind').click();
+  await page.getByRole('option', { name: 'Database' }).click();
   await expectSource(page, 'database "Web store" as Shop\n');
   // Without the alias the messages use the name; with a new one, that.
   await inspector(page).getByRole('button', { name: 'Remove alias' }).click();
@@ -371,7 +372,8 @@ test('a participant is renamed on its box (Enter, F2, a double-click) and in the
   await head(page, 'Mailer').click();
   await expect(inspector(page).getByLabel('Name')).toHaveValue('Mailer');
   await expect(inspector(page).getByRole('button', { name: '+ Alias' })).toHaveCount(0);
-  await inspector(page).getByLabel('Kind').selectOption('queue');
+  await inspector(page).getByLabel('Kind').click();
+  await page.getByRole('option', { name: 'Queue' }).click();
   await expectSource(page, 'database "Web store" as WS\nqueue Mailer\n\nAlice -> WS : order\n');
   await expect(inspector(page).getByRole('button', { name: '+ Alias' })).toBeVisible();
 });
@@ -673,6 +675,12 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   await fields.getByRole('radiogroup', { name: 'Arrow' }).getByText('Async').click();
   await line('Alice ->> Bob : ping');
   await expect(fields.getByRole('radio', { name: 'Async' })).toBeChecked();
+  // Arrow keys pick the arrow beside it, as they move the focus.
+  await page.keyboard.press('ArrowLeft');
+  await line('Alice -> Bob : ping');
+  await expect(fields.getByRole('radio', { name: 'Sync', exact: true })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await line('Alice ->> Bob : ping');
 
   // Its menu, then the key.
   const before = await source(page);

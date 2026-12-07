@@ -17,6 +17,7 @@ import { GROUP } from './seqLayout';
 import { cssTokens, type Tokens } from './svgPaint';
 import { errorMessage } from './textEdits';
 import { useTheme } from './theme';
+import { Radio, RadioGroup } from './ui/RadioGroup';
 import { Tip } from './ui/Tooltip';
 import { Changes } from './VersionsPanel';
 
@@ -269,10 +270,10 @@ export function Timeline({ versions, current, pin, request, panelOpen, toast, on
           </span>
         )}
         {pinnedComparison?.marked && (
-          <span className="compare-toggle" role="radiogroup" aria-label="Show" title="Hold Space to peek at Clean">
-            <button type="button" role="radio" aria-checked={!clean} onClick={() => setClean(false)}>Changes</button>
-            <button type="button" role="radio" aria-checked={clean} onClick={() => setClean(true)}>Clean</button>
-          </span>
+          <RadioGroup className="compare-toggle" aria-label="Show" title="Hold Space to peek at Clean" value={clean} onChange={setClean}>
+            <Radio value={false}>Changes</Radio>
+            <Radio value>Clean</Radio>
+          </RadioGroup>
         )}
         {after?.version && (
           <Tip label={`Replace the current text with ${after.tag} (undoable)`}>

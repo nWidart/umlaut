@@ -4,6 +4,7 @@ import { useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import type { Host, SaveState } from './host';
 import { displayName, extensionOf, nameError } from './library';
 import { TextInput } from './TextInput';
+import { Field, FieldControl } from './ui/Field';
 import { Tip } from './ui/Tooltip';
 
 const SAVE_LABELS: Record<SaveState, [string, string]> = {
@@ -66,28 +67,28 @@ export function DocName({ host, locked = false }: { host: Host; locked?: boolean
   };
   return (
     <form className="doc-rename" onSubmit={submit}>
-      <TextInput
-        // Wide enough for the name as typed, within the toolbar's limits.
-        style={{ width: `${Math.max(8, value.length + 2)}ch` }}
-        value={value}
-        aria-label="Diagram name"
-        aria-invalid={!!error}
-        aria-describedby={error ? 'doc-rename-error' : undefined}
-        autoComplete="off"
-        spellCheck={false}
-        autoFocus
-        onFocus={(e) => e.target.select()}
-        onChange={(e) => { setValue(e.target.value); setError(null); }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            close();
-          }
-        }}
-        onBlur={() => void submit()}
-      />
+      <Field error={error} errorClass="doc-rename-error">
+        <FieldControl
+          render={<TextInput />}
+          // Wide enough for the name as typed, within the toolbar's limits.
+          style={{ width: `${Math.max(8, value.length + 2)}ch` }}
+          value={value}
+          aria-label="Diagram name"
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => { setValue(e.target.value); setError(null); }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              close();
+            }
+          }}
+          onBlur={() => void submit()}
+        />
+      </Field>
       <span className="doc-ext">{ext}</span>
-      {error && <span id="doc-rename-error" className="doc-rename-error" role="alert">{error}</span>}
     </form>
   );
 }

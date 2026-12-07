@@ -22,7 +22,7 @@ test('every relation button shows a preview and its number key, names its syntax
     await expect(button.locator('.keycap')).toHaveText(String(i + 1));
     await expect(button).toHaveAccessibleName(new RegExp(`\\(${arrow.replace(/[.*|]/g, '\\$&')}\\) · ${i + 1}$`));
   }
-  await expect(page.locator('.edge-toolbar button.active')).toHaveCount(1);
+  await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveCount(1);
   await expect(page.locator('.edge-toolbar button[aria-pressed="true"]')).toHaveAccessibleName('Directed association (<--) · 7');
 });
 
@@ -77,12 +77,25 @@ test('the relation inspector sets type, cardinalities, label and direction, one 
   const p = await edgePoint(page, key);
   await page.mouse.dblclick(p.x, p.y);
   const d = inspector(page);
-  await expect(d.getByLabel('Type', { exact: true })).toBeFocused();
+  const type = d.getByLabel('Type', { exact: true });
+  await expect(type).toBeFocused();
   await expect(d.locator('.meaning')).toHaveText('CrateService navigates to CrateRepository');
   await expect(d.getByLabel('Label', { exact: true })).toHaveCount(0); // on demand only
   await expect(d.getByRole('button', { name: 'Swap ends' }).locator('svg')).toHaveCount(1);
-  await expect(d.getByLabel('Type', { exact: true }).locator('option').first()).toContainText('Inheritance');
-  await d.getByLabel('Type', { exact: true }).selectOption('composition');
+  // The type is picked from the keyboard: the list opens on the current one, Escape closes the
+  // list alone, arrows and Enter pick another.
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('listbox').getByRole('option').first()).toContainText('Inheritance');
+  await expect(page.getByRole('option', { name: /^Directed association/ })).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(type).toBeFocused();
+  await expect(d.locator('.meaning')).toHaveText('CrateService navigates to CrateRepository');
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('option', { name: /^Directed association/ })).toBeFocused();
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowUp');
+  await expect(page.getByRole('option', { name: /^Composition/ })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expectSource(page, '            CrateRepository *-- CrateService\n');
   await expect(d.locator('.meaning')).toHaveText('CrateRepository is composed of CrateService');
   await d.getByRole('button', { name: '+ Cardinalities' }).click();
@@ -93,7 +106,7 @@ test('the relation inspector sets type, cardinalities, label and direction, one 
   await page.keyboard.press('Enter');
   await expect(d.locator('.meaning')).toHaveText('CrateRepository owns CrateService (composition)');
   await d.getByRole('button', { name: '+ Layout direction' }).click();
-  await d.locator('.segmented label', { hasText: 'Left' }).click();
+  await d.getByRole('radio', { name: '← Left' }).click();
   await expectSource(page, '            CrateRepository "1" *-left- "*" CrateService : owns\n');
   for (const step of ['"1" *-- "*" CrateService : owns', '"1" *-- "*" CrateService', '"1" *-- CrateService', '*-- CrateService']) {
     await page.keyboard.press('ControlOrMeta+z');
