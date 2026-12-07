@@ -11,7 +11,7 @@ async function openPalette(page: Page) {
   await expect(palette(page).getByRole('combobox')).toBeFocused();
 }
 
-test('⌘K opens the palette with every action and its shortcut, under group headers; Esc closes it', async ({ page }) => {
+test('⌘K opens the palette with every action and its shortcut, under group headers; Esc closes it, even mid-search', async ({ page }) => {
   await open(page);
   await openPalette(page);
   await expect(paletteOption(page, 'Diagram', 'New class')).toContainText('double-click');
@@ -24,6 +24,10 @@ test('⌘K opens the palette with every action and its shortcut, under group hea
   await expect(palette(page).locator('.palette-foot')).toHaveText('↑↓ navigate↵ runEsc close');
   // Nothing is selected, so nothing acts on a class or relation.
   await expect(palette(page).getByRole('group', { name: /^(Class|Relation)$/ })).toHaveCount(0);
+  await expect(palette(page).getByRole('combobox')).toHaveAttribute('data-1p-ignore');
+  // One Escape closes it, even with a query and a highlighted entry.
+  await page.keyboard.type('new');
+  await expect(options(page).first()).toHaveAttribute('data-highlighted');
   await page.keyboard.press('Escape');
   await expect(palette(page)).toHaveCount(0);
   // ⌘K also works from the source editor.
@@ -39,17 +43,17 @@ test('arrows move across groups, and wrap around', async ({ page }) => {
   const diagram = palette(page).getByRole('group', { name: 'Diagram' }).getByRole('option');
   const last = await diagram.count();
   for (let i = 1; i < last; i++) await page.keyboard.press('ArrowDown');
-  await expect(diagram.last()).toHaveAttribute('aria-selected', 'true');
+  await expect(diagram.last()).toHaveAttribute('data-highlighted');
   await page.keyboard.press('ArrowDown');
   // The first action of the next group.
-  await expect(palette(page).getByRole('group', { name: 'View' }).getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
+  await expect(palette(page).getByRole('group', { name: 'View' }).getByRole('option').first()).toHaveAttribute('data-highlighted');
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
-  await expect(diagram.nth(last - 2)).toHaveAttribute('aria-selected', 'true');
+  await expect(diagram.nth(last - 2)).toHaveAttribute('data-highlighted');
   for (let i = 0; i < last - 2; i++) await page.keyboard.press('ArrowUp');
-  await expect(diagram.first()).toHaveAttribute('aria-selected', 'true');
+  await expect(diagram.first()).toHaveAttribute('data-highlighted');
   await page.keyboard.press('ArrowUp');
-  await expect(options(page).last()).toHaveAttribute('aria-selected', 'true');
+  await expect(options(page).last()).toHaveAttribute('data-highlighted');
   const combobox = palette(page).getByRole('combobox');
   await expect(combobox).toHaveAttribute('aria-activedescendant', (await options(page).last().getAttribute('id'))!);
 });
@@ -76,9 +80,9 @@ test('Enter runs the highlighted action; arrows move the highlight', async ({ pa
   await open(page);
   await openPalette(page);
   await page.keyboard.type('new');
-  await expect(options(page).nth(0)).toHaveAttribute('aria-selected', 'true');
+  await expect(options(page).nth(0)).toHaveAttribute('data-highlighted');
   await page.keyboard.press('ArrowDown');
-  await expect(options(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(options(page).nth(1)).toHaveAttribute('data-highlighted');
   await expect(labels(page).nth(1)).toHaveText('New interface');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toHaveCount(0);
@@ -122,7 +126,7 @@ test('with a relation selected, its actions appear and change it', async ({ page
   await expectSource(page, '            CrateRepository *-- CrateService\n');
   await openPalette(page);
   await page.keyboard.type('delete');
-  await expect(paletteOption(page, 'Relation', 'Delete')).toHaveAttribute('aria-selected', 'true');
+  await expect(paletteOption(page, 'Relation', 'Delete')).toHaveAttribute('data-highlighted');
   await page.keyboard.press('Enter');
   await expectNotInSource(page, 'CrateRepository *-- CrateService');
 });
