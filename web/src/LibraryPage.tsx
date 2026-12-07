@@ -823,7 +823,9 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
     : [];
 
   return (
-    <Dialog className="lib-dialog" initialFocus={named ? () => { input.current?.select(); return input.current; } : undefined} onClose={onClose}>
+    // The name opens selected. Not with `select()`: it focuses the field at once, and Base UI then
+    // focuses it again a frame later, taking the focus back from a control chosen in between.
+    <Dialog className="lib-dialog" initialFocus={named ? () => { input.current?.setSelectionRange(0, input.current.value.length); return input.current; } : undefined} onClose={onClose}>
       <form onSubmit={submit}>
         <div className="dialog-head"><DialogTitle render={<h1 />}>{heading}</DialogTitle></div>
         {dialog.kind === 'new-diagram' && (

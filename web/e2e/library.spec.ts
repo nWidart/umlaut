@@ -219,9 +219,12 @@ test('rename, move and delete', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'This folder is empty' })).toBeVisible();
 });
 
-test('a new diagram starts from a template of the chosen diagram type, class at first and then the type chosen last; a sequence template opens on the sequence canvas, a blank one too, also after a reload; Tab and Shift+Tab keep the focus in the dialog', async ({ page }) => {
+test('a new diagram starts from a template of the chosen diagram type, class at first and then the type chosen last; a sequence template opens on the sequence canvas, a blank one too, also after a reload; the dialog opens on its name, selected; Tab and Shift+Tab keep the focus in the dialog', async ({ page }) => {
   await openLibrary(page);
   await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
+  const name = page.getByRole('textbox', { name: 'Name' });
+  await expect(name).toBeFocused();
+  expect(await name.evaluate((i: HTMLInputElement) => [i.selectionStart, i.selectionEnd])).toEqual([0, 'Untitled'.length]);
   await expectTabKeptIn(page.getByRole('dialog', { name: 'New diagram' }));
   const type = (name: string) => page.getByRole('radiogroup', { name: 'Diagram type' }).getByRole('radio', { name });
   const templates = page.getByRole('radiogroup', { name: 'Start from' });
