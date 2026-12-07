@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/react';
 import { actionById, hintOf, labelOf, type ActionContext } from './actions';
 import * as core from './core';
+import { slideInside } from './geometry';
 import { ActionButton } from './fields';
 import { Tip } from './ui/Tooltip';
 import { KindIcon } from './icons';
@@ -11,8 +12,6 @@ import { InlineField } from './nodes';
 
 /** Height the bar needs above a class; with less room it goes under the class. */
 const ROOM = 44;
-/** Margin kept from the canvas sides, in px. */
-const MARGIN = 8;
 
 /** A toolbar over class `id`, shifted sideways to stay inside the canvas; computed from the view,
  *  with the toolbar's own width measured only when it changes. */
@@ -33,7 +32,7 @@ function useInsideCanvas(id: string) {
     return [(x + (n.measured.width ?? 0) / 2) * zoom + tx, y * zoom + ty, s.width];
   }, (a, b) => a.every((v, i) => v === b[i]));
   const natural = centre - width / 2;
-  const dx = Math.max(MARGIN, Math.min(natural, canvas - MARGIN - width)) - natural;
+  const dx = slideInside(natural, width, 0, canvas) - natural;
   return { ref, style: { transform: `translateX(${dx}px)` }, top };
 }
 

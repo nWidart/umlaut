@@ -257,3 +257,10 @@ export const placed = (id: string, place?: Place): Step[] => (place ? [(t) => {
   const el = read.diagram === 'class' ? read.elements.find((e) => e.id === id) : undefined;
   return el ? core.setPositions(t, { [id]: place(elementSize(el)) }) : [];
 }] : []);
+
+/** Margin a floating toolbar keeps from the sides of the canvas it floats in, in screen px. */
+export const CANVAS_MARGIN = 8;
+/** The start of a span `size` long at `start`, moved the least to stay `CANVAS_MARGIN` inside
+ *  `lo`..`hi`; at `lo` where it is too long to fit. */
+export const slideInside = (start: number, size: number, lo: number, hi: number) =>
+  Math.max(lo + CANVAS_MARGIN, Math.min(start, hi - CANVAS_MARGIN - size));
