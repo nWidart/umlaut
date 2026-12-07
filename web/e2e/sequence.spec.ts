@@ -610,6 +610,20 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   }
   await expect(bar.getByRole('button', { pressed: true })).toHaveText(['Reply3', 'Dashed4']);
 
+  // Panned until the message is near either edge of the canvas, the whole bar stays inside it.
+  const canvas = page.locator('.seq-canvas');
+  const view = (await canvas.boundingBox())!;
+  const scrolled = await canvas.evaluate((el) => el.scrollLeft);
+  for (const edge of [view.x + 20, view.x + view.width - 20]) {
+    const [a, b] = [await center(page.locator('.seq-handle[data-end="from"]')), await center(page.locator('.seq-handle[data-end="to"]'))];
+    await canvas.evaluate((el, dx) => el.scrollBy(dx, 0), (a.x + b.x) / 2 - edge);
+    await expect.poll(async () => {
+      const box = (await bar.boundingBox())!;
+      return box.x >= view.x && box.x + box.width <= view.x + view.width;
+    }).toBe(true);
+  }
+  await canvas.evaluate((el, left) => el.scrollTo(left, el.scrollTop), scrolled);
+
   // An end dragged to another lifeline.
   await drag(page, await center(page.locator('.seq-handle[data-end="to"]')), { x: await lifeline(page, 'Carol'), y: 400 });
   await line('Alice --> Carol : hello');

@@ -10,7 +10,7 @@
 // A `+` in the gutter left of the drawing, at the gap the pointer is at, opens the menu of rows
 // to insert there. A note on a message is picked on its own; a note's text is typed in a field of
 // several lines over it.
-import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
+import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
 import { flatItems } from './anchors';
@@ -912,14 +912,13 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     return <div className="seq-field seq-draft" style={style}><DraftField handlers={handlers.draft} naming={drafting === 'naming'} /></div>;
   };
 
-  /** The bar over the selected message, or under it where the strip leaves no room above. */
+  /** The bar over the selected message, kept in the visible canvas (see InView). */
   const bar = (r: MessageRow) => {
-    const above = (r.y - headerHeight) * zoom >= BAR_ROOM - 8;
-    const at = over((r.x1 + r.x2) / 2 + (r.self ? SELF.width / 2 : 0), above ? r.y : r.y + r.height);
+    const at = over((r.x1 + r.x2) / 2 + (r.self ? SELF.width / 2 : 0), r.y);
     return (
-      <div className={above ? 'seq-over above' : 'seq-over'} style={at}>
+      <InView scroller={scroller} left={at.left} top={at.top} height={r.height * zoom}>
         <MessageBar context={handlers.context()} />
-      </div>
+      </InView>
     );
   };
   /** The gap whose `+` the gutter shows: not while a gesture, a draft or a field is under way. */
@@ -1008,6 +1007,45 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   );
 });
 
+
+/** Margin kept from the sides of the visible canvas and from the participants' strip, in px. */
+const MARGIN = 8;
+/** Gap between the bar and the row it acts on, in px. */
+const BAR_GAP = 6;
+
+/**
+ * A floating bar centred over a row at `left`, `top` (px in the sheet under the strip) and
+ * `height` px tall: above the row, under it where the strip or the top of the canvas leaves no
+ * room, and shifted sideways to stay inside the visible canvas. Measured, so it follows a pan, a
+ * zoom or a resize without drawing the canvas again.
+ */
+function InView({ scroller, left, top, height, children }: { scroller: RefObject<HTMLDivElement | null>; left: number; top: number; height: number; children: ReactNode }) {
+  const anchor = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null);
+  const [place, setPlace] = useState({ dx: 0, above: true });
+  useLayoutEffect(() => {
+    const el = scroller.current!, a = anchor.current!, b = inner.current!;
+    const measure = () => {
+      const view = el.getBoundingClientRect(), at = a.getBoundingClientRect();
+      const strip = el.querySelector('.seq-header')!.getBoundingClientRect().bottom;
+      const w = b.offsetWidth, natural = at.left - w / 2;
+      const dx = Math.max(view.left + MARGIN, Math.min(natural, view.left + el.clientWidth - MARGIN - w)) - natural;
+      const above = at.top - BAR_GAP - b.offsetHeight >= Math.max(strip, view.top) + MARGIN;
+      setPlace((p) => (p.dx === dx && p.above === above ? p : { dx, above }));
+    };
+    measure();
+    const off = new AbortController(), resized = new ResizeObserver(measure);
+    el.addEventListener('scroll', measure, { passive: true, signal: off.signal });
+    resized.observe(el);
+    resized.observe(b);
+    return () => { off.abort(); resized.disconnect(); };
+  }, [scroller, left, top, height]);
+  const y = place.above ? `calc(-100% - ${BAR_GAP}px)` : `${height + BAR_GAP}px`;
+  return (
+    <div ref={anchor} className="seq-over" style={{ left, top }}>
+      <div ref={inner} className="seq-over-bar" style={{ transform: `translate(${place.dx}px, ${y})` }}>{children}</div>
+    </div>
+  );
+}
 
 /** The label field of a message drafted with the keyboard. Its keys draft it (see DraftHandlers);
  *  Shift+Enter writes a line break as `\n`. It takes the keyboard back once the participant drafted

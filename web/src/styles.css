@@ -1245,9 +1245,10 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 .seq-drop-zone rect { fill: none; stroke: var(--border-strong); stroke-dasharray: 4 3; }
 .seq-drop-zone text { font: 11px var(--sans); fill: var(--text-tertiary); }
 /* A point of the drawing: the bar is centred on it, above it or below. */
+/* The bar over the selected message: its place set by InView (SequenceCanvas.tsx). */
 .seq-over { position: absolute; width: 0; display: flex; justify-content: center; }
-.seq-bar { flex: none; cursor: default; transform: translateY(6px); }
-.seq-over.above .seq-bar { transform: translateY(calc(-100% - 6px)); }
+.seq-over-bar { flex: none; }
+.seq-bar { cursor: default; }
 .seq-bar button.active { background: var(--accent-soft-strong); color: var(--accent-text); }
 .seq-bar .glyph-back { display: inline-flex; transform: scaleX(-1); }
 :is(.seq-bar, .inspector label.check) kbd { font: 600 9.5px/1 var(--sans); color: var(--text-tertiary); border: 0; padding: 0; background: none; }
