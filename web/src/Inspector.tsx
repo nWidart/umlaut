@@ -2,7 +2,7 @@ import { Fragment, useCallback, useId, useLayoutEffect, useMemo, useRef, useStat
 import { MESSAGE_BARS, MESSAGE_STYLES, NOTE_PLACEMENTS, NOTE_SHAPES, actionById, fixedArrow, fixedEnds, fixedPlacement, hintOf, noteTargets, type ActionContext } from './actions';
 import { ClassFields } from './ClassFields';
 import * as core from './core';
-import { RELATION_NAMES, isClause, relationSentence, sentenceText } from './edges';
+import { RELATION_NAMES, RelationPreview, isClause, relationSentence, sentenceText } from './edges';
 import { ActionButtons, ActionCheck, AddOptions, CommitInput, CommitTextArea, FieldApp, PackageOptions, Section, useApply, useSections, type FieldsProps } from './fields';
 import { CloseIcon, FolderIcon, InspectorIcon, KIND_LABELS, KindIcon, PARTICIPANT_KINDS, PARTICIPANT_LABELS, SwapIcon } from './icons';
 import { ArrowGlyph } from './MessageBar';
@@ -19,6 +19,10 @@ import { InspectorSplitter, RAIL_W, canDock, useInspectorWidth } from './Splitte
 import { withAt, withId, type Step } from './textEdits';
 import type { Selection } from './interaction';
 import { useStored } from './stored';
+import { Checkbox } from './ui/Check';
+import { Radio, RadioGroup } from './ui/RadioGroup';
+import { Select } from './ui/Select';
+import { Toggle, ToggleGroup } from './ui/ToggleGroup';
 import { Tip } from './ui/Tooltip';
 
 /**
@@ -186,7 +190,10 @@ function RelationFields({ rel, context, relationRef }: FieldsProps & { rel: Rela
   }];
   const text = (v: string) => (v.trim() ? v.trim() : null);
   const sections = useSections({ label: rel.label, cards: rel.fromCard || rel.toCard, direction: rel.direction });
-  const kinds = useMemo(() => EDITABLE_KINDS.map((k) => [k, `${core.rewriteArrow(rel.arrow, k).padEnd(6, ' ')} ${RELATION_NAMES[k]}`] as const), [rel.arrow]);
+  const kinds = useMemo(() => EDITABLE_KINDS.map((k) => {
+    const arrow = core.rewriteArrow(rel.arrow, k);
+    return { value: k, label: `${RELATION_NAMES[k]} (${arrow})`, icon: <RelationPreview kind={k} arrow={arrow} /> };
+  }), [rel.arrow]);
 
   if (!rel.editable) {
     return (
@@ -210,9 +217,7 @@ function RelationFields({ rel, context, relationRef }: FieldsProps & { rel: Rela
       <p className="meaning">{describe(rel)}</p>
       <div className="field">
         <label htmlFor={`${id}-kind`}>Type</label>
-        <select id={`${id}-kind`} data-inspect="kind" className="mono" value={rel.kind} onChange={(e) => app.setRelationKind(rel.key, e.target.value as typeof rel.kind)}>
-          {kinds.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-        </select>
+        <Select id={`${id}-kind`} data-inspect="kind" value={rel.kind} options={kinds} onChange={(k) => app.setRelationKind(rel.key, k)} />
       </div>
       <div className="ends">
         <div className="field grow">
@@ -254,14 +259,11 @@ function RelationFields({ rel, context, relationRef }: FieldsProps & { rel: Rela
       )}
       {sections.has('direction') && (
         <Section name="direction" label="Layout direction" onRemove={() => { if (!rel.direction || apply(steps({ direction: null }))) sections.hide('direction'); }}>
-          <div className="segmented" role="radiogroup" aria-label="Layout direction">
+          <RadioGroup className="segmented" aria-label="Layout direction" value={rel.direction} onChange={(direction) => apply(steps({ direction }))}>
             {DIRECTIONS.map(([d, label]) => (
-              <label key={label} className={rel.direction === d ? 'checked' : ''} title={d ? `Hint PlantUML to place ${shortName(rel.to)} ${d} of ${shortName(rel.from)}` : 'Let PlantUML decide'}>
-                <input type="radio" name={`${id}-direction`} checked={rel.direction === d} onChange={() => apply(steps({ direction: d }))} />
-                {label}
-              </label>
+              <Radio key={label} value={d} title={d ? `Hint PlantUML to place ${shortName(rel.to)} ${d} of ${shortName(rel.from)}` : 'Let PlantUML decide'}>{label}</Radio>
             ))}
-          </div>
+          </RadioGroup>
         </Section>
       )}
       <AddOptions options={[['label', 'Label'], ['cards', 'Cardinalities'], ['direction', 'Layout direction']]} sections={sections} />
@@ -307,14 +309,9 @@ function NoteFields({ el, getText, context }: FieldsProps & { el: Element }) {
       </div>
       {attached ? (
         <Section name="attach" label="Attached to" onRemove={() => attach(null)}>
-          <div className="segmented" role="radiogroup" aria-label="Side">
-            {SIDES.map((s) => (
-              <label key={s} className={spec.attach?.side === s ? 'checked' : ''}>
-                <input type="radio" name={`${id}-side`} checked={spec.attach?.side === s} onChange={() => attach(spec.attach!.target, s)} />
-                {s}
-              </label>
-            ))}
-          </div>
+          <RadioGroup className="segmented" aria-label="Side" value={spec.attach?.side} onChange={(side: Side) => attach(spec.attach!.target, side)}>
+            {SIDES.map((s) => <Radio key={s} value={s}>{s}</Radio>)}
+          </RadioGroup>
           <select aria-label="Attached to" value={spec.attach?.target ?? ''} onChange={(e) => attach(e.target.value)}>
             <TargetOptions targets={targets} />
           </select>
@@ -410,6 +407,8 @@ function PackageFields({ pkg, context }: FieldsProps & { pkg: Package }) {
   );
 }
 
+const PARTICIPANT_OPTIONS = PARTICIPANT_KINDS.map((k) => ({ value: k, label: PARTICIPANT_LABELS[k], icon: <KindIcon kind={{ participant: k }} size={16} /> }));
+
 /** Colours PlantUML knows by name, offered as swatches; any other is typed. */
 const SWATCHES = ['LightBlue', 'PaleGreen', 'Khaki', 'Orange', 'LightCoral', 'Pink', 'Plum', 'LightGray'];
 /** The optional parts of a participant's declaration, in the order PlantUML reads them. */
@@ -428,16 +427,13 @@ function ColorSection({ id, color, placeholder, steps, apply, select, onRemoved 
 }) {
   return (
     <Section name="color" label="Colour" htmlFor={id} onRemove={() => { if (!color || apply(steps(''), select)) onRemoved(); }}>
-      <div className="swatches" role="group" aria-label="Colours">
+      <ToggleGroup className="swatches" aria-label="Colours" value={SWATCHES.find((c) => color?.toLowerCase() === `#${c.toLowerCase()}`) ?? null} onChange={(c) => apply(steps(c), select)}>
         {SWATCHES.map((c) => (
           <Tip key={c} label={c}>
-            <button
-              type="button" className="swatch" style={{ background: c }} aria-label={c}
-              aria-pressed={color?.toLowerCase() === `#${c.toLowerCase()}`} onClick={() => apply(steps(c), select)}
-            />
+            <Toggle value={c} className="swatch" style={{ background: c }} aria-label={c} />
           </Tip>
         ))}
-      </div>
+      </ToggleGroup>
       <CommitInput id={id} className="mono" value={color ?? ''} spellCheck={false} placeholder={placeholder} steps={steps} select={select} />
     </Section>
   );
@@ -475,9 +471,7 @@ function ParticipantFields({ p, context }: { p: Participant; context: ActionCont
       </div>
       <div className="field">
         <label htmlFor={`${id}-kind`}>Kind</label>
-        <select id={`${id}-kind`} value={p.kind} onChange={(e) => apply([(t) => core.setParticipantKind(t, p.id, e.target.value as ParticipantKind)])}>
-          {PARTICIPANT_KINDS.map((k) => <option key={k} value={k}>{PARTICIPANT_LABELS[k]}</option>)}
-        </select>
+        <Select id={`${id}-kind`} value={p.kind} options={PARTICIPANT_OPTIONS} onChange={(kind: ParticipantKind) => apply([(t) => core.setParticipantKind(t, p.id, kind)])} />
       </div>
       {sections.has('alias') && (
         <Section
@@ -575,26 +569,20 @@ function MessageFields({ m, participants, context, statementRef }: { m: Message;
         <>
           <div className="field">
             <span className="label" id={`${id}-arrow`}>Arrow</span>
-            <div className="segmented" role="radiogroup" aria-labelledby={`${id}-arrow`}>
+            <RadioGroup className="segmented" aria-labelledby={`${id}-arrow`} value={style} onChange={(s) => apply(steps({ head: s.head, dashed: s.dashed }), select)}>
               {MESSAGE_STYLES.map((s) => (
-                <label key={s.id} className={s === style ? 'checked' : ''} title={`${s.label} (${s.arrow})`}>
-                  <input type="radio" name={`${id}-arrow`} checked={s === style} onChange={() => apply(steps({ head: s.head, dashed: s.dashed }), select)} />
+                <Radio key={s.id} value={s} title={`${s.label} (${s.arrow})`}>
                   <ArrowGlyph head={s.head} dashed={s.dashed} />
                   {s.label}
-                </label>
+                </Radio>
               ))}
-            </div>
+            </RadioGroup>
           </div>
           <div className="field">
             <span className="label" id={`${id}-line`}>Line</span>
-            <div className="segmented" role="radiogroup" aria-labelledby={`${id}-line`}>
-              {([['Solid', false], ['Dashed', true]] as const).map(([name, dashed]) => (
-                <label key={name} className={m.dashed === dashed ? 'checked' : ''}>
-                  <input type="radio" name={`${id}-line`} checked={m.dashed === dashed} onChange={() => apply(steps({ dashed }), select)} />
-                  {name}
-                </label>
-              ))}
-            </div>
+            <RadioGroup className="segmented" aria-labelledby={`${id}-line`} value={m.dashed} onChange={(dashed: boolean) => apply(steps({ dashed }), select)}>
+              {([['Solid', false], ['Dashed', true]] as const).map(([name, dashed]) => <Radio key={name} value={dashed}>{name}</Radio>)}
+            </RadioGroup>
           </div>
         </>
       )}
@@ -638,14 +626,9 @@ function SeqNoteFields({ found, participants, context, statementRef }: {
   const segmented = <T extends string>(field: string, label: string, options: readonly (readonly [T, string])[], now: T, pick: (value: T) => void) => (
     <div className="field">
       <span className="label" id={`${id}-${field}`}>{label}</span>
-      <div className="segmented" role="radiogroup" aria-labelledby={`${id}-${field}`}>
-        {options.map(([value, text]) => (
-          <label key={value} className={value === now ? 'checked' : ''}>
-            <input type="radio" name={`${id}-${field}`} checked={value === now} onChange={() => pick(value)} />
-            {text}
-          </label>
-        ))}
-      </div>
+      <RadioGroup className="segmented" aria-labelledby={`${id}-${field}`} value={now} onChange={pick}>
+        {options.map(([value, text]) => <Radio key={value} value={value}>{text}</Radio>)}
+      </RadioGroup>
     </div>
   );
   return (
@@ -673,7 +656,7 @@ function SeqNoteFields({ found, participants, context, statementRef }: {
             const toggle = () => write({ over: participants.filter((x) => (x.id === p.id ? !checked : note.over.includes(x.id))).map((x) => x.id) });
             return (
               <label key={p.id} className="check">
-                <input type="checkbox" checked={checked} disabled={checked && note.over.length === 1} onChange={toggle} />
+                <Checkbox checked={checked} disabled={checked && note.over.length === 1} onChange={toggle} />
                 {name(p)}
               </label>
             );
@@ -704,13 +687,13 @@ function GroupFields({ g, context, statementRef }: { g: Group; context: ActionCo
   const label = (section: number) => (text: string) => steps((t, r) => core.setSectionLabel(t, r, section, text));
   const kind = (k: GroupKind) => steps((t, r) => core.setGroupKind(t, r, k));
   const removeElse = (section: number) => steps((t, r) => core.removeElse(t, r, section));
+  // A kind PlantUML has but the canvas offers no button for stays listed while the group has it.
+  const kinds = useMemo(() => [...new Set([...GROUP_KINDS, g.kind])].map((k) => ({ value: k, label: k })), [g.kind]);
   return (
     <>
       <div className="field">
         <label htmlFor={`${id}-kind`}>Kind</label>
-        <select id={`${id}-kind`} value={g.kind} onChange={(e) => apply(kind(e.target.value as GroupKind), select)}>
-          {[...new Set([...GROUP_KINDS, g.kind])].map((k) => <option key={k} value={k}>{k}</option>)}
-        </select>
+        <Select id={`${id}-kind`} className="mono" value={g.kind} options={kinds} onChange={(k: GroupKind) => apply(kind(k), select)} />
       </div>
       <div className="field">
         <label htmlFor={`${id}-label`}>Label</label>

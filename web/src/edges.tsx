@@ -6,6 +6,7 @@ import { CloseIcon, MoreIcon, SwapIcon } from './icons';
 import { useInteraction } from './interaction';
 import { EDITABLE_KINDS, type Head, type Relation, type RelationKind } from './model';
 import { midpoint, roundedPath, type Pt } from './routing';
+import { Toggle, ToggleGroup } from './ui/ToggleGroup';
 import { Tip } from './ui/Tooltip';
 
 export type RelationEdge = Edge<{
@@ -89,7 +90,7 @@ export const DASH = '5 5';
  * 28×14 picture of a relation: a short edge drawn at 0.7× canvas scale with the canvas dash pattern
  * and marker shape, on the side `arrow` writes it. Uses `currentColor` to follow the button.
  */
-function RelationPreview({ kind, arrow }: { kind: RelationKind; arrow: string }) {
+export function RelationPreview({ kind, arrow }: { kind: RelationKind; arrow: string }) {
   const { head, dashed } = KIND_STYLE[kind];
   const shape = head === 'none' ? null : HEADS[head];
   const end = 38; // tip, in a 40×20 box
@@ -213,18 +214,19 @@ function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sen
       {!note && <SentenceText sentence={sentence} />}
       <div className="edge-toolbar-row">
         {rel.editable ? (
-          EDITABLE_KINDS.map((k, i) => {
-            const arrow = core.rewriteArrow(rel.arrow, k);
-            const name = `${RELATION_NAMES[k]} (${arrow}) · ${i + 1}`;
-            return (
-              <Tip key={k} label={`${RELATION_NAMES[k]} (${arrow})`} hint={`${i + 1}`}>
-                <button className={k === rel.kind ? 'active' : ''} aria-label={name} aria-pressed={k === rel.kind} onClick={() => setRelationKind(rel.key, k)}>
-                  <RelationPreview kind={k} arrow={arrow} />
-                  <kbd className="keycap" aria-hidden>{i + 1}</kbd>
-                </button>
-              </Tip>
-            );
-          })
+          <ToggleGroup className="edge-toolbar-kinds" aria-label="Relation type" value={rel.kind} onChange={(k: RelationKind) => setRelationKind(rel.key, k)}>
+            {EDITABLE_KINDS.map((k, i) => {
+              const arrow = core.rewriteArrow(rel.arrow, k);
+              return (
+                <Tip key={k} label={`${RELATION_NAMES[k]} (${arrow})`} hint={`${i + 1}`}>
+                  <Toggle value={k} aria-label={`${RELATION_NAMES[k]} (${arrow}) · ${i + 1}`}>
+                    <RelationPreview kind={k} arrow={arrow} />
+                    <kbd className="keycap" aria-hidden>{i + 1}</kbd>
+                  </Toggle>
+                </Tip>
+              );
+            })}
+          </ToggleGroup>
         ) : (
           <span className="edge-toolbar-note">
             {rel.arrow === 'of' ? 'attached note' : note ? 'note link' : <>declared by <code>{rel.arrow}</code> on the class</>}

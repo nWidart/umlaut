@@ -1,10 +1,12 @@
 import { Popover } from '@base-ui/react/popover';
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { COMMON_KINDS } from './actions';
 import { KIND_LABELS, KindIcon, PARTICIPANT_KINDS, PARTICIPANT_LABELS, type KindRef } from './icons';
 import type { ElementKind, ParticipantKind } from './model';
 import { TextInput } from './TextInput';
 import { refusal, type Step } from './textEdits';
+import { Field, FieldControl } from './ui/Field';
+import { Radio, RadioGroup } from './ui/RadioGroup';
 import { KEEP_EVENTS, popupRoot, usePointAnchor, useReturnFocus } from './ui/popups';
 
 /** A kind the popover offers. */
@@ -54,7 +56,6 @@ export function QuickCreate({ request, getText, onCreate, onClose }: Props) {
   const [typed, setTyped] = useState('');
   const [kind, setKind] = useState(kinds[0].kind);
   const input = useRef<HTMLInputElement>(null);
-  const fieldId = useId();
   const anchor = usePointAnchor(screen.x, screen.y);
   useReturnFocus();
 
@@ -82,27 +83,26 @@ export function QuickCreate({ request, getText, onCreate, onClose }: Props) {
       <Popover.Portal container={popupRoot()}>
         <Popover.Positioner className="ui-positioner" anchor={anchor} side="bottom" align="start" collisionPadding={8} sticky {...KEEP_EVENTS}>
           <Popover.Popup className="quick-create" aria-label={title} initialFocus={input} finalFocus={false} onKeyDown={onKeyDown}>
-            <TextInput
-              ref={input}
-              className="mono"
-              aria-label="Name"
-              placeholder="Name"
-              spellCheck={false}
-              value={typed}
-              aria-invalid={!!error}
-              aria-describedby={error ? `${fieldId}-error` : undefined}
-              onChange={(e) => setTyped(e.target.value)}
-            />
-            <div className="quick-kinds" role="radiogroup" aria-label="Kind">
+            <Field error={error} errorClass="quick-error">
+              <FieldControl
+                ref={input}
+                render={<TextInput />}
+                className="mono"
+                aria-label="Name"
+                placeholder="Name"
+                spellCheck={false}
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+              />
+            </Field>
+            <RadioGroup className="quick-kinds" aria-label="Kind" value={kind} onChange={setKind}>
               {kinds.map((k) => (
-                <label key={k.kind} className={k.kind === kind ? 'checked' : ''} title={k.label}>
-                  <input type="radio" name={`${fieldId}-kind`} aria-label={k.label} checked={k.kind === kind} onChange={() => setKind(k.kind)} />
+                <Radio key={k.kind} value={k.kind} title={k.label} aria-label={k.label}>
                   <KindIcon kind={k.icon} size={16} />
                   {k.short ?? k.label}
-                </label>
+                </Radio>
               ))}
-            </div>
-            {error && <p id={`${fieldId}-error`} className="quick-error" role="alert">{error}</p>}
+            </RadioGroup>
             <div className="quick-foot">
               <span>↵ create · Esc cancel</span>
               <button type="button" className="btn primary" disabled={!canCreate} onClick={create}>Create</button>

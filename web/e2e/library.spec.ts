@@ -223,7 +223,7 @@ test('a new diagram starts from a template of the chosen diagram type, class at 
   await openLibrary(page);
   await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
   const type = (name: string) => page.getByRole('radiogroup', { name: 'Diagram type' }).getByRole('radio', { name });
-  const templates = page.getByRole('group', { name: 'Start from' });
+  const templates = page.getByRole('radiogroup', { name: 'Start from' });
   await expect(type('Class diagram')).toBeChecked();
   await expect(templates.locator('.template-name')).toHaveText(['Blank', 'Layered service', 'Domain model']);
   await expect(page.getByRole('radio', { name: /^Blank/ })).toBeChecked();

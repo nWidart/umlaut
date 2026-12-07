@@ -17,7 +17,7 @@ test('a class named on its node gets its kind and members in the inspector, one 
   await expectSource(page, 'class VoyageExporter\n');
   const ins = inspector(page);
   await ins.getByRole('combobox', { name: 'Kind: Class', exact: true }).click();
-  await ins.getByRole('option', { name: 'Interface' }).click();
+  await page.getByRole('option', { name: 'Interface' }).click();
   await expect(ins.getByRole('combobox', { name: 'Kind: Interface', exact: true })).toBeVisible();
   await ins.getByLabel('New member').click();
   await page.keyboard.type('+export(id: Long): Manifest');
@@ -65,7 +65,8 @@ test('offers to create a missing type named in the type parameters', async ({ pa
   // Type-parameter mentions are fine to leave unresolved, so they start collapsed.
   await ins.locator('.refs-quiet summary').click();
   const missing = ins.locator('.ref.missing', { hasText: 'Voyage' });
-  await missing.getByLabel('Kind of Voyage').selectOption('entity');
+  await missing.getByLabel('Kind of Voyage').click();
+  await page.getByRole('listbox').getByRole('option', { name: 'Entity' }).click();
   await missing.getByRole('button', { name: 'Create Voyage' }).click();
   await expectSource(page, '            entity Voyage\n');
   await expect(node(page, `${P}.repository.Voyage`)).toBeVisible();
@@ -77,16 +78,21 @@ test('a refused name shows why under the field and is not written', async ({ pag
   const before = await source(page);
   const name = inspector(page).getByLabel('Name', { exact: true });
   await name.fill('Crate-Repo');
-  await expect(inspector(page).getByRole('alert')).toContainText('not a valid name');
+  const alert = inspector(page).getByRole('alert');
+  await expect(alert).toContainText('not a valid name');
+  // The field is marked invalid and described by the reason.
+  await expect(name).toHaveAttribute('aria-invalid', 'true');
+  await expect(name).toHaveAttribute('aria-describedby', (await alert.getAttribute('id'))!);
   await name.fill('PalletRepository');
-  await expect(inspector(page).getByRole('alert')).toContainText('already exists');
+  await expect(alert).toContainText('already exists');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   await expect(name).toHaveValue('PalletRepository'); // kept, to fix
-  await expect(inspector(page).getByRole('alert')).toContainText('already exists');
+  await expect(alert).toContainText('already exists');
   expect(await source(page)).toBe(before);
   await name.fill('CrateStore');
-  await expect(inspector(page).getByRole('alert')).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
+  await expect(name).not.toHaveAttribute('aria-invalid', 'true');
   await page.keyboard.press('Enter');
   await expectSource(page, 'class CrateStore<Crate>\n');
 });
@@ -135,7 +141,7 @@ test('edits extends and implements, creating a missing interface', async ({ page
   await page.keyboard.press('Enter');
   const missing = ins.locator('.ref.missing', { hasText: 'Auditable' });
   await expect(missing).toContainText('Auditable is not in the diagram');
-  await expect(missing.getByLabel('Kind of Auditable')).toHaveValue('interface');
+  await expect(missing.getByLabel('Kind of Auditable')).toHaveText('Interface');
   await missing.getByRole('button', { name: 'Create Auditable' }).click();
   await expectSource(page, 'entity Vessel implements Shipment, Auditable\n', 'interface Auditable\n');
   await expect(missing).toHaveCount(0);
@@ -173,7 +179,7 @@ test('members: Enter writes a line, Backspace on an empty line removes it, Alt+a
   await expect(rows.first()).toHaveValue('cache: Map');
   await expect(rows.first()).toBeFocused();
   await ins.getByRole('combobox', { name: 'Visibility of member 1: private' }).click();
-  await ins.getByRole('option', { name: 'protected' }).click();
+  await page.getByRole('option', { name: 'protected' }).click();
   await expectSource(page, 'class TerminalBerthService {\n                #cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n            }');
   await rows.nth(1).fill('');
   await page.keyboard.press('Backspace');
