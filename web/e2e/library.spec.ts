@@ -2,7 +2,7 @@
 // with a fresh browser, whose library holds only the example diagrams.
 import type { Page } from '@playwright/test';
 import { BLANK, TEMPLATES } from '../src/library';
-import { center, expect, openSample, source, starters, test } from './helpers';
+import { center, expect, expectTabKeptIn, openSample, source, starters, test } from './helpers';
 
 const cards = (page: Page) => page.locator('.card-name');
 const EXAMPLES = ['Vertical farm', 'Visitor pattern', 'State pattern', 'Decorator pattern'];
@@ -219,9 +219,10 @@ test('rename, move and delete', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'This folder is empty' })).toBeVisible();
 });
 
-test('a new diagram starts from a template of the chosen diagram type, class at first and then the type chosen last; a sequence template opens on the sequence canvas, a blank one too, also after a reload', async ({ page }) => {
+test('a new diagram starts from a template of the chosen diagram type, class at first and then the type chosen last; a sequence template opens on the sequence canvas, a blank one too, also after a reload; Tab and Shift+Tab keep the focus in the dialog', async ({ page }) => {
   await openLibrary(page);
   await page.getByRole('button', { name: 'New diagram', exact: true }).first().click();
+  await expectTabKeptIn(page.getByRole('dialog', { name: 'New diagram' }));
   const type = (name: string) => page.getByRole('radiogroup', { name: 'Diagram type' }).getByRole('radio', { name });
   const templates = page.getByRole('radiogroup', { name: 'Start from' });
   await expect(type('Class diagram')).toBeChecked();
