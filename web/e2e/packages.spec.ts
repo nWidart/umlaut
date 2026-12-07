@@ -192,7 +192,7 @@ test('the command palette offers the actions on the selected package', async ({ 
   await open(page);
   await tab(page, `${P}.entity`).click();
   await page.keyboard.press('ControlOrMeta+k');
-  const palette = page.locator('dialog.palette[open]');
+  const palette = page.locator('.palette');
   await expect(paletteOption(page, 'Package', 'Rename or move')).toContainText('↵');
   await page.keyboard.type('move package to diagram root');
   await expect(palette.locator('.palette-label').first()).toHaveText('Move package to diagram root');

@@ -70,6 +70,7 @@ test('release, see what each version and the current text changed, compare one o
   await expect(summary(current(page))).toHaveText('No changes');
   await page.keyboard.press('Escape');
   await expect(panel(page)).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Versions' })).toBeFocused();
 
   // A second one, of other text, with a label and notes; newest first.
   await setText(page, EDITED);

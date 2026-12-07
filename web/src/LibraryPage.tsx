@@ -15,6 +15,7 @@ import { useStored } from './stored';
 import { ThemeToggle } from './ThemeToggle';
 import { Thumbnail, usePreview, type Preview } from './Thumbnail';
 import { useToast } from './toast';
+import { Dialog, DialogTitle } from './ui/Dialog';
 import { TextInput } from './TextInput';
 
 type Scope = { kind: 'all' } | { kind: 'starred' } | { kind: 'folder'; path: string };
@@ -774,7 +775,6 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
   /** Resolves with an error to show, or null when done. `template` is for a new diagram. */
   onSubmit(value: string, template: Template): Promise<string | null>;
 }) {
-  const ref = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const initial =
     dialog.kind === 'new-diagram' ? 'Untitled'
@@ -790,11 +790,6 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
   const templates = TEMPLATES.filter((t) => t.diagram === type);
   // Each type starts on its own first template.
   const template = picked?.diagram === type ? picked : templates[0];
-
-  useLayoutEffect(() => {
-    ref.current?.showModal();
-    input.current?.select();
-  }, []);
 
   const named = dialog.kind !== 'move' && dialog.kind !== 'delete';
   const problem = named ? nameError(value) : null;
@@ -825,9 +820,9 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
     : [];
 
   return (
-    <dialog ref={ref} className="editor-dialog lib-dialog" onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }}>
+    <Dialog className="lib-dialog" initialFocus={named ? () => { input.current?.select(); return input.current; } : undefined} onClose={onClose}>
       <form onSubmit={submit}>
-        <div className="dialog-head"><h1>{heading}</h1></div>
+        <div className="dialog-head"><DialogTitle render={<h1 />}>{heading}</DialogTitle></div>
         {dialog.kind === 'new-diagram' && (
           <div className="segmented" role="radiogroup" aria-label="Diagram type">
             {DIAGRAM_TYPES.map((t) => (
@@ -887,6 +882,6 @@ function LibraryDialog({ dialog, folders, onClose, onSubmit }: {
           <button type="submit" className={dialog.kind === 'delete' ? 'danger-solid' : 'primary'} disabled={busy || !!problem || unchanged}>{confirm}</button>
         </div>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

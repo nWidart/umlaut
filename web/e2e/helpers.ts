@@ -132,7 +132,7 @@ export const menu = (page: Page) => page.locator('.ctx-menu').first();
 /** A command palette option by its group and exact label. Without a query the option sits under
  *  its group's header; with one, it carries the group as a tag. */
 export function paletteOption(page: Page, group: string, label: string | RegExp) {
-  const palette = page.locator('dialog.palette[open]');
+  const palette = page.locator('.palette');
   const byLabel = { has: page.locator('.palette-label').getByText(label, { exact: true }) };
   return palette.getByRole('group', { name: group, exact: true }).getByRole('option').filter(byLabel)
     .or(palette.getByRole('option').filter({ has: page.locator('.palette-group').getByText(group, { exact: true }) }).filter(byLabel));

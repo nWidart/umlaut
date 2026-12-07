@@ -1,7 +1,7 @@
 // The open diagram's versions: release one (a snapshot of the text, with a tag and optional label
 // and notes), and list them newest first, each with what it changed and what can be done with it.
 // The host keeps them (host.ts); the workspace restores and duplicates (App.tsx).
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
 import { GLYPH_CLASS, describe, summarize } from './changes';
 import { diff } from './core';
 import type { Versions } from './host';
@@ -13,6 +13,7 @@ import { TextArea, TextInput } from './TextInput';
 import type { Diff } from './model';
 import { Thumbnail, usePreview, useSeen } from './Thumbnail';
 import { useToast } from './toast';
+import { Dialog, DialogTitle } from './ui/Dialog';
 import { Tip } from './ui/Tooltip';
 
 interface Props {
@@ -31,7 +32,6 @@ interface Props {
 }
 
 export function VersionsPanel({ versions, text, release, onRestore, onDuplicate, onCompare, onClose }: Props) {
-  const ref = useRef<HTMLDialogElement>(null);
   const tagInput = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   /** Oldest first; null while loading. */
@@ -51,7 +51,6 @@ export function VersionsPanel({ versions, text, release, onRestore, onDuplicate,
   const snapshots = useSnapshots(versions);
   const [current] = useState(text);
 
-  useLayoutEffect(() => ref.current?.showModal(), []);
   // Once loaded, the keyboard goes to the tag (Enter releases), or to the newest version.
   const listed = list !== null;
   useEffect(() => {
@@ -72,17 +71,9 @@ export function VersionsPanel({ versions, text, release, onRestore, onDuplicate,
   const latest = newest[0];
   const currentChanges = useChanges(latest && (() => snapshots.read(latest.id).then((t) => diff(t, current))), `${latest?.id}`);
   return (
-    <dialog
-      ref={ref}
-      className="lib-dialog versions-dialog"
-      aria-labelledby="versions-title"
-      onClose={onClose}
-      onCancel={(e) => { e.preventDefault(); onClose(); }}
-      // Canvas shortcuts must not fire while the panel has the keyboard.
-      onKeyDown={(e) => e.stopPropagation()}
-    >
+    <Dialog className="lib-dialog versions-dialog" onClose={onClose}>
       <div className="versions-head">
-        <h1 id="versions-title">Versions</h1>
+        <DialogTitle render={<h1 />}>Versions</DialogTitle>
         <Tip label="Close"><button type="button" className="icon-btn" aria-label="Close versions" onClick={onClose}><CloseIcon /></button></Tip>
       </div>
       {list && (
@@ -131,7 +122,7 @@ export function VersionsPanel({ versions, text, release, onRestore, onDuplicate,
         </ul>
       )}
       {toast && <div className="toast" role="status">{toast.message}</div>}
-    </dialog>
+    </Dialog>
   );
 }
 
