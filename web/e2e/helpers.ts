@@ -129,6 +129,27 @@ export const inspector = (page: Page) => page.getByRole('complementary', { name:
 export const inlineName = (page: Page) => page.locator('.uml-inline-name');
 export const menu = (page: Page) => page.locator('.ctx-menu').first();
 
+/** Tab, then Shift+Tab, go round `dialog` back to the control focused at first, with the focus in
+ *  the dialog right after every press. */
+export async function expectTabKeptIn(dialog: Locator) {
+  const page = dialog.page();
+  await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  const [box, start] = [await dialog.elementHandle(), await page.evaluateHandle(() => document.activeElement!)];
+  // Whether the focus is in the dialog, and whether it is back on the control it started on.
+  const where = () => start.evaluate((s, d) => [d!.contains(document.activeElement), s === document.activeElement], box);
+  for (const key of ['Tab', 'Shift+Tab']) {
+    let presses = 0, back = false;
+    while (!back && presses < 40) {
+      await page.keyboard.press(key);
+      presses++;
+      const [inside, at] = await where();
+      expect(inside, `focus in the dialog after ${key} ×${presses}`).toBe(true);
+      back = at;
+    }
+    expect(back).toBe(true);
+  }
+}
+
 /** A command palette option by its group and exact label. Without a query the option sits under
  *  its group's header; with one, it carries the group as a tag. */
 export function paletteOption(page: Page, group: string, label: string | RegExp) {

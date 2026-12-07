@@ -3,7 +3,7 @@
 // diagram in the library, and comparing them on the canvas from the timeline (src/Timeline.tsx).
 // The desktop host's side is in desktop.spec.ts.
 import type { Locator, Page } from '@playwright/test';
-import { CHECKOUT, HARBOR, expect, openSample, source, test } from './helpers';
+import { CHECKOUT, HARBOR, expect, expectTabKeptIn, openSample, source, test } from './helpers';
 
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Versions' });
 /** A version in the list, by tag (its name is the tag, then the label). */
@@ -390,9 +390,10 @@ test('the library shows the latest tag of a diagram with versions, which follow 
   await expect(page.locator('.version-badge')).toHaveCount(0);
 });
 
-test('a sequence diagram has versions too, with what each changed; the palette releases one and shows them', async ({ page }) => {
+test('a sequence diagram has versions too, with what each changed; the palette releases one and shows them; Tab and Shift+Tab keep the focus in the palette and the panel', async ({ page }) => {
   await openSample(page, CHECKOUT);
   await page.keyboard.press('ControlOrMeta+k');
+  await expectTabKeptIn(page.getByRole('dialog', { name: 'Command palette' }));
   await page.keyboard.type('Release version');
   await page.keyboard.press('Enter');
   await expect(panel(page).getByRole('textbox', { name: 'Tag' })).toBeFocused();
@@ -412,6 +413,7 @@ test('a sequence diagram has versions too, with what each changed; the palette r
   await page.keyboard.press('Enter');
   await expect(panel(page).getByRole('button', { name: 'Restore v1' })).toBeFocused();
   await expect(summary(current(page))).toHaveText('No changes');
+  await expectTabKeptIn(panel(page));
   await page.keyboard.press('Escape');
 
   // A message added, one removed in a nested group, one relabelled; `autonumber` renumbers the
