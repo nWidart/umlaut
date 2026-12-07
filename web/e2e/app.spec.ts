@@ -73,7 +73,7 @@ test('the source pane resizes, collapses and remembers it', async ({ page }) => 
   await expect.poll(async () => (await pane.boundingBox())!.width).toBe(wide);
 });
 
-test('a narrow window shows the source and the canvas as tabs that keep the selection in sync', async ({ page }) => {
+test('a narrow window shows the source and the canvas as tabs that keep the selection in sync and that the arrow keys switch', async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 800 });
   await open(page);
   const pane = page.locator('.source-pane');
@@ -98,6 +98,16 @@ test('a narrow window shows the source and the canvas as tabs that keep the sele
   await expect(pane).toBeHidden();
   await expect(node(page, `${P}.entity.Crate`)).toHaveClass(/selected/);
   await expect(node(page, `${P}.entity.Crate`)).toBeFocused();
+
+  // The arrow keys go from tab to tab, each showing its view, and wrap.
+  await tab('Canvas').focus();
+  for (const [name, shown, hidden] of [['Source', pane, canvas], ['Canvas', canvas, pane]] as const) {
+    await page.keyboard.press('ArrowLeft');
+    await expect(tab(name)).toBeFocused();
+    await expect(tab(name)).toHaveAttribute('aria-selected', 'true');
+    await expect(shown).toBeVisible();
+    await expect(hidden).toBeHidden();
+  }
 
   // Wide enough for both (800 px still is): side by side again.
   await page.setViewportSize({ width: 800, height: 640 });

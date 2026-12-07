@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
+import { Toolbar } from '@base-ui/react/toolbar';
 import { MenuPopup } from './ui/Menu';
 import { Tip } from './ui/Tooltip';
 import { COMMON_KINDS, COMMON_PARTICIPANTS, MORE_KINDS, MORE_PARTICIPANTS, actionById, actionsFor, hintOf, isEnabled, labelOf, type Action, type ActionContext } from './actions';
@@ -28,7 +29,7 @@ function DockButton({ icon, label, name, action, context, className, badge }: Bu
   const key = action.keys?.[0];
   return (
     <Tip label={name} hint={key} side="top">
-      <button
+      <Toolbar.Button
         className={`dock-btn${className ? ` ${className}` : ''}`}
         aria-label={name}
         aria-keyshortcuts={key}
@@ -38,7 +39,7 @@ function DockButton({ icon, label, name, action, context, className, badge }: Bu
         {icon}
         <span className="dock-label">{label}</span>
         {badge}
-      </button>
+      </Toolbar.Button>
     </Tip>
   );
 }
@@ -67,13 +68,14 @@ function MoreKinds<K extends string>({ label, hint, kinds, context, onPick }: { 
   return (
     <Menu.Root modal={false}>
       <Tip label={label} side="top">
-        <Menu.Trigger
+        <Toolbar.Button
+          render={<Menu.Trigger />}
           className="dock-btn dock-more-btn"
           aria-label={label}
           disabled={kinds.every((k) => !isEnabled(k.action, context))}
         >
           <ChevronUpIcon />
-        </Menu.Trigger>
+        </Toolbar.Button>
       </Tip>
       <MenuPopup className="dock-popover" side="top" sideOffset={10} onKeyDown={onGridKey}>
         <div className="dock-popover-grid">
@@ -124,7 +126,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
   const wrapping = isEnabled(wrap, context);
 
   return (
-    <div className="canvas-dock" role="toolbar" aria-label="Create" data-canvas-control>
+    <Toolbar.Root className="canvas-dock" aria-label="Create" data-canvas-control>
       {COMMON_KINDS.map(kindButton)}
       {recent && kindButton(recent)}
       <MoreKinds<ElementKind>
@@ -134,7 +136,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
         context={context}
         onPick={setRecent}
       />
-      <span className="dock-sep" />
+      <Toolbar.Separator className="dock-sep" />
       <DockButton
         icon={<KindIcon kind="note" size={18} />}
         label="Note"
@@ -151,7 +153,7 @@ export function CanvasDock({ context }: { context: ActionContext }) {
         context={context}
         className={wrapping ? 'on' : undefined}
       />
-    </div>
+    </Toolbar.Root>
   );
 }
 
@@ -173,7 +175,7 @@ export function SequenceDock({ context }: { context: ActionContext }) {
   );
 
   return (
-    <div className="canvas-dock" role="toolbar" aria-label="Create" data-canvas-control>
+    <Toolbar.Root className="canvas-dock" aria-label="Create" data-canvas-control>
       {COMMON_PARTICIPANTS.map(kindButton)}
       {recent && kindButton(recent)}
       <MoreKinds<ParticipantKind>
@@ -183,6 +185,6 @@ export function SequenceDock({ context }: { context: ActionContext }) {
         context={context}
         onPick={setRecent}
       />
-    </div>
+    </Toolbar.Root>
   );
 }

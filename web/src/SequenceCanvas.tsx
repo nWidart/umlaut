@@ -10,6 +10,7 @@
 // A `+` in the gutter left of the drawing, at the gap the pointer is at, opens the menu of rows
 // to insert there. A note on a message is picked on its own; a note's text is typed in a field of
 // several lines over it.
+import { Toolbar } from '@base-ui/react/toolbar';
 import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
@@ -999,8 +1000,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     </div>
     <div className="canvas-chrome">
       <ZoomPill zoom={zoom} onZoom={(to) => zoomTo(to === 'reset' ? 1 : Math.round(zoom * (to === 'in' ? 125 : 80)) / 100)}>
-        <span className="pill-sep" />
-        <Tip label="Fit view" side="top"><button aria-label="Fit view" onClick={() => fit()}><FitIcon /></button></Tip>
+        <Tip label="Fit view" side="top"><Toolbar.Button aria-label="Fit view" onClick={() => fit()}><FitIcon /></Toolbar.Button></Tip>
       </ZoomPill>
     </div>
     </>

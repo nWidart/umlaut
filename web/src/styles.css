@@ -536,11 +536,11 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .inspector-actions button {
   font: inherit; font-size: 12px; height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-node); background: var(--bg-chrome); color: var(--text-primary);
 }
-.inspector-actions button:hover:not(:disabled, [aria-disabled='true']) { border-color: var(--accent); color: var(--accent); }
-.inspector-actions button:is(:disabled, [aria-disabled='true']) { color: var(--text-tertiary); cursor: default; }
+.inspector-actions button:hover:not([data-disabled]) { border-color: var(--accent); color: var(--accent); }
+.inspector-actions button[data-disabled] { color: var(--text-tertiary); cursor: default; }
 .inspector-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .inspector-actions button.danger { color: var(--danger-text); }
-.inspector-actions button.danger:hover:not(:disabled, [aria-disabled='true']) { border-color: var(--danger); background: var(--danger-soft); color: var(--danger-text); }
+.inspector-actions button.danger:hover:not([data-disabled]) { border-color: var(--danger); background: var(--danger-soft); color: var(--danger-text); }
 .diagram-stats { margin: 0; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 12.5px; }
 .diagram-stats div { display: contents; }
 .diagram-stats dt { color: var(--text-secondary); }
@@ -679,9 +679,9 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
 .class-bar button {
   display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border: 0; border-radius: 5px; background: none; color: var(--text-secondary); white-space: nowrap;
 }
-.class-bar button:hover:not(:disabled, [aria-disabled='true']) { background: var(--surface-hover); color: var(--text-primary); }
-.class-bar button:is(:disabled, [aria-disabled='true']) { color: var(--text-tertiary); cursor: default; }
-.class-bar button.danger:hover:not(:disabled, [aria-disabled='true']) { background: var(--danger-soft); color: var(--danger-text); }
+.class-bar button:hover:not([data-disabled]) { background: var(--surface-hover); color: var(--text-primary); }
+.class-bar button[data-disabled] { color: var(--text-tertiary); cursor: default; }
+.class-bar button.danger:hover:not([data-disabled]) { background: var(--danger-soft); color: var(--danger-text); }
 .class-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .member-adder { flex-direction: column; align-items: stretch; gap: 4px; padding: 6px; }
 .uml-inline-new { width: 260px; height: 26px; font-family: var(--mono); font-size: 12px; }
@@ -1017,8 +1017,8 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
   display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; color: var(--text-primary);
   padding: 6px 8px; border-radius: 8px; white-space: nowrap;
 }
-.dock-btn:hover:not(:disabled), .viewport-pill button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
-.dock-btn:disabled, .viewport-pill button:disabled { opacity: 0.45; cursor: default; }
+.dock-btn:hover:not([data-disabled]), .viewport-pill button:hover:not([data-disabled]) { background: var(--accent-soft); color: var(--accent); }
+.dock-btn[data-disabled], .viewport-pill button[data-disabled] { opacity: 0.45; cursor: default; }
 .dock-btn.on, .viewport-pill button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
 .dock-btn[data-popup-open] { background: var(--accent-soft); }
 .dock-sep, .pill-sep { width: 1px; height: 20px; margin: 0 4px; background: var(--border-node); }

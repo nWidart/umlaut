@@ -1,3 +1,4 @@
+import { Tabs } from '@base-ui/react/tabs';
 import { useCallback, useEffect, useState, type Dispatch, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react';
 import { hintOf } from './actions';
 import { ChevronRightIcon } from './icons';
@@ -127,40 +128,23 @@ export function layout(stored: { pane: PaneState; inspector: number }, win: numb
   return { pane, paneMax, inspector: { width: inspector, min: INSPECTOR_MIN, max: inspectorMax } };
 }
 
-/** Source | Canvas, in place of the source toggle on a narrow window. The panels they control
- *  carry the ids `source-panel` and `canvas-panel`. */
+/** Source | Canvas, in place of the source toggle on a narrow window. The panels they control,
+ *  elsewhere in the layout, carry the ids `source-panel` and `canvas-panel`. */
 export function ViewTabs({ shown, onSelect }: { shown: View; onSelect(view: View): void }) {
   const tab = (view: View, label: string) => (
     <Tip label="Switch view" hint={hintOf('view.toggleSource')}>
-      <button
-        role="tab"
-        id={`${view}-tab`}
-        aria-selected={shown === view}
-        aria-controls={`${view}-panel`}
-        tabIndex={shown === view ? 0 : -1}
-        onClick={() => onSelect(view)}
-      >
+      <Tabs.Tab value={view} id={`${view}-tab`} aria-controls={`${view}-panel`}>
         {label}
-      </button>
+      </Tabs.Tab>
     </Tip>
   );
   return (
-    <div
-      className="view-tabs"
-      role="tablist"
-      aria-label="View"
-      // Left and right move between the two tabs, as in any tab list.
-      onKeyDown={(e) => {
-        if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.metaKey || e.ctrlKey) return;
-        e.preventDefault();
-        const next = shown === 'source' ? 'canvas' : 'source';
-        onSelect(next);
-        document.getElementById(`${next}-tab`)?.focus();
-      }}
-    >
-      {tab('source', 'Source')}
-      {tab('canvas', 'Canvas')}
-    </div>
+    <Tabs.Root className="contents" value={shown} onValueChange={onSelect}>
+      <Tabs.List className="view-tabs" aria-label="View" activateOnFocus>
+        {tab('source', 'Source')}
+        {tab('canvas', 'Canvas')}
+      </Tabs.List>
+    </Tabs.Root>
   );
 }
 

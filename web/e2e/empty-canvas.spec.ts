@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectSource, header, inspector, nameNew, node, openSample, starters as overlay, test } from './helpers';
+import { expect, expectSource, header, inspector, nameNew, node, openSample, overlaps, starters as overlay, test } from './helpers';
 
 const EMPTY = '@startuml\n@enduml\n';
 
@@ -23,14 +23,13 @@ test('an empty diagram shows the start prompt: of no known type, with the first 
   // It clears the dock and the viewport pill at any width.
   for (const width of [1400, 700]) {
     await page.setViewportSize({ width, height: 800 });
-    const o = (await overlay(page).locator('.empty-canvas-tracks').boundingBox())!;
-    const hint = (await overlay(page).locator('.empty-canvas-hint').boundingBox())!;
+    // Polled: the layout follows the resize a render later.
     for (const other of ['Create', 'View']) {
-      const b = (await page.getByRole('toolbar', { name: other }).boundingBox())!;
-      for (const r of [o, hint]) {
-        const apart = r.x + r.width <= b.x || b.x + b.width <= r.x || r.y + r.height <= b.y || b.y + b.height <= r.y;
-        expect(apart, `${other} toolbar clear of the prompt at ${width}px`).toBe(true);
-      }
+      await expect.poll(async () => {
+        const b = (await page.getByRole('toolbar', { name: other }).boundingBox())!;
+        const boxes = [await overlay(page).locator('.empty-canvas-tracks').boundingBox(), await overlay(page).locator('.empty-canvas-hint').boundingBox()];
+        return boxes.every((r) => !overlaps(r!, b));
+      }, { message: `${other} toolbar clear of the prompt at ${width}px` }).toBe(true);
     }
   }
 

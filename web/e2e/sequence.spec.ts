@@ -1,7 +1,7 @@
 // Sequence diagrams (src/SequenceCanvas.tsx over src/seqLayout.ts): a text that is one is drawn on
 // its own canvas, in step with the source pane; its participants are edited there.
 import type { Page } from '@playwright/test';
-import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, inspector, menu, nameField, nameNew, node, openSample, paletteOption, source, starters, test } from './helpers';
+import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, expectToolbarKeys, inspector, menu, nameField, nameNew, node, openSample, paletteOption, source, starters, test } from './helpers';
 
 const canvas = (page: Page) => page.locator('.seq-canvas');
 
@@ -35,7 +35,7 @@ const TALK = '@startuml\nAlice -> Bob : hello\nBob -> Carol : forward\nCarol -->
 const SHOP = '@startuml\nactor Alice\nparticipant "Web shop" as Shop\n\nAlice -> Shop : order\nShop --> Alice : ok\nShop -> Mailer : notify\n@enduml\n';
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: participants in order, all in the first view, numbered messages, bars, frames, notes and undrawn lines as rows; its dock and inspector are for sequence diagrams', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: participants in order, all in the first view, numbered messages, bars, frames, notes and undrawn lines as rows; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
@@ -67,6 +67,7 @@ test('a sequence diagram is drawn on its own canvas: participants in order, all 
   // The dock creates participants, not classes; the inspector sums the diagram up.
   await expect(dock(page).getByRole('button')).toHaveText(['Participant', 'Actor', '']);
   await expect(page.getByRole('toolbar', { name: 'View' }).getByRole('button')).toHaveCount(4);
+  for (const bar of [dock(page), page.getByRole('toolbar', { name: 'View' })]) await expectToolbarKeys(page, bar);
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await expect(inspector(page).locator('.diagram-stats')).toHaveText('Participants8Messages15');
   await expect(page.getByText('No problems')).toBeVisible();
@@ -590,7 +591,7 @@ test('a message is drawn from the dot on a lifeline, at the gap the pointer is a
   expect(await source(page)).toBe(before);
 });
 
-test('the selected message has a bar and keys for its arrow and its ends, a handle at each end to drag to another lifeline, a field over it for its label and its fields in the inspector; its menu and Backspace delete it', async ({ page }) => {
+test('the selected message has a bar and keys for its arrow and its ends, a handle at each end to drag to another lifeline, a field over it for its label and its fields in the inspector; its menu and Backspace delete it; the bar is one tab stop the arrows go through', async ({ page }) => {
   await openSequence(page, DECLARED);
   const line = async (text: string) => {
     await expectSource(page, `participant Carol\n\n${text}\nBob -> Carol : forward\n`);
@@ -609,6 +610,7 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
     await line(text);
   }
   await expect(bar.getByRole('button', { pressed: true })).toHaveText(['Reply3', 'Dashed4']);
+  await expectToolbarKeys(page, bar);
 
   // Panned until a message is just under the participants' strip, the bar goes under it, clear of
   // the strip; near either edge of the canvas, the whole bar stays inside it.

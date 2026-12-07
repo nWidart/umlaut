@@ -218,7 +218,9 @@ test('single keys create elements, notes and packages', async ({ page }) => {
     await page.keyboard.press('Escape'); // keeps the name
     await page.keyboard.press('Escape'); // clears the selection
   }
-  // Focus leaves the last new class, which would otherwise take it back and select it.
+  // Focus leaves the last new class, which would otherwise take it back and select it. Under load
+  // it takes the focus back after the click, so click only once it holds the focus.
+  await expect(node(page, 'NewEnum')).toBeFocused();
   const at = await emptyCanvas(page);
   await page.mouse.click(at.x, at.y);
   for (const [key, field, value] of [['n', 'Text', 'New note'], ['p', 'Name', 'newpackage']]) {

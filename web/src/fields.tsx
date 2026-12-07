@@ -1,3 +1,5 @@
+import { Button } from '@base-ui/react/button';
+import { Toolbar } from '@base-ui/react/toolbar';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { actionById, hintOf, isEnabled, labelOf, matchesKey, type Action, type ActionContext, type AppCommands } from './actions';
 import type { Lookup } from './core';
@@ -485,25 +487,34 @@ export function KindPicker({ value, onChange }: { value: ElementKind; onChange(k
  *  its key in the tooltip. `label` overrides the action's own (a shorter one in a toolbar);
  *  `children`, when given, are drawn in its place and `label` names the button. An action with a
  *  state stays pressed while it holds, and readable then even where it changes nothing. */
-export function ActionButton({ action: a, context, label = labelOf(a, context), children }: { action: Action; context: ActionContext; label?: string; children?: ReactNode }) {
+export function ActionButton({ action: a, context, label = labelOf(a, context), toolbar, children }: {
+  action: Action;
+  context: ActionContext;
+  label?: string;
+  /** In a `Toolbar.Root`: an item of its roving focus, which stays focusable when disabled. */
+  toolbar?: boolean;
+  children?: ReactNode;
+}) {
   const hint = hintOf(a);
   const pressed = a.checked?.(context);
   const enabled = isEnabled(a, context);
   const blocked = a.blocked?.(context);
   const disabled = !pressed && !enabled;
-  // Blocked, it stays focusable (aria-disabled) so that its tooltip can say why.
+  // Blocked, it stays focusable (Base UI sets `aria-disabled` instead of `disabled`) so that its
+  // tooltip can say why; a toolbar's disabled buttons stay focusable for its arrow keys anyway.
+  const Root = toolbar ? Toolbar.Button : Button;
   return (
     <Tip label={blocked ?? (hint && label)} hint={blocked ? undefined : hint}>
-      <button
+      <Root
         className={a.danger ? 'danger' : pressed ? 'active' : undefined}
         aria-pressed={pressed}
         aria-label={children === undefined ? undefined : label}
-        disabled={disabled && !blocked}
-        aria-disabled={disabled && blocked ? true : undefined}
+        disabled={disabled}
+        focusableWhenDisabled={toolbar || !!blocked}
         onClick={() => { if (enabled) a.run(context); }}
       >
         {children ?? label}
-      </button>
+      </Root>
     </Tip>
   );
 }

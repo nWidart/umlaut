@@ -1,6 +1,7 @@
 // The open diagram's versions: release one (a snapshot of the text, with a tag and optional label
 // and notes), and list them newest first, each with what it changed and what can be done with it.
 // The host keeps them (host.ts); the workspace restores and duplicates (App.tsx).
+import { Collapsible } from '@base-ui/react/collapsible';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type Ref } from 'react';
 import { GLYPH_CLASS, describe, summarize } from './changes';
 import { diff } from './core';
@@ -235,27 +236,24 @@ function useChanges(load: (() => Promise<Diff | null>) | undefined, key: string)
  *  each change is a button, which picks it (by its index in `describe`). */
 export function Changes({ diff: d, onPick }: { diff: Diff | null | undefined; onPick?(line: number): void }) {
   const [open, setOpen] = useState(false);
-  const id = useId();
   if (d === undefined) return <p className="changes-summary" aria-hidden="true">&nbsp;</p>;
   const summary = d ? summarize(d.summary) : 'First version';
   if (!d || summary === 'No changes') return <p className="changes-summary">{summary}</p>;
   return (
-    <div className="changes">
-      <button type="button" className="changes-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    <Collapsible.Root className="changes" open={open} onOpenChange={setOpen}>
+      <Collapsible.Trigger className="changes-toggle">
         <Chevron open={open} />
         {summary}
-      </button>
-      {open && (
-        <ul className="changes-list" id={id} aria-label="Changes">
-          {describe(d).map((l, k) => (
-            <li key={k} className={`change change-${GLYPH_CLASS[l.glyph]}`}>
-              <span className="change-glyph" aria-hidden="true">{l.glyph}</span>
-              {onPick ? <button type="button" className="change-pick" onClick={() => onPick(k)}>{l.text}</button> : <span>{l.text}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
+      </Collapsible.Trigger>
+      <Collapsible.Panel render={<ul />} className="changes-list" aria-label="Changes">
+        {open && describe(d).map((l, k) => (
+          <li key={k} className={`change change-${GLYPH_CLASS[l.glyph]}`}>
+            <span className="change-glyph" aria-hidden="true">{l.glyph}</span>
+            {onPick ? <button type="button" className="change-pick" onClick={() => onPick(k)}>{l.text}</button> : <span>{l.text}</span>}
+          </li>
+        ))}
+      </Collapsible.Panel>
+    </Collapsible.Root>
   );
 }
 

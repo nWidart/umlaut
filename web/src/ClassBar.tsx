@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { Toolbar } from '@base-ui/react/toolbar';
 import { NodeToolbar, Position, useStore, type ReactFlowState } from '@xyflow/react';
 import { actionById, hintOf, labelOf, type ActionContext } from './actions';
 import * as core from './core';
@@ -45,13 +46,13 @@ export function ClassBar({ el, context, inline }: { el: Element; context: Action
   const bar = useInsideCanvas(el.id);
   const adding = inline?.id === el.id && inline.part === 'new-member';
   const focus = actionById('view.focus');
-  const button = (id: string, label: string) => <ActionButton action={actionById(id)} context={context} label={label} />;
+  const button = (id: string, label: string) => <ActionButton action={actionById(id)} context={context} label={label} toolbar />;
   return (
     <>
       <NodeToolbar nodeId={el.id} isVisible={!inline} position={bar.top < ROOM ? Position.Bottom : Position.Top} offset={8}>
-        <div ref={bar.ref} style={bar.style} className="class-bar nodrag nopan" role="toolbar" aria-label={`${el.name} actions`}>
+        <Toolbar.Root ref={bar.ref} style={bar.style} className="class-bar nodrag nopan" aria-label={`${el.name} actions`}>
           {button('class.addMember', el.kind === 'enum' ? '+ Value' : '+ Member')}
-          <button
+          <Toolbar.Button
             aria-haspopup="menu"
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
@@ -61,18 +62,18 @@ export function ClassBar({ el, context, inline }: { el: Element; context: Action
           >
             <KindIcon kind={el.kind} size={14} />
             Kind
-          </button>
+          </Toolbar.Button>
           {button('class.addNote', 'Note')}
           {button('package.wrap', 'Wrap')}
           <Tip label={labelOf(focus, context)} hint={hintOf(focus)}>
-            <button className={context.focus ? 'active' : undefined} aria-pressed={!!context.focus} onClick={() => focus.run(context)}>
+            <Toolbar.Button className={context.focus ? 'active' : undefined} aria-pressed={!!context.focus} onClick={() => focus.run(context)}>
               Focus
               {context.focus > 0 && <span className="count-badge" aria-label={`${context.focus} step${context.focus === 1 ? '' : 's'}`}>{context.focus}</span>}
-            </button>
+            </Toolbar.Button>
           </Tip>
           {button('class.inspect', 'Inspect')}
           {button('class.delete', 'Delete')}
-        </div>
+        </Toolbar.Root>
       </NodeToolbar>
       {adding && (
         <NodeToolbar nodeId={el.id} isVisible position={Position.Bottom} offset={6}>
