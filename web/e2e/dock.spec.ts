@@ -113,7 +113,13 @@ test('a dock button shows its tooltip with its key on hover and on keyboard focu
 test('More types opens a menu of the other kinds; the pick joins the dock', async ({ page }) => {
   await open(page, AB);
   const trigger = dockButton(page, 'More types');
-  await trigger.click();
+  // The popup mounts a frame or more after the press and then takes the focus: keys and a click
+  // outside before that go to the page, not the menu.
+  const openMenu = async () => {
+    await trigger.click();
+    await expect(moreMenu(page)).toBeFocused();
+  };
+  await openMenu();
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
   await expect(moreMenu(page).getByRole('menuitem')).toHaveText([/Entity$/, /Annotation$/, /Record$/, /Exception$/]);
   await expect(moreMenu(page)).toContainText('for all actions');
@@ -124,13 +130,13 @@ test('More types opens a menu of the other kinds; the pick joins the dock', asyn
   await page.keyboard.press('Escape');
   await expect(moreMenu(page)).toHaveCount(0);
   await expect(trigger).toBeFocused();
-  await trigger.click();
+  await openMenu();
   const at = await emptyCanvas(page);
   await page.mouse.click(at.x, at.y);
   await expect(moreMenu(page)).toHaveCount(0);
 
   // From the keyboard: arrows move between the two columns, Enter picks.
-  await trigger.click();
+  await openMenu();
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowRight');
   await expect(moreMenu(page).getByRole('menuitem', { name: 'Annotation' })).toBeFocused();
