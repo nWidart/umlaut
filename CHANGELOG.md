@@ -2,6 +2,22 @@
 
 The release workflow uses the section for a release as its GitHub Release notes.
 
+## 0.4.0
+
+- Sequence diagrams: pick "Sequence" in the New diagram dialog, or open any `.puml` whose
+  statements are sequence messages. Add, rename, reorder and delete participants, draw messages by
+  dragging between lifelines, and change a message's arrow, direction and label in place.
+- Sequence rows: insert messages, dividers, delays, notes and groups (`alt`, `opt`, `loop` and
+  more, with `else` branches) from the gutter's + or the keyboard, move rows and participants with
+  the keyboard, and pan and zoom the canvas.
+- Activations, replies and autonumbering from the message bar, which stays inside the visible
+  canvas.
+- Edits the canvas cannot make explain why in a toast.
+- Versions: release, restore, duplicate and delete versions of a diagram, compare any two on the
+  canvas from a timeline, and see what each one changed on class and sequence diagrams.
+- Menus, dialogs, tooltips with shortcuts, form fields and toasts are rebuilt for consistent
+  keyboard and focus behavior.
+
 ## 0.3.2
 
 - Hovering a relation highlights it and names it in a tooltip.
