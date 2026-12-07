@@ -13,7 +13,7 @@ import { errorMessage as message } from './textEdits';
 import { TextArea, TextInput } from './TextInput';
 import type { Diff } from './model';
 import { Thumbnail, usePreview, useSeen } from './Thumbnail';
-import { useToast } from './toast';
+import { showToast } from './toast';
 import { Dialog, DialogTitle } from './ui/Dialog';
 import { Tip } from './ui/Tooltip';
 
@@ -37,7 +37,6 @@ export function VersionsPanel({ versions, text, release, onRestore, onDuplicate,
   const listRef = useRef<HTMLUListElement>(null);
   /** Oldest first; null while loading. */
   const [list, setList] = useState<Version[] | null>(null);
-  const [toast, showToast] = useToast();
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
@@ -122,7 +121,6 @@ export function VersionsPanel({ versions, text, release, onRestore, onDuplicate,
           ))}
         </ul>
       )}
-      {toast && <div className="toast" role="status">{toast.message}</div>}
     </Dialog>
   );
 }

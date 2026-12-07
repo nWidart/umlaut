@@ -3,7 +3,7 @@
 // diagram in the library, and comparing them on the canvas from the timeline (src/Timeline.tsx).
 // The desktop host's side is in desktop.spec.ts.
 import type { Locator, Page } from '@playwright/test';
-import { CHECKOUT, HARBOR, expect, expectTabKeptIn, openSample, source, test } from './helpers';
+import { CHECKOUT, HARBOR, expect, expectTabKeptIn, openSample, source, test, toasts } from './helpers';
 
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Versions' });
 /** A version in the list, by tag (its name is the tag, then the label). */
@@ -38,7 +38,7 @@ const focused = (page: Page) => comparison(page).locator('.change-focus');
 async function release(page: Page) {
   await page.getByRole('button', { name: 'Versions' }).click();
   await panel(page).getByRole('button', { name: 'Release' }).click();
-  await expect(panel(page).getByRole('status')).toContainText('Released');
+  await expect(toasts(page)).toContainText('Released');
   await page.keyboard.press('Escape');
 }
 
@@ -60,7 +60,12 @@ test('release, see what each version and the current text changed, compare one o
   await expect(tag).toBeFocused();
   await expect(tag).toHaveValue('v1');
   await page.keyboard.press('Enter');
-  await expect(panel(page).getByRole('status')).toHaveText('Released v1.');
+  await expect(toasts(page)).toHaveText('Released v1.');
+  // The toast stands above the open dialog and its backdrop: it is what its centre shows.
+  await expect.poll(() => toasts(page).evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  })).toBe(true);
   await expect(tags(page)).toHaveText(['v1']);
   await expect(tag).toHaveValue('v2');
   await expect(tag).toBeFocused();
@@ -106,7 +111,7 @@ test('release, see what each version and the current text changed, compare one o
   // Restore is one undoable edit; the versions stay as they were.
   await panel(page).getByRole('button', { name: 'Restore v1' }).click();
   await expect(panel(page)).toHaveCount(0);
-  await expect(page.getByRole('status')).toHaveText('Restored v1. Undo brings back the text from before.');
+  await expect(toasts(page)).toHaveText('Restored v1. Undo brings back the text from before.');
   await expect.poll(() => source(page)).toBe(HARBOR);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => source(page)).toBe(EDITED);
@@ -135,7 +140,7 @@ test('release, see what each version and the current text changed, compare one o
   await expect(tags(page)).toHaveText(['v2', 'v1.0']);
   await panel(page).getByRole('button', { name: 'Delete v2' }).click();
   await version(page, 'v2').getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(panel(page).getByRole('status')).toHaveText('Deleted v2.');
+  await expect(toasts(page)).toHaveText('Deleted v2.');
   await expect(tags(page)).toHaveText(['v1.0']);
   await expect(panel(page).getByRole('textbox', { name: 'Tag' })).toHaveValue('v2');
   // The current text is compared with the newest left.
@@ -565,7 +570,7 @@ test('compare a sequence diagram on the canvas: it opens on the latest change, h
   // Restore brings back the after side as one undoable edit and leaves compare mode.
   await page.getByRole('button', { name: 'Restore v2' }).click();
   await expect(timeline(page)).toHaveCount(0);
-  await expect(page.getByRole('status')).toHaveText('Restored v2. Undo brings back the text from before.');
+  await expect(toasts(page)).toHaveText('Restored v2. Undo brings back the text from before.');
   await expect.poll(() => source(page)).toBe(SEQ_EDITED);
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect.poll(() => source(page)).toBe(now);

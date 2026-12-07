@@ -125,6 +125,9 @@ export const frame = (page: Page, pkg: string) => page.locator(`.react-flow__nod
 export const segment = (page: Page, pkg: string) => page.locator(`.uml-package-tab [data-pkg="${pkg}"]`);
 /** The inspector panel (docked or floating, not its rail). */
 export const inspector = (page: Page) => page.getByRole('complementary', { name: 'Inspector' });
+/** The toast showing, in Base UI's live region (ui/Toast.tsx). */
+export const toasts = (page: Page) => page.getByRole('region', { name: 'Notifications' }).getByRole('dialog');
+
 /** The field editing a class's name in place on the canvas. */
 export const inlineName = (page: Page) => page.locator('.uml-inline-name');
 export const menu = (page: Page) => page.locator('.ctx-menu').first();

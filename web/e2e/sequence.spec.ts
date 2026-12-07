@@ -1,7 +1,7 @@
 // Sequence diagrams (src/SequenceCanvas.tsx over src/seqLayout.ts): a text that is one is drawn on
 // its own canvas, in step with the source pane; its participants are edited there.
 import type { Page } from '@playwright/test';
-import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, expectToolbarKeys, inspector, menu, nameField, nameNew, node, openSample, paletteOption, source, starters, test } from './helpers';
+import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, expectToolbarKeys, inspector, menu, nameField, nameNew, node, openSample, paletteOption, source, starters, test, toasts } from './helpers';
 
 const canvas = (page: Page) => page.locator('.seq-canvas');
 
@@ -273,7 +273,7 @@ test('a participant is added from the dock, its other kinds, the + after the str
   await page.keyboard.press('p');
   await nameField(page).fill('Bob');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.toast')).toContainText("Can't name it Bob: a participant named `Bob` is already there");
+  await expect(toasts(page)).toContainText("Can't name it Bob: a participant named `Bob` is already there");
   await expect(nameField(page)).toBeFocused();
   await page.keyboard.press('Escape');
   await expectSource(page, 'participant Participant2\n\nAlice');
@@ -504,7 +504,7 @@ test('a participant moves along the strip by a drag, which shows where it drops,
   await expect(heads(page)).toHaveText(['Alice', 'Bob', 'Carol']);
   await head(page, 'Bob').click();
   await page.keyboard.press('Alt+ArrowLeft');
-  const toast = page.locator('.toast');
+  const toast = toasts(page);
   await expect(toast).toContainText('The `order` of `Bob` fixes the places: remove it to move `Bob` there');
   expect(await source(page)).toBe(ordered);
   await toast.getByRole('button', { name: 'Remove order of Bob' }).click();
@@ -715,7 +715,7 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   await page.keyboard.press('Escape');
   await (await rowOf(page, 'call')).click();
   await page.keyboard.press('Backspace');
-  const toast = page.locator('.toast');
+  const toast = toasts(page);
   await expect(toast).toHaveText('`return done` would answer another message: write it as an arrow in the source firstShow in source');
   expect(await source(page)).toBe(answered);
   await toast.getByRole('button', { name: 'Show in source' }).click();

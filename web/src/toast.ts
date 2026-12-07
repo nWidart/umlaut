@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Toast } from '@base-ui/react/toast';
 
 /** What a toast offers to do about what it says. */
 export interface ToastAction {
@@ -6,25 +6,34 @@ export interface ToastAction {
   run(): void;
 }
 
-export interface Toast {
-  message: string;
-  action?: ToastAction;
+/** Every toast of the app, rendered by `ToastRegion` (ui/Toast.tsx). */
+export const toastManager = Toast.createToastManager();
+
+/** One toast at a time: a new one replaces the one showing. */
+const ID = 'toast';
+
+let anchor: HTMLElement | null = null;
+const placement = () => (anchor ? { anchor, sideOffset: 8 } : undefined);
+
+/** Ref for the element toasts stand 8px above (the canvas's, over its dock and hint pill); without
+ *  one, they stand at the bottom of the window. The toast showing follows it. */
+export function toastAnchor(el: HTMLElement | null) {
+  anchor = el;
+  toastManager.update(ID, { positionerProps: placement() });
+  return () => {
+    if (anchor !== el) return;
+    anchor = null;
+    toastManager.update(ID, { positionerProps: undefined });
+  };
 }
 
-/** A short message shown for a few seconds (rendered by the caller as `.toast`), longer when it
- *  offers an action, which also closes it. */
-export function useToast(): [Toast | null, (message: string, action?: ToastAction) => void] {
-  const [toast, setToast] = useState<Toast | null>(null);
-  const timer = useRef<number | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const show = useCallback((message: string, action?: ToastAction) => {
-    const close = () => {
-      clearTimeout(timer.current);
-      setToast(null);
-    };
-    setToast({ message, action: action && { label: action.label, run: () => { close(); action.run(); } } });
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(close, action ? 8000 : 4000);
-  }, []);
-  return [toast, show];
+/** Shows `message` for a few seconds, longer when it offers an action, which also closes it. */
+export function showToast(message: string, action?: ToastAction) {
+  toastManager.add({
+    id: ID,
+    title: message,
+    timeout: action ? 8000 : 4000,
+    actionProps: action && { children: action.label, onClick: () => { toastManager.close(ID); action.run(); } },
+    positionerProps: placement(),
+  });
 }

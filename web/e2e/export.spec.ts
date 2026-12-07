@@ -2,7 +2,7 @@
 // diagram as an SVG drawn from the model and layout, a PNG of it, or the PlantUML source.
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { CHECKOUT, expect, node, open, openSample, P, segment, source, test } from './helpers';
+import { CHECKOUT, expect, node, open, openSample, P, segment, source, test, toasts } from './helpers';
 
 test.beforeEach(async ({ context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -60,7 +60,7 @@ test('pictures: the SVG draws every class, relation and package on the chosen ba
   const packages = await page.locator('.react-flow__node-package').count();
 
   await exportMenu(page, 'Copy as SVG');
-  await expect(page.getByRole('status')).toHaveText('Copied the diagram as SVG.');
+  await expect(toasts(page)).toHaveText('Copied the diagram as SVG.');
   const svg = await clipboard(page);
   const light = await drawn(page, svg);
   expect(light.parsed).toBe(true);
@@ -90,7 +90,7 @@ test('pictures: the SVG draws every class, relation and package on the chosen ba
 
   // Copied as PNG; other sizes.
   await exportMenu(page, 'Copy as PNG');
-  await expect(page.getByRole('status')).toHaveText('Copied the diagram as PNG.');
+  await expect(toasts(page)).toHaveText('Copied the diagram as PNG.');
   const copied = await page.evaluate(async () => {
     const [item] = await navigator.clipboard.read();
     return [...new Uint8Array(await (await item.getType('image/png')).arrayBuffer())];
@@ -117,7 +117,7 @@ test('a sequence diagram exports as the drawing of its canvas, in resolved colou
   await openSample(page, CHECKOUT);
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
   await exportMenu(page, 'Copy as SVG');
-  await expect(page.getByRole('status')).toHaveText('Copied the diagram as SVG.');
+  await expect(toasts(page)).toHaveText('Copied the diagram as SVG.');
   const svg = await clipboard(page);
   const picture = await page.evaluate((svg) => {
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
@@ -146,7 +146,7 @@ test('source: Copy PlantUML and Download .puml hand over the exact text', async 
   await open(page);
   const text = await source(page);
   await exportMenu(page, 'Copy PlantUML');
-  await expect(page.getByRole('status')).toHaveText('Copied the PlantUML source.');
+  await expect(toasts(page)).toHaveText('Copied the PlantUML source.');
   expect(await clipboard(page)).toBe(text);
 
   const file = await download(page, () => fromPalette(page, 'Download .puml'));
@@ -175,7 +175,7 @@ test('with a selection or a package selected, pictures show only it and the note
 
   await segment(page, P).click();
   await exportMenu(page, `Copy package ${P.split('.').pop()} as SVG`);
-  await expect(page.getByRole('status')).toHaveText('Copied the diagram as SVG.');
+  await expect(toasts(page)).toHaveText('Copied the diagram as SVG.');
   const pkg = await drawn(page, await clipboard(page));
   expect(new Set(pkg.texts.filter((t) => model.elements.some((e) => e.name === t)))).toEqual(new Set(inP.filter((e) => e.kind !== 'note').map((e) => e.name)));
   expect(pkg.relations).toBe(model.relations.filter((r) => !r.hidden && ids.has(r.from) && ids.has(r.to)).length);

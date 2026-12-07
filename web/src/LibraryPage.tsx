@@ -14,7 +14,7 @@ import {
 import { useStored } from './stored';
 import { ThemeToggle } from './ThemeToggle';
 import { Thumbnail, usePreview, type Preview } from './Thumbnail';
-import { useToast } from './toast';
+import { showToast } from './toast';
 import { Dialog, DialogTitle } from './ui/Dialog';
 import { Field, FieldControl } from './ui/Field';
 import { Radio, RadioGroup } from './ui/RadioGroup';
@@ -74,7 +74,6 @@ export function LibraryPage({ host }: { host: Host }) {
   const [view, setView] = useStored<View>('umlaut.library.view', ['grid', 'list'], 'grid');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const [toast, showToast] = useToast();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   /** Files from the file manager are dragged over the page. */
@@ -124,7 +123,7 @@ export function LibraryPage({ host }: { host: Host }) {
       showToast(String(e));
     }
     await reload();
-  }, [reload, showToast]);
+  }, [reload]);
 
   // Back from a diagram: scrolled as it was, with the diagram's card focused.
   const restored = useRef(false);
@@ -573,7 +572,6 @@ export function LibraryPage({ host }: { host: Host }) {
             </table>
           )}
         </div>
-        {toast && <div className="toast" role="status">{toast.message}</div>}
       </main>
 
       {fileDrag && (

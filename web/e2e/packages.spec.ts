@@ -1,4 +1,4 @@
-import { center, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, inspector, menu, node, open, P, paletteOption, segment, source, test } from './helpers';
+import { center, drag, emptyCanvas, expect, expectNotInSource, expectSource, frame, header, inspector, menu, node, open, P, paletteOption, segment, source, test, toasts } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** `a` and `a.b` only hold `a.b.c`: drawn as one frame labelled `a.b.c`. */
@@ -142,7 +142,7 @@ test('dragging a package tab onto another frame moves the package into it; a ref
   await expect(frame(page, `${P}.service`).locator('.uml-package')).toHaveClass(/drop-refused/);
   await expect(page.locator('.hint-pill')).toContainText(`Can't move into ${P}.service:`);
   await page.mouse.up();
-  await expect(page.locator('.toast')).toContainText(`Can't move ${P}.entity into ${P}.service`);
+  await expect(toasts(page)).toContainText(`Can't move ${P}.entity into ${P}.service`);
   await expect.poll(entity).toEqual(start);
   expect(await source(page)).toBe(before);
 

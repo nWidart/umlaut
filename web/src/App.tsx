@@ -41,7 +41,7 @@ import { ThemeToggle } from './ThemeToggle';
 import { SequenceCanvas, type DraftHandlers, type SeqTarget, type SequenceHandlers } from './SequenceCanvas';
 import { DRAFT, NEW_PARTICIPANT, answers, findItem, groupTitle, hasLabel, holderOf, isBand, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, noteAt, noteIn, rowsBetween, sameSlot, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
 import { useTheme } from './theme';
-import { useToast, type ToastAction } from './toast';
+import { showToast, toastAnchor, type ToastAction } from './toast';
 import { Timeline } from './Timeline';
 import { VersionsPanel } from './VersionsPanel';
 import { useRoutes } from './useRoutes';
@@ -305,7 +305,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   /** A message is being drawn on the sequence canvas: by a drag, or by a click on its target. */
   const [seqConnecting, setSeqConnecting] = useState<'drag' | 'click' | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
-  const [toast, showToast] = useToast();
   const [fallback, setFallback] = useState<Positions>(new Map());
   const [elementNodes, setElementNodes] = useState<ElementNode[]>([]);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
@@ -433,7 +432,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
 
   useEffect(() => {
     core.loadCore().then(() => setReady(true), (e) => showToast(`Failed to load core: ${e}`));
-  }, [showToast]);
+  }, []);
   useEffect(() => { if (ready && editor.current) reparse(editor.current.getText()); }, [ready, reparse]);
 
   /** Positions kept outside the text follow a change to it. */
@@ -507,7 +506,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
       if (item) action = { label: 'Show in source', run: () => showInSource(item.range) };
     }
     showToast(sentence(r.message), action);
-  }, [attempt, showToast, showInSource]);
+  }, [attempt, showInSource]);
 
   /** `attempt`, showing a refusal as a toast; null when refused. */
   const runEdit = useCallback((steps: Step | Step[], nudge?: string): ClassModel | null => {
@@ -536,7 +535,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
       });
     }).catch((e) => showToast(`Layout failed: ${e}`));
     return () => { cancelled = true; };
-  }, [model, fallback, showToast]);
+  }, [model, fallback]);
 
   useEffect(() => {
     if (!model) return;
@@ -1055,7 +1054,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
       }
     }
     if (moved.length) commitPositions(Object.fromEntries(moved.map((n) => [n.id, pos(n)])));
-  }, [commitPositions, runEdit, selectOnly, showToast]);
+  }, [commitPositions, runEdit, selectOnly]);
 
   const autoLayout = useCallback(async () => {
     if (!model) return;
@@ -1068,7 +1067,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     } catch (e) {
       showToast(`Layout failed: ${e}`);
     }
-  }, [model, commitPositions, showToast]);
+  }, [model, commitPositions]);
 
   const seqCanvas = useRef<{ fit(): void; cancel(): void }>(null);
   const fit = useCallback(() => { if (seqRef.current) seqCanvas.current?.fit(); else fitView({ ...FIT, duration: 200 }); }, [fitView]);
@@ -1101,7 +1100,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
       return null;
     }
     return editor.current!.undoLast(before) ? create : rename;
-  }, [showToast]);
+  }, []);
 
   const naming = useMemo((): Naming => {
     const finish = (id: string) => {
@@ -1464,7 +1463,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
         }),
       },
     };
-  }, [commitDraft, showToast]);
+  }, [commitDraft]);
 
   /** Writes the label (or a note's text) typed over a row; false when it is refused. A row just
    *  written is written again with what was typed, as one undo step. */
@@ -1598,7 +1597,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const copy = useCallback((ids: string[]) => {
     setClipboard(ids);
     showToast(`Copied ${ids.length === 1 ? shortName(ids[0]) : `${ids.length} classes`} · ${hintOf('edit.paste')} pastes`);
-  }, [showToast]);
+  }, []);
 
   /** Creates at a right-clicked point, or in a free spot (see freeSpot). */
   const newElement = useCallback((kind: ElementKind, at: CanvasPoint | null) => {
@@ -1669,7 +1668,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     }
     if (!els.length) return;
     createPackage(commonPackage(els.map((e) => e.package)), null, els.map((e) => e.id));
-  }, [createPackage, showToast]);
+  }, [createPackage]);
 
   const removePackage = useCallback((id: string) => {
     if (runEdit((t) => core.deletePackage(t, id))) setSelectedPkg(null);
@@ -2337,12 +2336,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           : null;
   const context = contextFor.current();
   const focusAction = actionById('view.focus');
-  const toastPill = toast && (
-    <div className="toast" role="status" data-canvas-control>
-      {toast.message}
-      {toast.action && <button type="button" onClick={toast.action.run}>{toast.action.label}</button>}
-    </div>
-  );
 
   return (
     <div className={narrow ? 'app narrow' : 'app'}>
@@ -2585,7 +2578,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
               pin={comparing.pin}
               request={comparing.request}
               panelOpen={!!versionsShown}
-              toast={toastPill}
               onRestore={restoreVersion}
               onRelease={() => commands.showVersions(true)}
               onClose={endCompare}
@@ -2594,8 +2586,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           <div className="canvas-chrome">
             {!seq && <ViewportPill context={context} />}
             <div className="canvas-center">
-              <div className="canvas-above">
-                {toastPill}
+              <div className="canvas-above" ref={toastAnchor}>
                 {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
               </div>
               {seq ? <SequenceDock context={context} /> : <CanvasDock context={context} />}

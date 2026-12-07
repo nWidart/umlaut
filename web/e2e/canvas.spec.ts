@@ -1,4 +1,4 @@
-import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, nameField, node, open, P, paletteOption, relationKey, source, test, viewSettled, HARBOR } from './helpers';
+import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, nameField, node, open, P, paletteOption, relationKey, source, test, toasts, viewSettled, HARBOR } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** Keydowns dispatched together, with no frame in between: `focus` is the focused element. */
@@ -208,7 +208,7 @@ test('a class dragged a little past its package stays in it; far past, or with A
   await expect(hint).toHaveText("Can't move to the diagram root: `Order` already exists");
   await page.mouse.up();
   await page.keyboard.up('Alt');
-  await expect(page.locator('.toast')).toContainText("Can't move Order to the diagram root");
+  await expect(toasts(page)).toContainText("Can't move Order to the diagram root");
   await expect.poll(async () => (await node(page, 'shop.Order').boundingBox())!.x).toBeCloseTo(start.x, 0);
   expect(await source(page)).toBe(before);
 });
@@ -245,7 +245,7 @@ test('dropping a class on a package frame moves its declaration there; a refused
   await expect(hint).toContainText(`Can't move into ${P}.service: PlantUML rejects declaring`);
   await expect(hint).not.toContainText('not possible');
   await page.mouse.up();
-  await expect(page.locator('.toast')).toContainText('declare it before its first use');
+  await expect(toasts(page)).toContainText('declare it before its first use');
   await expect.poll(box).toEqual(start);
   expect(await source(page)).toBe(before);
 

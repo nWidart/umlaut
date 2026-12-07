@@ -179,7 +179,7 @@ function EdgeToolbar({ rel, sentence, at, ends }: { rel: Relation; sentence: Sen
   }), shallowRects);
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
-  // The canvas's own controls (`data-canvas-control`: viewport pill, dock, hint pill, toast), in
+  // The canvas's own controls (`data-canvas-control`: viewport pill, dock, hint pill), in
   // screen px within the canvas.
   const [controls, setControls] = useState<Rect[]>([]);
   useLayoutEffect(() => {
