@@ -1244,7 +1244,6 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 .seq-drop-zone { pointer-events: none; }
 .seq-drop-zone rect { fill: none; stroke: var(--border-strong); stroke-dasharray: 4 3; }
 .seq-drop-zone text { font: 11px var(--sans); fill: var(--text-tertiary); }
-/* A point of the drawing: the bar is centred on it, above it or below. */
 /* The bar over the selected message: its place set by InView (SequenceCanvas.tsx). */
 .seq-over { position: absolute; width: 0; display: flex; justify-content: center; }
 .seq-over-bar { flex: none; }

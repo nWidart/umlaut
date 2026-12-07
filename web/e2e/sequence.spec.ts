@@ -610,10 +610,22 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   }
   await expect(bar.getByRole('button', { pressed: true })).toHaveText(['Reply3', 'Dashed4']);
 
-  // Panned until the message is near either edge of the canvas, the whole bar stays inside it.
+  // Panned until a message is just under the participants' strip, the bar goes under it, clear of
+  // the strip; near either edge of the canvas, the whole bar stays inside it.
+  await selectedRows(page).click();
+  await page.keyboard.press('ArrowDown');
+  await expect(inspector(page).getByLabel('Label')).toHaveValue('forward');
   const canvas = page.locator('.seq-canvas');
   const view = (await canvas.boundingBox())!;
-  const scrolled = await canvas.evaluate((el) => el.scrollLeft);
+  const scrolled = await canvas.evaluate((el) => [el.scrollLeft, el.scrollTop]);
+  const header = page.locator('.seq-header');
+  const row = (await selectedRows(page).boundingBox())!;
+  const strip = view.y + (await header.boundingBox())!.height;
+  await canvas.evaluate((el, [dx, dy]) => el.scrollBy(dx, dy), [row.x + row.width / 2 - (view.x + view.width / 2), row.y - strip - 4]);
+  await expect.poll(async () => {
+    const h = (await header.boundingBox())!;
+    return (await bar.boundingBox())!.y >= h.y + h.height;
+  }).toBe(true);
   for (const edge of [view.x + 20, view.x + view.width - 20]) {
     const [a, b] = [await center(page.locator('.seq-handle[data-end="from"]')), await center(page.locator('.seq-handle[data-end="to"]'))];
     await canvas.evaluate((el, dx) => el.scrollBy(dx, 0), (a.x + b.x) / 2 - edge);
@@ -622,7 +634,9 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
       return box.x >= view.x && box.x + box.width <= view.x + view.width;
     }).toBe(true);
   }
-  await canvas.evaluate((el, left) => el.scrollTo(left, el.scrollTop), scrolled);
+  await canvas.evaluate((el, [left, top]) => el.scrollTo(left, top), scrolled);
+  await page.keyboard.press('ArrowUp');
+  await expect(inspector(page).getByLabel('Label')).toHaveValue('hello');
 
   // An end dragged to another lifeline.
   await drag(page, await center(page.locator('.seq-handle[data-end="to"]')), { x: await lifeline(page, 'Carol'), y: 400 });

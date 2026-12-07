@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, useStore, type ConnectionLineComponent, type Edge, type EdgeProps, type Node } from '@xyflow/react';
 import * as core from './core';
+import { CANVAS_MARGIN, slideInside } from './geometry';
 import { CloseIcon, MoreIcon, SwapIcon } from './icons';
 import { useInteraction } from './interaction';
 import { EDITABLE_KINDS, type Head, type Relation, type RelationKind } from './model';
@@ -104,9 +105,8 @@ function RelationPreview({ kind, arrow }: { kind: RelationKind; arrow: string })
   );
 }
 
-/** Gap between the toolbar and the edge, and the margin it keeps from the canvas sides, in screen px. */
+/** Gap between the toolbar and the edge, in screen px. */
 const GAP = 10;
-const MARGIN = 8;
 
 type Rect = { x: number; y: number; w: number; h: number };
 const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -122,8 +122,7 @@ const overlapArea = (a: Rect, b: Rect) =>
  */
 function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: number; h: number }, ends: Rect[], controls: Rect[]): { x: number; y: number } {
   const { w, h } = size;
-  const clampX = (x: number) => Math.min(Math.max(x, MARGIN), Math.max(MARGIN, canvas.w - w - MARGIN));
-  const rect = (x: number, y: number): Rect => ({ x: clampX(x), y, w, h });
+  const rect = (x: number, y: number): Rect => ({ x: slideInside(x, w, 0, canvas.w), y, w, h });
   const centred = at.x - w / 2;
   const top = Math.min(...ends.map((e) => e.y), at.y), bottom = Math.max(...ends.map((e) => e.y + e.h), at.y);
   const candidates = [
@@ -137,12 +136,12 @@ function placeToolbar(at: Pt, size: { w: number; h: number }, canvas: { w: numbe
     ...controls.flatMap((c) => [rect(centred, c.y - GAP - h), rect(centred, c.y + c.h + GAP)])
       .sort((a, b) => Math.abs(a.y + h / 2 - at.y) - Math.abs(b.y + h / 2 - at.y)),
   ];
-  const inside = (r: Rect) => r.y >= MARGIN && r.y + r.h <= canvas.h - MARGIN;
+  const inside = (r: Rect) => r.y >= CANVAS_MARGIN && r.y + r.h <= canvas.h - CANVAS_MARGIN;
   // Lower is better; leaving the canvas is worse than any cover.
   const cost = (r: Rect) => (inside(r) ? 0 : 1e9) + controls.reduce((sum, c) => sum + overlapArea(r, c), 0);
   const pick = candidates.find((r) => !cost(r) && !ends.some((e) => overlaps(r, e)))
     ?? candidates.reduce((a, b) => (cost(b) < cost(a) ? b : a));
-  return { x: pick.x, y: Math.min(Math.max(pick.y, MARGIN), Math.max(MARGIN, canvas.h - h - MARGIN)) };
+  return { x: pick.x, y: slideInside(pick.y, h, 0, canvas.h) };
 }
 
 /** The sentence with class names in bold, shared by the toolbar and the hover tooltip. */

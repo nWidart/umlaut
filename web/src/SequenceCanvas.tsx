@@ -14,7 +14,7 @@ import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, 
 import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
 import { flatItems } from './anchors';
-import type { Rect } from './geometry';
+import { CANVAS_MARGIN, slideInside, type Rect } from './geometry';
 import { FitIcon } from './icons';
 import { InlineName, NamingContext, useNaming, type Naming } from './InlineName';
 import { MessageBar } from './MessageBar';
@@ -916,7 +916,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const bar = (r: MessageRow) => {
     const at = over((r.x1 + r.x2) / 2 + (r.self ? SELF.width / 2 : 0), r.y);
     return (
-      <InView scroller={scroller} left={at.left} top={at.top} height={r.height * zoom}>
+      <InView scroller={scroller} {...at} height={r.height * zoom}>
         <MessageBar context={handlers.context()} />
       </InView>
     );
@@ -1008,8 +1008,6 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
 });
 
 
-/** Margin kept from the sides of the visible canvas and from the participants' strip, in px. */
-const MARGIN = 8;
 /** Gap between the bar and the row it acts on, in px. */
 const BAR_GAP = 6;
 
@@ -1024,12 +1022,13 @@ function InView({ scroller, left, top, height, children }: { scroller: RefObject
   const [place, setPlace] = useState({ dx: 0, above: true });
   useLayoutEffect(() => {
     const el = scroller.current!, a = anchor.current!, b = inner.current!;
+    // Measured: the strip is stuck to the top of the canvas only once the drawing's top is above it.
+    const strip = el.querySelector('.seq-header')!;
     const measure = () => {
       const view = el.getBoundingClientRect(), at = a.getBoundingClientRect();
-      const strip = el.querySelector('.seq-header')!.getBoundingClientRect().bottom;
       const w = b.offsetWidth, natural = at.left - w / 2;
-      const dx = Math.max(view.left + MARGIN, Math.min(natural, view.left + el.clientWidth - MARGIN - w)) - natural;
-      const above = at.top - BAR_GAP - b.offsetHeight >= Math.max(strip, view.top) + MARGIN;
+      const dx = slideInside(natural, w, view.left, view.left + el.clientWidth) - natural;
+      const above = at.top - BAR_GAP - b.offsetHeight >= Math.max(strip.getBoundingClientRect().bottom, view.top) + CANVAS_MARGIN;
       setPlace((p) => (p.dx === dx && p.above === above ? p : { dx, above }));
     };
     measure();
@@ -1038,7 +1037,7 @@ function InView({ scroller, left, top, height, children }: { scroller: RefObject
     resized.observe(el);
     resized.observe(b);
     return () => { off.abort(); resized.disconnect(); };
-  }, [scroller, left, top, height]);
+  }, [scroller, left, top]);
   const y = place.above ? `calc(-100% - ${BAR_GAP}px)` : `${height + BAR_GAP}px`;
   return (
     <div ref={anchor} className="seq-over" style={{ left, top }}>
