@@ -1,4 +1,4 @@
-import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, header, nameField, node, open, P, paletteOption, relationKey, source, test, toasts, viewSettled, HARBOR } from './helpers';
+import { center, drag, emptyCanvas, emptyPointIn, expect, expectNotInSource, expectSource, frame, framesDrawn, header, nameField, node, open, P, paletteOption, relationKey, source, test, toasts, viewSettled, HARBOR } from './helpers';
 import type { Page } from '@playwright/test';
 
 /** Keydowns dispatched together, with no frame in between: `focus` is the focused element. */
@@ -91,14 +91,13 @@ test('arrow keys move the selected class, written at once from the current text,
 test('held arrow keys never write after a later change: a delete or an undo in the source', async ({ page }) => {
   // Key repeats are written on the next frame; a change made before then drops them.
   await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
-  const frames = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   // After a delete (of a laid-out class, with no layout line of its own)...
   const la = await header(page, 'A');
   await page.mouse.click(la.x, la.y);
   await page.keyboard.press('ArrowRight');
   await expectSource(page, "' @pos A ");
   await keys(page, [right(true), ['focus', { key: 'Delete' }]]);
-  await frames();
+  await framesDrawn(page);
   expect(await source(page)).not.toContain('A');
   await page.keyboard.press('ControlOrMeta+z');
   await expectSource(page, 'class A\n');
@@ -111,7 +110,7 @@ test('held arrow keys never write after a later change: a delete or an undo in t
   await expect.poll(() => source(page)).not.toBe(before);
   const mac = await page.evaluate(() => navigator.platform.startsWith('Mac'));
   await keys(page, [right(true), ['source', { key: 'z', metaKey: mac, ctrlKey: !mac }]]);
-  await frames();
+  await framesDrawn(page);
   expect(await source(page)).toBe(before);
 });
 

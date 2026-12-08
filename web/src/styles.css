@@ -1068,9 +1068,16 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .viewport-pill .zoom-level { min-width: 52px; justify-content: center; font-variant-numeric: tabular-nums; }
 /* A sequence diagram's pill (SequenceCanvas.tsx puts it in .pill-slot) stays at the bottom, clear
    of the participants at the top: beside the dock, whose labels hide where both would not fit;
-   where even the short dock does not, above it and its hint. */
+   where even the short dock does not, above it and its hint. The pill can be the wider side, so
+   the dock may sit right of centre: the hint is a row of its own over both, centred on the canvas
+   and inside it. */
 .pill-slot { display: contents; }
-.seq-chrome .viewport-pill { grid-area: 1 / 1; }
+.seq-chrome { align-content: end; }
+.seq-chrome .canvas-center { display: contents; }
+.seq-chrome .canvas-above { position: static; transform: none; grid-area: 1 / 1 / 2 / -1; justify-self: center; width: auto; min-width: 0; max-width: 100%; }
+.seq-chrome .canvas-above .hint-pill { margin-bottom: 0; }
+.seq-chrome .viewport-pill { grid-area: 2 / 1; }
+.seq-chrome .canvas-dock { grid-area: 2 / 2; }
 /* Too narrow for the labelled dock (with a recent kind and "Wrap (n)") beside the pill: the pill
    moves to the top left, but a sequence diagram's. Without a dock it stays at the bottom. */
 @container (max-width: 909px) {
@@ -1082,8 +1089,9 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 }
 @container (max-width: 559px) {
   .seq-chrome { grid-template-columns: 1fr; }
-  .seq-chrome .canvas-center { grid-area: 1 / 1; }
-  .seq-chrome .viewport-pill { margin-bottom: 88px; }
+  .seq-chrome .viewport-pill { grid-area: 1 / 1; }
+  .seq-chrome .canvas-above { grid-row: 2; }
+  .seq-chrome .canvas-dock { grid-area: 3 / 1; justify-self: center; }
 }
 
 /* ---- Empty canvas: centred prompt on a diagram with nothing in it ---- */

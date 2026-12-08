@@ -98,9 +98,11 @@ export function arrowHead(kind: SeqHead, x: number, y: number, dir: number, colo
 // Memoised: a dragged head redraws the strip on every move, not the body under it.
 export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedSection, pickedParticipant = null, tabStop = null, drag = null, labeling = null, labelSection = 0, range, lifted = null, fresh = null, marks = null }: Props) {
   const picked = (key: string) => key === pickedItem || !!range?.has(key);
+  /** The section of group `key` selected alone (1 on: an `else`); 0 for the whole group. */
+  const sectionPicked = (key: string) => (key === pickedItem && pickedSection) || 0;
   /** Whether band `section` of row `key` is selected: a group's `else` selected alone is the only
-   *  band of its group that is. */
-  const bandPicked = (key: string, section = 0) => picked(key) && (key !== pickedItem || !pickedSection || section === pickedSection);
+   *  band of its group that is; a whole group has its head band (its frame is tinted). */
+  const bandPicked = (key: string, section = 0) => picked(key) && section === sectionPicked(key);
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
   const sans = sansFont(t);
@@ -304,6 +306,22 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     );
   };
 
+  /** A frame's box: its shape, and the clip of the tint inside it. */
+  const frameBox = (f: GroupRow['frame']) => ({ x: f.x + 0.5, y: f.y + 0.5, width: f.width - 1, height: f.height - 1, rx: 8 });
+  /** The tint inside the frame of group `r` while it is selected: all of it, or the part of the
+   *  section selected alone, from its `else` line down; clipped to the frame's rounded box. */
+  const frameTint = (r: GroupRow) => {
+    if (!interactive || !picked(r.key)) return null;
+    const f = r.frame, section = sectionPicked(r.key), clip = `seq-frame-${r.key}`;
+    const end = f.y + f.height, [top, bottom] = section ? [r.sections[section - 1].y, r.sections[section]?.y ?? end] : [f.y, end];
+    return (
+      <>
+        <clipPath id={clip}><rect {...frameBox(f)} /></clipPath>
+        <rect className="seq-frame-picked" clipPath={`url(#${CSS.escape(clip)})`} x={f.x} y={top} width={f.width} height={bottom - top} {...fill(t('accent'), 0.09)} />
+      </>
+    );
+  };
+
   /** A frame's box and the lines between its sections: under the lifelines. */
   const frame = (r: GroupRow) => {
     const f = r.frame;
@@ -312,10 +330,11 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     return (
       <g key={r.key} data-group={r.key} {...(mark && !change && dim)}>
         <rect
-          x={f.x + 0.5} y={f.y + 0.5} width={f.width - 1} height={f.height - 1} rx={8}
+          {...frameBox(f)}
           {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(change ? change.color : bandPicked(r.key) ? 'accent' : 'package-border'))}
           strokeDasharray={mark?.status === 'removed' ? DASH : undefined}
         />
+        {frameTint(r)}
         {r.sections.map((s, i) => {
           const section = changeOf(mark?.sections?.[i + 1]?.status);
           return <line key={i} x1={f.x + 1} x2={f.x + f.width - 1} y1={s.y + 0.5} y2={s.y + 0.5} {...stroke(t(section ? section.color : 'package-border'))} strokeDasharray={DASH} />;
