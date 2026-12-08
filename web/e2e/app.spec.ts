@@ -1,4 +1,4 @@
-import { center, drag, expect, expectSource, inspector, node, open, P, source, test } from './helpers';
+import { CHECKOUT, center, dock, drag, expect, expectSource, inspector, node, open, overlaps, P, source, test } from './helpers';
 
 test('renders the sample diagram', async ({ page }) => {
   await open(page);
@@ -115,6 +115,84 @@ test('a narrow window shows the source and the canvas as tabs that keep the sele
   await expect(page.getByRole('separator', { name: 'Resize source' })).toBeVisible();
   await expect(pane).toBeVisible();
   await expect(canvas).toBeVisible();
+});
+
+test('the toolbar fits every width, the actions on its right in a More menu where they do not fit, the name truncated with its full name in a tooltip; the floating inspector leaves the dock clear', async ({ page }) => {
+  await open(page);
+  const toolbar = page.locator('.toolbar');
+  const button = (name: string) => toolbar.getByRole('button', { name, exact: true });
+  const more = toolbar.getByRole('button', { name: /^More actions/ });
+  const search = toolbar.getByRole('button', { name: /^Search/ });
+  const popup = page.getByRole('menu').last();
+  const item = (name: string | RegExp) => popup.locator('[role^="menuitem"]', { hasText: name });
+  const docName = toolbar.locator('.doc-name');
+  const right = ['Versions', 'Compare', 'Export'];
+  for (const text of [null, CHECKOUT]) {
+    if (text) {
+      await page.evaluate((t) => window.__umlaut.setText(t), text);
+      await expect.poll(() => page.evaluate(() => !!window.__umlaut.sequence())).toBe(true);
+    }
+    for (const width of [1440, 1024, 800, 600, 390]) {
+      const narrow = width < 720;
+      await page.setViewportSize({ width, height: 700 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      for (const name of ['Library', 'Inspector', 'Undo', 'Redo']) await expect(button(name)).toBeInViewport({ ratio: 1 });
+      await expect(button('Inspector').locator('svg')).toBeVisible();
+      await expect(narrow ? toolbar.getByRole('tab', { name: 'Source' }) : button('Source')).toBeInViewport({ ratio: 1 });
+      await expect(docName).toBeInViewport({ ratio: 1 });
+      expect((await docName.boundingBox())!.width).toBeGreaterThan(50);
+      if (width >= 1180) {
+        for (const name of [...right, 'Dark']) await expect(button(name)).toBeInViewport({ ratio: 1 });
+        await expect(search).toBeInViewport({ ratio: 1 });
+        await expect(more).toHaveCount(0);
+        continue;
+      }
+      for (const name of [...right, 'Dark']) await expect(button(name)).toHaveCount(0);
+      await expect(search).toHaveCount(narrow ? 0 : 1);
+      // The More menu opens from the keyboard, holds the rest, and gives the keyboard back.
+      await more.press('Enter');
+      await expect(popup.locator('.ctx-label')).toHaveText([...(narrow ? ['Search all actions', 'No problems'] : []), 'Versions…', 'Compare versions', 'Export…', 'Theme']);
+      await expect(popup).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press('Escape');
+      await expect(more).toBeFocused();
+
+      if (width === 800 || width === 390) {
+        // Floating over the canvas, the inspector ends above the dock.
+        await page.getByRole('button', { name: 'Show inspector' }).click();
+        await expect(inspector(page)).toBeVisible();
+        await expect(dock(page)).toBeInViewport({ ratio: 1 });
+        expect(overlaps((await inspector(page).boundingBox())!, (await dock(page).boundingBox())!)).toBe(false);
+        await inspector(page).getByRole('button', { name: 'Hide inspector' }).click();
+      }
+    }
+  }
+
+  // At 390px: the name is cut short and its tooltip holds it whole.
+  await docName.hover();
+  expect(await docName.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
+  await expect(page.locator('.tip')).toHaveText('Harbor.puml: click to rename');
+  // The menu's items run: the theme, Compare (whose end gives the keyboard back to More), Export.
+  await more.click();
+  await item('Theme').click();
+  await item('Dark').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await more.click();
+  await item('Compare versions').click();
+  await expect(page.getByRole('toolbar', { name: 'Timeline' }).getByRole('button', { name: /^Current/ })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('toolbar', { name: 'Timeline' })).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.click();
+  await item('Export…').click();
+  await expect(page.getByRole('dialog', { name: 'Export', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A narrow toolbar's More button tells of errors, and its item shows them in the source.
+  await page.evaluate(() => window.__umlaut.setText('@startuml\nclass A {\n@enduml\n'));
+  await expect(more).toHaveAccessibleName(/^More actions, \d+ errors?$/);
+  await expect(more).toHaveClass(/has-errors/);
+  await more.click();
+  await item(/^Show \d+ errors?$/).click();
+  await expect(toolbar.getByRole('tab', { name: 'Source' })).toHaveAttribute('aria-selected', 'true');
 });
 
 test('the inspector docks beside the canvas, hides to a rail, and floats over a canvas too narrow for it', async ({ page }) => {

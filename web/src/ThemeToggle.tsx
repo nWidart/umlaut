@@ -1,5 +1,6 @@
 import { AutoIcon, MoonIcon, SunIcon } from './icons';
 import { setThemeSetting, useTheme, type ThemeSetting } from './theme';
+import type { MenuItem } from './ui/Menu';
 import { Toggle, ToggleGroup } from './ui/ToggleGroup';
 import { Tip } from './ui/Tooltip';
 
@@ -24,3 +25,7 @@ export function ThemeToggle() {
     </ToggleGroup>
   );
 }
+
+/** The same choice as menu items (a compact toolbar's More menu). */
+export const themeMenu = (setting: ThemeSetting): MenuItem[] =>
+  OPTIONS.map(([value, label]) => ({ label, checked: setting === value, action: () => setThemeSetting(value) }));
