@@ -4,7 +4,7 @@
 // and drawn as any other (seqLayout.ts, SeqDrawing.tsx), with a mark per row and participant.
 import { participantLines, rowLine, sectionLine, type ChangeMark, type ChangeTarget } from './changes';
 import type { Participant, RowDiff, SeqEnd, SeqItem, SeqNote, SequenceDiff, SequenceModel } from './model';
-import type { SeqLayout } from './seqLayout';
+import { labelLines, type SeqLayout } from './seqLayout';
 
 /** A row's mark. A message whose label changed carries its old label first, `oldLines` lines,
  *  then its new one: the layout makes room for both. A group has one mark per section, the first
@@ -19,9 +19,6 @@ export interface SeqMarks {
   rows: Map<string, RowMark>;
   participants: Map<string, ChangeMark>;
 }
-
-/** The lines PlantUML breaks a label into (as seqLayout.ts reads it). */
-const lineCount = (text: string) => text.split(/\\n|\n/).length;
 
 /** `before` and `after` as one model, following `diff` (theirs). Rows and participants taken from
  *  the after side keep its ids; those only the before side has are renamed to the after side's
@@ -60,7 +57,7 @@ export function mergeSequence(before: SequenceModel, after: SequenceModel, diff:
       // A cleared label keeps an empty line for the message's number.
       const now = label.after ?? (item.number ? '' : null);
       item.label = now === null ? label.before : `${label.before}\n${now}`;
-      mark.oldLines = lineCount(label.before);
+      mark.oldLines = labelLines(label.before).length;
     }
     if (item.type === 'group' && r.sections) {
       const groupOf = (i: SeqItem | undefined) => (i?.type === 'group' ? i : undefined);

@@ -1133,6 +1133,8 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .seq-canvas {
   position: absolute; inset: 0; overflow: auto; scrollbar-width: none; overflow-anchor: none; user-select: none; cursor: grab;
   background-color: var(--bg-canvas); background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px); background-size: 24px 24px; background-attachment: local;
+  /* Its width decides how much the bar over a message shows (see .seq-bar). */
+  container: seq-canvas / inline-size;
 }
 .seq-canvas.panning, .seq-canvas.panning * { cursor: grabbing; }
 /* Room around the sheet, more than any window: the drawing pans freely, as on the class canvas. */
@@ -1260,6 +1262,10 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 :is(.seq-bar, .inspector label.check) kbd { font: 600 9.5px/1 var(--sans); color: var(--text-tertiary); border: 0; padding: 0; background: none; }
 .seq-bar button.active kbd { color: var(--accent-text); }
 .seq-bar .bar-sep { align-self: stretch; width: 1px; margin: 4px 2px; background: var(--border-subtle); }
+/* Narrower than the whole bar: its buttons keep their glyphs, their names and keys in tooltips. */
+@container seq-canvas (width < 720px) {
+  .seq-bar :is(.bar-name, kbd) { display: none; }
+}
 .arrow-glyph { flex: none; }
 @media (prefers-reduced-motion: no-preference) {
   .seq-row { transition: fill 0.1s; }

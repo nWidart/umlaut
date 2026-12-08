@@ -258,6 +258,9 @@ export const placed = (id: string, place?: Place): Step[] => (place ? [(t) => {
   return el ? core.setPositions(t, { [id]: place(elementSize(el)) }) : [];
 }] : []);
 
+/** `n` kept within `lo`..`hi`; `hi` where they cross. */
+export const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
+
 /** Margin a floating toolbar keeps from the sides of the canvas it floats in, in screen px. */
 export const CANVAS_MARGIN = 8;
 /** The start of a span `size` long at `start`, moved the least to stay `CANVAS_MARGIN` inside

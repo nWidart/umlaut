@@ -167,8 +167,36 @@ function fit(text: string, font: string, max: number): string {
   return `${cut}…`;
 }
 
+/** How wide a line of a message label grows before it wraps. */
+const WRAP = 240;
+
+/** The lines a message label is drawn in: broken where written (`\n`), then each line wrapped to
+ *  WRAP px at its spaces, and inside a word still too wide after a '/', ',' or '.'. Only the
+ *  drawing wraps: the text keeps its lines. */
+export function labelLines(label: string): string[] {
+  const font = SEQ_FONTS.text;
+  return textLines(label).flatMap((line) => {
+    if (textWidth(line, font) <= WRAP) return [line];
+    // Each piece with what joins it to the piece before: the space it was written with, or
+    // nothing inside a word.
+    const pieces = line.split(' ').flatMap((word, i) =>
+      (textWidth(word, font) > WRAP ? word.split(/(?<=[/,.])/) : [word]).map((text, j) => ({ text, join: i && !j ? ' ' : '' })));
+    const lines: string[] = [];
+    let now = '', width = 0;
+    for (const { text, join } of pieces) {
+      // Measured piece by piece: a line's width is near enough the sum of its pieces'.
+      const more = textWidth(join + text, font);
+      if (now && width + more > WRAP) {
+        lines.push(now);
+        [now, width] = [text, textWidth(text, font)];
+      } else [now, width] = [now + join + text, width + more];
+    }
+    return [...lines, now];
+  });
+}
+
 function messageLabel(m: Message) {
-  const lines = m.label ? textLines(m.label) : m.number ? [''] : [];
+  const lines = m.label ? labelLines(m.label) : m.number ? [''] : [];
   const number = m.number ? textWidth(m.number, SEQ_FONTS.number) + (lines[0] ? 5 : 0) : 0;
   // The number may go on any line (a comparison puts it on the new label, under the old one).
   const width = Math.max(0, ...lines.map((l) => textWidth(l, SEQ_FONTS.text))) + number;
@@ -347,6 +375,9 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
     + (ps.some((p) => p.stereotypes.length) ? HEAD.stereo : 0)
     + (Math.max(1, ...heads.map((h) => h.lines.length)) - 1) * LINE;
   const half = (i: number) => (i >= 1 && i <= n ? heads[i - 1].width / 2 : 0);
+  /** Each message's label, wrapped once for both passes below. */
+  const labels = new Map<Message, ReturnType<typeof messageLabel>>();
+  const labelOf = (m: Message) => labels.get(m) ?? labels.set(m, messageLabel(m)).get(m)!;
 
   // Each need: column `b` is at least `d` right of column `a`.
   const needs: [number, number, number][] = [];
@@ -390,7 +421,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
     for (const it of items) {
       if (it.type === 'message') {
         const a = at(it.from), b = at(it.to), lo = Math.min(a, b), hi = Math.max(a, b);
-        const w = messageLabel(it).width;
+        const w = labelOf(it).width;
         const loop = a === b ? selfReach(w) : 0;
         if (a === b) need(a, a + 1, loop + MSG_PAD);
         else if (!isShort(it.from) && !isShort(it.to)) need(lo, hi, w + 2 * MSG_PAD + BAR + (it.create ? half(b) : 0));
@@ -458,7 +489,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
       };
       let isNote = false;
       if (it.type === 'message') {
-        const label = messageLabel(it);
+        const label = labelOf(it);
         const a = at(it.from), b = at(it.to), self = a === b;
         const text = label.lines.length * LINE;
         let x1 = xs[a], x2 = xs[b];

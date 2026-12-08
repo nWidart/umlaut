@@ -1,6 +1,7 @@
 import { Tabs } from '@base-ui/react/tabs';
 import { useCallback, useEffect, useState, type Dispatch, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SetStateAction } from 'react';
 import { hintOf } from './actions';
+import { clamp } from './geometry';
 import { ChevronRightIcon } from './icons';
 import { Tip } from './ui/Tooltip';
 
@@ -81,8 +82,6 @@ export function useSourcePane(win: number) {
  *  source pane, if shown, at its narrowest. */
 export const canDock = (win: number, sourceShown: boolean) =>
   win - (sourceShown ? MIN + SPLITTER_W : 0) - INSPECTOR_MIN >= CANVAS_MIN;
-
-const clamp = (w: number, min: number, max: number) => Math.min(Math.max(w, min), max);
 
 /** The inspector's width as the user left it, remembered per browser (the width in effect:
  *  layout). */

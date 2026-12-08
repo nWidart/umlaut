@@ -35,9 +35,10 @@ export function MessageBar({ context }: { context: ActionContext }) {
   const button = (id: string, label: string, content?: ReactNode) => (
     <ActionButton key={id} action={actionById(id)} context={context} label={label} toolbar>{content}</ActionButton>
   );
-  /** A button with a glyph, a name and its key. */
+  /** A button with a glyph, a name and its key; on a narrow canvas the glyph alone, the name
+   *  and the key in its tooltip (styles.css). */
   const keyed = (id: string, label: string, glyph: ReactNode, name = label) =>
-    button(id, label, <>{glyph}{name}<kbd aria-hidden>{hintOf(actionById(id))}</kbd></>);
+    button(id, label, <>{glyph}{name && <span className="bar-name">{name}</span>}<kbd aria-hidden>{hintOf(actionById(id))}</kbd></>);
   const style = (id: string, label: string, glyph: { head: SeqHead; dashed: boolean }) => keyed(id, label, <ArrowGlyph {...glyph} />);
   return (
     <Toolbar.Root className="class-bar seq-bar" aria-label="Message actions">
