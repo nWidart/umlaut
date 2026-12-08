@@ -16,7 +16,7 @@ import {
   type ClassModel, type DiagramKind, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
   type Group, type GroupKind, type SeqItem, type SeqNote, type SequenceModel,
 } from './model';
-import { GROUP_KINDS, isBand, isTitle, rowsIn, takesElse, type BandType, type SlotAt } from './seqLayout';
+import { GROUP_KINDS, findItem, isBand, isTitle, pickedRange, rowsIn, takesElse, type BandType, type SlotAt } from './seqLayout';
 import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -214,6 +214,9 @@ export interface ActionContext {
   collateral: core.Collateral | null;
   /** The message selected on the sequence canvas (or right-clicked). */
   message: Message | null;
+  /** The message drafted on the sequence canvas with the keyboard, not written yet: the names of
+   *  its ends. The selection stays for when the draft is dropped. */
+  draft: { from: string; to: string } | null;
   /** The note selected on the sequence canvas (or right-clicked), alone: a row of its own, or one
    *  on a message (`on`). */
   seqNote: { note: SeqNote; on: Message | null } | null;
@@ -507,13 +510,22 @@ export function fixedEnds(c: ActionContext): string | null {
   return fixedArrow(c) ?? (m.from.id === m.to.id ? 'A message to itself has nothing to swap' : null);
 }
 
+/** Whether participant `id` has a bar open at the message `m`: one started above it that
+ *  nothing ends before it. */
+function activeAt(model: SequenceModel, m: Message, id: string): boolean {
+  const before = (key: string) => (findItem(model.items, key)?.range.start ?? Infinity) < m.range.start;
+  return model.activations.some((a) => a.participant === id && before(a.from) && (a.to === null || !before(a.to)));
+}
+
 /** Why the selected message cannot start a bar on its receiver (`to`) or end its sender's
- *  (`from`) here (what the core would refuse). */
+ *  (`from`) here (what the core would refuse, or warn about). */
 function fixedBar(c: ActionContext, end: 'from' | 'to'): string | null {
   const m = c.message;
   if (!m) return null;
   if (m.isReturn) return 'A `return` ends the bar of the message it answers on its own: edit it in the source';
-  if (!('id' in m[end])) return end === 'to' ? "A message to the diagram's edge activates nothing" : "A message from the diagram's edge deactivates nothing";
+  const at = m[end];
+  if (!('id' in at)) return end === 'to' ? "A message to the diagram's edge activates nothing" : "A message from the diagram's edge deactivates nothing";
+  if (end === 'from' && !m.deactivate && c.sequence && !activeAt(c.sequence, m, at.id)) return `\`${at.id}\` is not active here: it has no bar to end`;
   return end === 'to' && m.autoactivated !== null ? '`autoactivate on` activates the receiver of every message: change it in the source' : null;
 }
 
@@ -687,7 +699,8 @@ const rowActions: Action[] = [
   {
     id: 'row.showInSource', group: 'Row', label: 'Show in source',
     enabled: (c) => !!c.item,
-    run: (c) => c.app.showInSource(c.item!.range),
+    // An `else` selected: its own line, as a click on it selects.
+    run: (c) => c.app.showInSource(c.section ? pickedRange(c.item!, c.section) : c.item!.range),
   },
   {
     id: 'row.delete', group: 'Row', keys: ['Backspace', 'Delete'], danger: true,

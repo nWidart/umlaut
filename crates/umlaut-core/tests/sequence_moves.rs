@@ -186,6 +186,43 @@ fn rows_side_by_side_move_together_with_the_comments_between_them() {
 }
 
 #[test]
+fn a_row_moves_with_the_comments_right_above_it_and_goes_above_those_of_its_slot() {
+    let src = "\
+@startuml
+participant Web
+participant API
+participant Auth
+Web -> API : order
+' auth first
+' then the rest
+API -> Auth : check(token)
+' set apart
+
+Auth --> API : ok
+@enduml
+";
+    // Up: above the row before it, with its comments.
+    let text = one(src, "check(token)", &before(src, "order"));
+    assert_eq!(
+        text,
+        "@startuml\nparticipant Web\nparticipant API\nparticipant Auth\n' auth first\n' then the rest\nAPI -> Auth : check(token)\nWeb -> API : order\n' set apart\n\nAuth --> API : ok\n@enduml\n"
+    );
+    // Down: below the row after it, whose comments stay with it.
+    let back = one(&text, "order", &before(&text, "check(token)"));
+    assert_eq!(back, src);
+    // A blank line sets a comment apart: it stays.
+    let text = one(src, "ok", &before(src, "order"));
+    assert!(
+        text.contains("Auth\nAuth --> API : ok\nWeb -> API : order\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("check(token)\n' set apart\n\n@enduml"),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_move_into_its_own_gap_changes_nothing() {
     for slot in [before(SHOP, "order"), before(SHOP, "stock")] {
         assert_eq!(moved(SHOP, "order", "order", &slot).unwrap().edits, []);

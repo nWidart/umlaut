@@ -240,12 +240,13 @@ fn else_is_added_at_the_end_of_a_section_or_above_a_row_and_removed_into_the_sec
     );
     assert_eq!(&out[r.at as usize..][..10], "else later");
 
-    // Above a row of the last section: the rows from it on go into the new section.
+    // Above a row of the last section: the rows from it on, with the comment right above it, go
+    // into the new section.
     let five = nth(DOC, "message", 4);
     let r = add_else(DOC, &Slot::Before { before: five }, None).unwrap();
     let out = apply(DOC, &r.edits);
     assert!(
-        out.contains("  ' none\nelse\n  Bob -> Alice : five\nend\n"),
+        out.contains("else declined\nelse\n  ' none\n  Bob -> Alice : five\nend\n"),
         "{out}"
     );
     let Item::Group(g) = &items(&out)[3] else {
@@ -286,15 +287,20 @@ fn delete_else_cuts_its_lines_with_their_comments_and_declares_who_only_it_named
     assert!(delete_else(DOC, &alt, 0).is_err());
     assert!(delete_else(DOC, &alt, 2).is_err());
 
-    // A middle section, up to the next `else`; Carol, named only there, stays declared.
+    // A middle section, with the comment right above its `else`, up to the comment right above
+    // the next `else`; Carol, named only there, stays declared.
     let src = "\
 @startuml
 participant Alice
 alt one
   Alice -> Alice : a
+  ' kept: a blank line sets it apart
+
+  ' about two
 else two
   ' about b
   Alice -> Carol : b
+  ' about three
 else three
   Alice -> Alice : c
 end
@@ -303,10 +309,13 @@ end
     let alt = nth(src, "group", 0);
     let out = apply(src, &delete_else(src, &alt, 1).unwrap().edits);
     assert!(
-        out.contains("  Alice -> Alice : a\nelse three\n  Alice -> Alice : c\nend\n"),
+        out.contains("  Alice -> Alice : a\n  ' kept: a blank line sets it apart\n\n  ' about three\nelse three\n  Alice -> Alice : c\nend\n"),
         "{out}"
     );
-    assert!(!out.contains("about b"), "{out}");
+    assert!(
+        !out.contains("about b") && !out.contains("about two"),
+        "{out}"
+    );
     let ids: Vec<_> = sequence::analyze(&out)
         .participants
         .into_iter()

@@ -202,8 +202,11 @@ function onDrawn(r: SeqRow, x: number, y: number): boolean {
   const within = (a: number, b: number, by = 0) => x >= a - by && x <= b + by;
   switch (r.type) {
     case 'message': {
-      const right = Math.max(r.x1, r.x2) + (r.self ? SELF.width + 80 : 0);
-      return within(Math.min(r.x1, r.x2), right, 10) || r.notes.some((n) => within(n.rect.x, n.rect.x + n.rect.width));
+      // The arrow (a loop to self reaches its label) and the label as laid out.
+      const { x: at, width, anchor } = r.label;
+      const from = anchor === 'start' ? at : at - width / 2;
+      const left = Math.min(r.x1, r.x2, from), right = Math.max(r.x1, r.x2, from + width);
+      return within(left, right, 10) || r.notes.some((n) => within(n.rect.x, n.rect.x + n.rect.width));
     }
     case 'note': return within(r.box.rect.x, r.box.rect.x + r.box.rect.width);
     case 'group': return y <= r.y + GROUP.head && within(r.frame.x, r.frame.x + r.frame.width);
@@ -511,8 +514,11 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   /** The row whose drawing is at a point of the window, which a drag up or down moves. */
   const grabAt = (x: number, y: number) => {
     const p = toDrawing(x, y);
-    // The innermost: a frame's row comes before those of what it holds.
-    return layout.rows.findLast((r) => r.key !== DRAFT && onDrawn(r, p.x, p.y)) ?? null;
+    // The innermost: a frame's row comes before those of what it holds. A row selected (not an
+    // `else` of it) is taken anywhere on its band.
+    const drawn = layout.rows.findLast((r) => r.key !== DRAFT && onDrawn(r, p.x, p.y));
+    if (drawn || !range.length || pickedSection !== undefined) return drawn ?? null;
+    return layout.rows.findLast((r) => range.includes(r.key) && p.y >= r.y && p.y <= r.y + r.height) ?? null;
   };
 
   // A row is dragged up or down into another gap: with the rows selected with it, all they hold
@@ -573,8 +579,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   // What a press does, first match: in a field or the bar, its own; on a participant's head, it
   // drags the head along the strip; on a handle of the selected message, it drags that end; on a
   // lifeline's dot, it draws a message. On what a row draws (an arrow, a note, a frame's head
-  // line...), a drag up or down moves the row. Any other drag pans, and so does a sideways one
-  // from a row. Touch scrolls by itself.
+  // line...) or anywhere on the band of a row selected, a drag up or down moves the row. Any
+  // other drag pans, and so does a sideways one from a row. Touch scrolls by itself.
   const pan = useRef<{ x: number; y: number; left: number; top: number; row: SeqRow | null } | null>(null);
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     dragged.current = false;
