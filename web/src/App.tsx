@@ -7,7 +7,7 @@ import { MENUS, actionForKey, actionById, buildMenu, hintOf, isCopyable, labelOf
 import { CanvasDock, SequenceDock } from './CanvasDock';
 import { ClassBar } from './ClassBar';
 import { CommandPalette } from './CommandPalette';
-import { ContextMenu, type MenuState } from './ui/Menu';
+import { ContextMenu, MenuTrigger, SharedMenu, createMenuHandle, type MenuContent, type MenuState } from './ui/Menu';
 import { Tip } from './ui/Tooltip';
 import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
@@ -25,7 +25,7 @@ import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Place, type Rect, type Size, placed,
 } from './geometry';
-import { BackIcon, FocusIcon, KIND_LABELS, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import { BackIcon, FocusIcon, InspectorIcon, KIND_LABELS, MoreIcon, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
 import { renderPng, renderSvg, type Scene } from './exportImage';
 import { ExportDialog, useExportSettings, type SourceFormat } from './ExportDialog';
@@ -34,11 +34,11 @@ import { NAME_CHAR, displayName, type Version } from './library';
 import { LibraryPage } from './LibraryPage';
 import { elkLayout } from './layout';
 import type { ClassModel, DiagramKind, Element, ElementKind, GroupKind, Message, Package, ParticipantKind, Range, RelationKind, SeqItem, SequenceModel, Slot, StatementRef, TextEdit } from './model';
-import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, shortName, within } from './names';
+import { ELEMENT_KINDS, commonPackage, elementLabel, freshName, join, parentOf, plural, shortName, within } from './names';
 import { nodeTypes, segmentAt, type ElementNode, type PackageNode } from './nodes';
 import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
-import { ThemeToggle } from './ThemeToggle';
+import { ThemeToggle, themeMenu } from './ThemeToggle';
 import { SequenceCanvas, type DraftHandlers, type SeqTarget, type SequenceHandlers } from './SequenceCanvas';
 import { DRAFT, GROUP_KINDS, NEW_PARTICIPANT, answers, findItem, firstGap, hasLabel, holderOf, isBand, isTitle, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, noteAt, noteIn, pickedRange, rowsBetween, sameSlot, sectionAt, sectionTitle, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
 import { useTheme } from './theme';
@@ -63,6 +63,9 @@ const FIT = { padding: 0.08, maxZoom: 1 };
 const NAMING_WIDTH = 200;
 /** How far (screen px) past its package's frame a class is dragged before it targets the parent. */
 const LEAVE_DISTANCE = 80;
+/** Narrower than this (px), the toolbar's actions on the right (Versions, Compare, Export, the
+ *  theme) go into a More menu, so the document's name keeps room. */
+const FULL_TOOLBAR = 1180;
 
 /** The canvas is one tab stop (see `tabStop`): every other element, and every relation, has
  *  tabIndex -1 and is reached with the keys below, so Tab never walks the whole diagram. Screen
@@ -333,11 +336,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
    *  it ends; the version to pin at each request. The canvas and the source are read only
    *  meanwhile, the inspector hidden. */
   const [comparing, setComparing] = useState<{ text: string; pin?: string; request: number } | null>(null);
-  const compareButton = useRef<HTMLButtonElement>(null);
-  /** Leaves compare mode, the keyboard back on the Compare button. */
+  const compareReturn = useRef<HTMLButtonElement>(null);
+  /** Leaves compare mode, the keyboard back on the Compare button (the More button on a compact
+   *  toolbar). */
   const endCompare = () => {
     setComparing(null);
-    requestAnimationFrame(() => compareButton.current?.focus());
+    requestAnimationFrame(() => compareReturn.current?.focus());
   };
   const openings = useRef(0);
   /** Where a dragged class or package tab would move: the package frame under it, or (`out`) the
@@ -359,10 +363,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const win = useWindowWidth();
   const { stored: storedPane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane(win);
   const besideSource = !narrow && sourceShown;
+  const compact = win < FULL_TOOLBAR;
+  const [toolbarMore] = useState(createMenuHandle);
   const inspector = useInspector(win, besideSource);
   const showInspector = inspector.show;
   const { pane, paneMax, inspector: inspectorSize } = layout({ pane: storedPane, inspector: inspector.width }, win, inspector.mode, besideSource);
-  const { theme } = useTheme();
+  const { theme, setting: themeSetting } = useTheme();
   const [exportOptions, setExportOptions] = useExportSettings(theme);
   /** The Export dialog, while open, with the part of the diagram it offers and the text. */
   const [exportShown, setExportShown] = useState<{ part: ExportScope | null; text: string } | null>(null);
@@ -2428,12 +2434,33 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           : null;
   const context = contextFor.current();
   const focusAction = actionById('view.focus');
+  const problems = errors ? plural(errors, 'error') : plural(diagnostics.length, 'warning');
+  const toggleCompare = () => (comparing ? endCompare() : commands.compareVersions());
+  const openExport = () => actionById('export.open').run(contextFor.current());
+  /** The compact toolbar's "More" menu: what the full toolbar shows on its right, and on a narrow
+   *  window the search and the diagnostics too. */
+  const moreMenu: MenuContent = () => ({
+    items: [
+      ...(narrow
+        ? [
+          { label: 'Search all actions', hint: hintOf('palette.open'), disabled: !!comparing, action: commands.openPalette },
+          { label: diagnostics.length ? `Show ${problems}` : 'No problems', disabled: !diagnostics.length, action: showPane },
+          { separator: true } as const,
+        ]
+        : []),
+      { label: 'Versions…', action: () => commands.showVersions(true) },
+      { label: 'Compare versions', checked: !!comparing, action: toggleCompare },
+      { label: 'Export…', hint: hintOf('export.open'), disabled: !!comparing, action: openExport },
+      { separator: true },
+      { label: 'Theme', items: themeMenu(themeSetting) },
+    ],
+  });
 
   return (
     <div className={narrow ? 'app narrow' : 'app'}>
-      <header className="toolbar">
+      <header className={`toolbar${compact ? ' compact' : ''}`}>
         <Tip label="Back to the library">
-          <button className="back" onClick={() => host.showLibrary()}>
+          <button className="back with-icon" aria-label="Library" onClick={() => host.showLibrary()}>
             <BackIcon />
             <span className="label">Library</span>
           </button>
@@ -2450,7 +2477,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           </Tip>
         )}
         <Tip label="Show or hide the inspector" hint={hintOf('view.toggleInspector')}>
-          <button className={inspector.mode === 'rail' || comparing ? '' : 'on'} disabled={!!comparing} onClick={inspector.toggle}>
+          <button className={`with-icon${inspector.mode === 'rail' || comparing ? '' : ' on'}`} aria-label="Inspector" disabled={!!comparing} onClick={inspector.toggle}>
+            <InspectorIcon />
             <span className="label">Inspector</span>
           </button>
         </Tip>
@@ -2462,39 +2490,55 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           <button className="icon" onClick={commands.redo} disabled={!history.redo || !!comparing} aria-label="Redo"><RedoIcon /></button>
         </Tip>
         <span className="toolbar-sep" />
-        <Tip label="All actions">
-          <button className="search-btn" onClick={commands.openPalette} disabled={!!comparing}><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
-        </Tip>
+        {!narrow && (
+          <Tip label="All actions">
+            <button className="search-btn" onClick={commands.openPalette} disabled={!!comparing}><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
+          </Tip>
+        )}
         <span className="spacer" />
-        <Tip label="Release a version of the diagram, or go back to one">
-          <button className={versionsShown ? 'on' : ''} aria-haspopup="dialog" onClick={() => commands.showVersions(true)}>
-            Versions
-          </button>
-        </Tip>
-        <Tip label="Compare versions on the canvas, from a timeline">
-          <button
-            ref={compareButton}
-            className={comparing ? 'on' : ''}
-            aria-pressed={!!comparing}
-            onClick={() => (comparing ? endCompare() : commands.compareVersions())}
-          >
-            Compare
-          </button>
-        </Tip>
-        <Tip label="Copy or save the diagram" hint={hintOf('export.open')}>
-          <button aria-haspopup="dialog" disabled={!!comparing} onClick={() => actionById('export.open').run(contextFor.current())}>Export</button>
-        </Tip>
-        {diagnostics.length ? (
-          <Tip label="Show diagnostics">
-            <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane}>
-              {errors ? `${errors} error${errors === 1 ? '' : 's'}` : `${diagnostics.length} warning${diagnostics.length === 1 ? '' : 's'}`}
-            </button>
+        {compact ? (
+          <Tip label="More actions">
+            <MenuTrigger
+              ref={compareReturn}
+              handle={toolbarMore}
+              payload={moreMenu}
+              className={`icon more${narrow && errors ? ' has-errors' : ''}`}
+              aria-label={narrow && diagnostics.length ? `More actions, ${problems}` : 'More actions'}
+            >
+              <MoreIcon />
+            </MenuTrigger>
           </Tip>
         ) : (
-          <span className="muted">No problems</span>
+          <>
+            <Tip label="Release a version of the diagram, or go back to one">
+              <button className={versionsShown ? 'on' : ''} aria-haspopup="dialog" onClick={() => commands.showVersions(true)}>
+                Versions
+              </button>
+            </Tip>
+            <Tip label="Compare versions on the canvas, from a timeline">
+              <button
+                ref={compareReturn}
+                className={comparing ? 'on' : ''}
+                aria-pressed={!!comparing}
+                onClick={toggleCompare}
+              >
+                Compare
+              </button>
+            </Tip>
+            <Tip label="Copy or save the diagram" hint={hintOf('export.open')}>
+              <button aria-haspopup="dialog" disabled={!!comparing} onClick={openExport}>Export</button>
+            </Tip>
+          </>
         )}
-        <ThemeToggle />
+        {!narrow && diagnostics.length > 0 && (
+          <Tip label="Show diagnostics">
+            <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane}>{problems}</button>
+          </Tip>
+        )}
+        {!compact && !diagnostics.length && <span className="muted">No problems</span>}
+        {!compact && <ThemeToggle />}
       </header>
+      {compact && <SharedMenu handle={toolbarMore} align="end" />}
       {/* On a narrow window the source and the canvas are tabs, one shown at a time; both stay
           laid out, so the editor and the canvas keep their state and stay in sync. */}
       <div className={`split${narrow ? ` tabbed show-${view}` : ''}`}>
