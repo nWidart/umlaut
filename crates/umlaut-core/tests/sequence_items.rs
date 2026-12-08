@@ -98,18 +98,8 @@ fn add_writes_a_divider_or_a_delay_into_the_slot_with_the_blanks_beside_it() {
         section: 1,
     };
     let cases = [
-        (
-            &in_alt,
-            divider(Some(" Paid ")),
-            "  == Paid ==",
-            "  ' paid by card",
-        ),
-        (
-            &in_alt,
-            delay(Some("later")),
-            "  ...later...",
-            "  ' paid by card",
-        ),
+        (&in_alt, divider(Some(" Paid ")), "  == Paid ==", "alt paid"),
+        (&in_alt, delay(Some("later")), "  ...later...", "alt paid"),
         (&end_of_else, divider(None), "  == ==", "  ===="),
         (
             &Slot::End { end: true },
@@ -134,12 +124,15 @@ fn add_writes_a_divider_or_a_delay_into_the_slot_with_the_blanks_beside_it() {
         );
         assert!(text[add.at as usize..].starts_with(line.trim()), "{spec:?}");
     }
-    // The comment above the statement it goes before stays with that statement.
+    // The comment right above the statement it goes before stays with that statement.
     let first = Slot::Before {
         before: nth(DOC, "message", 0),
     };
     let text = apply(DOC, &add_item(DOC, &first, &delay(None)).unwrap().edits);
-    assert!(text.contains("' the start\n...\nAlice -> Bob : order\n"));
+    assert!(
+        text.contains("\n...\n' the start\nAlice -> Bob : order\n"),
+        "{text}"
+    );
 
     // A body of declarations only: set apart from them by a blank line.
     let src = "@startuml\nactor Alice\n@enduml\n";
@@ -287,7 +280,7 @@ fn delete_takes_the_statement_with_what_depends_on_it_and_nothing_else() {
 }
 
 #[test]
-fn delete_blocks_takes_the_rows_side_by_side_and_keeps_comments_between_them() {
+fn delete_blocks_takes_the_rows_with_the_comments_right_above_them_and_keeps_those_set_apart() {
     // From the divider to the delay under the group, either first: the group and all it holds.
     let (first, last) = (nth(DOC, "divider", 0), nth(DOC, "delay", 1));
     for (a, b) in [(&first, &last), (&last, &first)] {
@@ -297,18 +290,21 @@ fn delete_blocks_takes_the_rows_side_by_side_and_keeps_comments_between_them() {
             "@startuml\nparticipant Alice\nparticipant Bob\n\n' the start\nAlice -> Bob : order\nBob -> Alice : bye\n@enduml\n"
         );
     }
-    // Rows of one section, inside a group.
+    // Rows of one section, inside a group, with the comment right above the first.
     let (ok, later) = (nth(DOC, "message", 1), nth(DOC, "delay", 0));
     let text = apply(DOC, &delete_blocks(DOC, &ok, &later).unwrap());
-    assert!(
-        text.contains("alt paid\n  ' paid by card\nelse\n"),
-        "{text}"
-    );
-    // Comments and blank lines between the rows stay.
-    let src = "A -> B : one\n' keep me\n\nB -> A : two\nA -> B : three\n";
+    assert!(text.contains("alt paid\nelse\n"), "{text}");
+    // A blank line sets a comment apart: it stays, with the blank lines; the comments right above
+    // a row go with it.
+    let src = "A -> B : one\n' keep me\n\n' about two\n' and more\nB -> A : two\n' about three\nA -> B : three\n";
     let (one, two) = (nth(src, "message", 0), nth(src, "message", 1));
     let text = apply(src, &delete_blocks(src, &one, &two).unwrap());
-    assert_eq!(text, "' keep me\n\nA -> B : three\n");
+    assert_eq!(text, "' keep me\n\n' about three\nA -> B : three\n");
+    let text = apply(src, &delete_item(src, &two).unwrap());
+    assert_eq!(
+        text,
+        "A -> B : one\n' keep me\n\n' about three\nA -> B : three\n"
+    );
     // Rows of different sections are refused.
     assert_eq!(
         refusal(delete_blocks(DOC, &later, &nth(DOC, "divider", 1))),

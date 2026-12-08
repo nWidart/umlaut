@@ -13,7 +13,7 @@ use std::ops::Range as Span;
 use serde::Serialize;
 
 use super::edit::{end, err, keeps, listed, message_entry, read, same, shape, start, written};
-use super::items::{Slot, aligned, block_end, blocks, entries, holder, own_lines, place};
+use super::items::{Slot, aligned, block_end, blocks, entries, holder, own_commented_lines, place};
 use super::messages::{head_text, message};
 use super::model::{End, Item, Message, Participant, SeqHead, StatementRef};
 use crate::edit::{Cause, EditError, TextEdit};
@@ -139,8 +139,8 @@ fn edits(
 }
 
 /// Moves the blocks from `first` to `last` (one block when they are the same; any blocks side by
-/// side in one section of the body) into `slot`: their lines are taken out and written there,
-/// indented as the statements there are. A `/ note` goes with the note it is beside. Participants
+/// side in one section of the body) into `slot`: their lines, with the comments right above them
+/// (see `commented`), are taken out and written there, indented as the statements there are. A `/ note` goes with the note it is beside. Participants
 /// keep their places: those the move would reorder are declared.
 pub fn move_blocks(
     src: &str,
@@ -164,7 +164,7 @@ pub fn move_blocks(
         start: head.range().start,
         end: tail.range().end,
     };
-    let Some(range) = own_lines(src, lines) else {
+    let Some(range) = own_commented_lines(&ctx, lines) else {
         return err("the rows share a line with another statement: move them in the source");
     };
 

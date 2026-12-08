@@ -11,7 +11,7 @@ use super::edit::{
 };
 use super::items::{
     ItemEdit, Slot, aligned, block_end, blocks, checked, entries, entry_at, filled_lines,
-    group_unit, index, item_edit, one_line, own_lines, place, unit,
+    group_unit, index, item_edit, one_line, own_commented_lines, own_lines, place, unit,
 };
 use super::model::{Group, GroupKind, Item, Section, StatementRef};
 use crate::edit::{EditError, TextEdit};
@@ -315,17 +315,19 @@ pub fn remove_else(src: &str, r: &StatementRef, section: usize) -> Result<ItemEd
     item_edit(&ctx, removal_edits(vec![line]), &expect, entry)
 }
 
-/// Deletes section `section` (from 1) of the group `r`: its `else` line and every line up to the
-/// next `else` or the `end`, comments and blank lines too. A participant only it named is
-/// declared. Returns where the group starts.
+/// Deletes section `section` (from 1) of the group `r`: its `else` line with the comments right
+/// above it, and every line up to the next `else` (and the comments right above that) or the
+/// `end`, comments and blank lines too. A participant only it named is declared. Returns where
+/// the group starts.
 pub fn delete_else(src: &str, r: &StatementRef, section: usize) -> Result<ItemEdit, EditError> {
     let ctx = read(src)?;
     let (g, s) = else_of(&ctx, r, section)?;
+    // The comments right above the `end` are the section's.
     let next = match g.sections.get(section + 1) {
-        Some(n) => n.head_range,
-        None => end_line(&ctx, r, g)?,
+        Some(n) => own_commented_lines(&ctx, n.head_range),
+        None => own_lines(src, end_line(&ctx, r, g)?),
     };
-    let (Some(head), Some(next)) = (own_lines(src, s.head_range), own_lines(src, next)) else {
+    let (Some(head), Some(next)) = (own_commented_lines(&ctx, s.head_range), next) else {
         return err("the `else` shares a line with another statement: delete it in the source");
     };
     let cut = Range {

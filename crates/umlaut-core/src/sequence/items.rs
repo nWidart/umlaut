@@ -24,7 +24,7 @@ use super::model::{
 use super::notes::{self, NoteSpec};
 use crate::edit::{Cause, EditError, TextEdit, line_start, next_line};
 use crate::model::{Range, tokens};
-use crate::parser::line_end;
+use crate::parser::{line_end, skip_ws};
 use crate::refactor::{removal_edits, whole_lines};
 use crate::syntax::SyntaxKind::*;
 
@@ -273,6 +273,36 @@ pub(super) fn own_lines(src: &str, r: Range) -> Option<Range> {
     alone.then(|| whole_lines(src, r))
 }
 
+/// Where the `'` comment lines right above the line of `at` start, with no blank line between:
+/// they go with the statement there. The start of that line when there are none.
+pub(super) fn commented(ctx: &Ctx, at: usize) -> usize {
+    let src = ctx.src;
+    let mut from = line_start(src, at);
+    while from > 0 {
+        let above = line_start(src, from - 1);
+        let first = skip_ws(src, above, from);
+        let token = (first < from).then(|| ctx.root.token_at_offset((first as u32).into()));
+        if !token
+            .and_then(|t| t.right_biased())
+            .is_some_and(|t| t.kind() == COMMENT)
+        {
+            break;
+        }
+        from = above;
+    }
+    from
+}
+
+/// The whole lines of `r` with the comments right above them (see `commented`); None when
+/// another statement shares one.
+pub(super) fn own_commented_lines(ctx: &Ctx, r: Range) -> Option<Range> {
+    let lines = own_lines(ctx.src, r)?;
+    Some(Range {
+        start: commented(ctx, lines.start as usize) as u32,
+        ..lines
+    })
+}
+
 /// Whether `item` is a `/ note`, beside the note above it.
 pub(super) fn aligned(item: Option<&Item>) -> bool {
     matches!(item, Some(Item::Note(n)) if n.aligned)
@@ -324,9 +354,14 @@ pub(super) fn place(ctx: &Ctx, outline: &[Entry], slot: &Slot) -> Result<Place, 
             if aligned(Some(item)) {
                 return err("nothing goes between a note and the `/ note` beside it");
             }
+            // Above the comments that go with it.
             let from = item.range().start;
-            let line = line_start(src, from as usize);
-            (line, ctx.indent(line).to_string(), entry(from, false)?)
+            let line = commented(ctx, from as usize);
+            (
+                line,
+                ctx.indent(from as usize).to_string(),
+                entry(from, false)?,
+            )
         }
         Slot::EndOf { end_of, section } => {
             let Item::Group(g) = statement(&ctx.model, end_of)? else {
@@ -481,8 +516,8 @@ pub fn delete_item(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditErr
 }
 
 /// Deletes the blocks from `first` to `last` (either first), side by side in one section, as
-/// `delete_item` deletes one; the comments and blank lines between them stay. The same note on a
-/// message, alone.
+/// `delete_item` deletes one, each with the comments right above it (see `commented`); blank
+/// lines and the comments a blank line sets apart stay. The same note on a message, alone.
 pub fn delete_blocks(
     src: &str,
     first: &StatementRef,
@@ -504,8 +539,10 @@ pub fn delete_blocks(
     let j = block_end(list, j);
     let mut expect = shape(&ctx.model, &same, None);
     expect.drain(entries(&expect, &list[i], &list[j]));
-    // Each block's own lines: comments and blank lines between them stay.
-    let lines = list[i..=j].iter().map(|it| whole_lines(src, it.range()));
+    // Each block's own lines, with the comments right above it.
+    let lines = list[i..=j].iter().map(|it| {
+        own_commented_lines(&ctx, it.range()).unwrap_or_else(|| whole_lines(src, it.range()))
+    });
     let edits = removal_edits(lines.collect());
     Ok(checked(&ctx, edits, &expect)?.0)
 }
