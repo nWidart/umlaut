@@ -180,6 +180,7 @@ test('members: Enter writes a line, Backspace on an empty line removes it, Alt+a
   await expect(rows.first()).toBeFocused();
   await ins.getByRole('combobox', { name: 'Visibility of member 1: private' }).click();
   await page.getByRole('option', { name: 'protected' }).click();
+  await expect(ins.getByRole('combobox', { name: 'Visibility of member 1: protected' })).toHaveText('#');
   await expectSource(page, 'class TerminalBerthService {\n                #cache: Map\n                +getBerthWithCrates(berthNumber): Future<Berth>\n            }');
   await rows.nth(1).fill('');
   await page.keyboard.press('Backspace');
