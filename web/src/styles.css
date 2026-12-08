@@ -196,7 +196,7 @@ button { font: inherit; cursor: pointer; }
 .toolbar > button.on { background: var(--accent-soft); border-color: var(--accent-soft-strong); color: var(--accent-text); }
 .toolbar-sep { width: 1px; height: 18px; background: var(--border-subtle); }
 .spacer { flex: 1; }
-.diag-count { color: var(--text-secondary); }
+.diag-count { flex: none; white-space: nowrap; color: var(--text-secondary); }
 :is(.diag-count, .more).has-errors { color: var(--danger-text); border-color: var(--danger-border) !important; background: var(--danger-soft) !important; }
 body.resizing { cursor: col-resize; user-select: none; }
 body.resizing * { pointer-events: none; }
@@ -241,7 +241,7 @@ body.resizing * { pointer-events: none; }
 .split.tabbed > .source-pane, .split.tabbed > .canvas { right: 36px; }
 /* !important: xyflow sets `visibility: visible` on each node. */
 .split.tabbed.show-canvas > .source-pane, .split.tabbed.show-source > .canvas,
-.split.tabbed.show-source > .canvas * { visibility: hidden !important; }
+.split.tabbed.show-source > .canvas *, .split.tabbed.show-source > .inspector.floating { visibility: hidden !important; }
 /* A compact toolbar (App.tsx: FULL_TOOLBAR) shows the search's shortcut, its label only to screen
    readers (as .visually-hidden); below 900px the back button sheds its label too. A narrow one sheds every label and the save state:
    the buttons keep their icons and tooltips, the document's name what room is left. */
@@ -508,10 +508,10 @@ button.uml-kind:focus-visible { outline: 2px solid var(--accent); outline-offset
   flex: none; position: relative; display: flex; flex-direction: column; min-height: 0; font-size: 13px; color: var(--text-primary);
   background: var(--bg-chrome);
 }
-/* Floating, it ends above the canvas dock (40px high, 14px off the bottom: .canvas-chrome), which
-   stays in view and usable under it. */
+/* Floating, it ends above the controls at the canvas' bottom (`--chrome-h` high, App.tsx), which
+   stay in view and usable under it. */
 .inspector.floating {
-  position: absolute; top: 0; bottom: 64px; z-index: 30; box-shadow: var(--shadow-pop);
+  position: absolute; top: 0; bottom: calc(var(--chrome-h, 54px) + 10px); z-index: 30; box-shadow: var(--shadow-pop);
   border-bottom: 1px solid var(--border-subtle); border-bottom-left-radius: 12px; overflow: hidden;
 }
 /* Its splitter is its left edge, the hairline drawn over its first pixel. */
@@ -1025,11 +1025,15 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
   position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100cqw - 24px);
 }
 .canvas-above .hint-pill { margin-bottom: 8px; }
+/* One line: the parts of the hint (App.tsx) that do not fit wrap onto lines it hides, from the
+   last; the first, alone too wide, is cut short. */
 .hint-pill {
-  font-size: 12px; color: var(--text-secondary); background: var(--surface-elevated); white-space: nowrap;
-  border: 1px solid var(--border-node); border-radius: 999px; padding: 4px 12px; box-shadow: var(--shadow-node);
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  font-size: 12px; line-height: 24px; color: var(--text-secondary); background: var(--surface-elevated);
+  border: 1px solid var(--border-node); border-radius: 999px; padding: 0 12px; box-shadow: var(--shadow-node);
+  display: flex; flex-wrap: wrap; justify-content: center; height: 26px; max-width: 100%; overflow: hidden;
 }
+.hint-pill > span { white-space: pre; }
+.hint-pill > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .canvas-dock, .viewport-pill {
   display: flex; align-items: center; gap: 2px; padding: 4px; pointer-events: auto;
@@ -1236,6 +1240,7 @@ path.seq-new { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-line
   font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--surface-elevated);
   border: 1px solid var(--accent); border-radius: 999px; padding: 1px 8px; box-shadow: var(--shadow-node);
 }
+.seq-scope.above { transform: translate(-50%, calc(-100% - 10px)); }
 /* The selected message: a handle at each end, its bar, the field its label is typed in. */
 .seq-handle { fill: var(--surface-node); stroke: var(--accent); stroke-width: 1.75; cursor: grab; }
 .seq-handle:hover { fill: var(--accent); }
@@ -1259,13 +1264,14 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 .seq-band.divider .uml-name-input { border-radius: 999px; font-size: 11.5px; font-weight: 600; }
 .seq-band.delay .uml-name-input { font-style: italic; color: var(--text-secondary); }
 /* A group's label field: left-aligned like the label it covers; on its head line, the kinds to
-   pick from float above it. */
+   pick from float beside it, or above or under it (SequenceCanvas.tsx: Field). */
 .seq-group-field .uml-name-input { text-align: left; font-size: 11.5px; }
 .seq-kinds {
   position: absolute; bottom: calc(100% + 6px); left: -4px; display: flex; gap: 2px; padding: 3px;
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop);
 }
 .seq-kinds[data-below] { bottom: auto; top: calc(100% + 6px); }
+.seq-kinds[data-beside] { bottom: auto; top: 50%; left: calc(100% + 6px); transform: translateY(-50%); padding: 1px; }
 .seq-kinds button {
   height: 22px; padding: 0 7px; border: 0; border-radius: 5px; background: none; cursor: pointer;
   font: 600 11px/1 var(--sans); color: var(--text-secondary);

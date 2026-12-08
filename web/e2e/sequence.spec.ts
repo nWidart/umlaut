@@ -34,6 +34,11 @@ const view = (page: Page) => page.evaluate(() => {
   const c = rect('.seq-canvas'), b = rect('.seq-body');
   return { x: b.left - c.left, y: b.top - c.top, width: b.width, height: b.height, strip: rect('.seq-header').top - c.top, fits: b.left >= c.left && b.right <= c.right };
 });
+/** Pans the canvas until `edge` of `target` is `by` px past the same edge of the canvas. */
+const panTo = (target: Locator, edge: 'left' | 'right' | 'bottom', by: number) => target.evaluate((t, [edge, by]) => {
+  const el = t.closest('.seq-canvas')!, d = t.getBoundingClientRect()[edge] - el.getBoundingClientRect()[edge] + by;
+  el.scrollBy(edge === 'bottom' ? 0 : d, edge === 'bottom' ? d : 0);
+}, [edge, by] as const);
 const head = (page: Page, id: string) => page.locator(`[data-participant="${id}"]`);
 /** The zoom pill's level, which resets the zoom to 100%. */
 const zoomLevel = (page: Page) => page.getByRole('button', { name: /^Zoom \d+%/ });
@@ -178,7 +183,7 @@ test('a sequence diagram is drawn on its own canvas: its title over the particip
   await page.keyboard.press('Escape');
 });
 
-test('the sequence canvas opens at 80% at least, its left edge in view; it pans with the wheel and with a drag, which keeps the selection, and never past the drawing; it zooms about the pointer with Ctrl and the wheel and with a pinch, and from the pill, about the drawing; the pill and the Fit view action fit it, and so does a resize or the inspector, keeping the selection deep down in view, until the view is zoomed or panned, by a scroll of its own too; the strip stays at the top, the pill is clear of it and of the dock and the hint inside the canvas at any width', async ({ page }) => {
+test('the sequence canvas opens at 80% at least, its left edge in view; it pans with the wheel and with a drag, which keeps the selection, and never past the drawing; it zooms about the pointer with Ctrl and the wheel and with a pinch, and from the pill, about the drawing; the pill and the Fit view action fit it, and so does a resize or the inspector, keeping the selection deep down in view, until the view is zoomed or panned, by a scroll of its own too; a shorter window keeps it in view too; the strip stays at the top, the pill is clear of it and of the dock and the hint inside the canvas at any width, cut between its parts only, whole at 1440px beside the source and the inspector', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   await openSequence(page);
   const box = (await canvas(page).boundingBox())!;
@@ -210,6 +215,12 @@ test('the sequence canvas opens at 80% at least, its left edge in view; it pans 
     await framesDrawn(page);
     await expect(delivered).toBeInViewport();
   }
+  // Shorter only, the window keeps it in view, from the bottom of the view.
+  await panTo(delivered, 'bottom', 80);
+  await page.setViewportSize({ width: 1440, height: 400 });
+  await framesDrawn(page);
+  const [row, shorter] = [(await delivered.boundingBox())!, (await canvas(page).boundingBox())!];
+  expect(row.y >= shorter.y && row.y + row.height <= shorter.y + shorter.height).toBe(true);
   // A scroll of the canvas' own (a touch, its scrollbar) is a pan: a resize then leaves the view.
   await canvas(page).evaluate((el) => el.scrollBy(0, -40));
   const scrolled = await scroll();
@@ -320,11 +331,17 @@ test('the sequence canvas opens at 80% at least, its left edge in view; it pans 
         const inside = (r: { x: number; width: number }) => r.x >= box.x && r.x + r.width <= box.x + box.width;
         return !overlaps(a, b) && inside(b) && (rows === 2 || inside((await h.boundingBox())!));
       }, `the pill and the dock apart, inside the canvas with the hint, at ${width}px`).toBe(true);
+      // The hint is never cut sideways (its parts that do not fit are left out); at 1440px beside
+      // the source and the inspector, it shows whole.
+      if (rows === 1) {
+        const [wide, tall] = await h.evaluate((e) => [e.scrollWidth > e.clientWidth, e.scrollHeight > e.clientHeight]);
+        expect([wide, width >= 1440 && tall]).toEqual([false, false]);
+      }
     }
   }
 });
 
-test('the selection goes both ways between the sequence canvas and the source, an `else` band or line selecting its section alone, its part of the frame tinted (all of it for the whole frame), follows edits and clears with Escape, and scrolls into view: sideways the box it draws or a wide arrow\'s label, up and down its own band, clear of the controls at the bottom', async ({ page }) => {
+test('the selection goes both ways between the sequence canvas and the source, an `else` band or line selecting its section alone, its part of the frame tinted (all of it for the whole frame), follows edits and clears with Escape, and scrolls into view: sideways the box it draws, a wide arrow\'s label or a wide frame\'s tab and condition, left of a floating inspector as it opens, up and down its own band or a note\'s box, clear of the controls at the bottom', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
 
@@ -439,7 +456,7 @@ test('the selection goes both ways between the sequence canvas and the source, a
   await page.setViewportSize({ width: 900, height: 600 });
   const inView = async (target: Locator) => {
     const [t, c] = [(await target.boundingBox())!, (await canvas(page).boundingBox())!];
-    return t.x >= c.x && t.x + t.width <= c.x + c.width;
+    return t.x >= c.x && t.x + t.width <= c.x + c.width && t.y >= c.y && t.y + t.height <= c.y + c.height;
   };
   const toLeft = () => canvas(page).evaluate((el) => el.scrollBy(-10000, 0));
   await toLeft();
@@ -460,18 +477,26 @@ test('the selection goes both ways between the sequence canvas and the source, a
   await expect.poll(() => inView(courier)).toBe(true);
   await page.keyboard.press('Escape');
 
-  // So does the box of what is selected: a note (on a message or not), a frame, a ref, the label
-  // of a message to self; of an arrow wider than the view, its label.
+  // So does the box of what is selected: a note (on a message or not, up and down too), a frame (of
+  // one wider than the view, its tab and the condition selected), a ref, the label of a message to
+  // self; of an arrow wider than the view, its label.
   const end = (await source(page)).lastIndexOf('@enduml');
-  await page.evaluate((at) => window.__umlaut.edit(at, at, 'Courier -> Courier : recheck the parcel label\nCustomer -> Courier : track the parcel\n'), end);
+  await page.evaluate((at) => window.__umlaut.edit(at, at, 'Courier -> Courier : recheck the parcel label\nnote left: Checked twice\nCustomer -> Courier : track the parcel\n'), end);
   const drawn = (kind: string, text: string) => page.locator(`[data-${kind}]`, { hasText: text }).first();
   const toRight = () => canvas(page).evaluate((el) => el.scrollBy(10000, 0));
+  const toTop = () => canvas(page).evaluate((el) => el.scrollBy(0, -10000));
+  /** Pans the frame of the `alt` wider than the view left, its tab out of view. */
+  const pastTab = () => panTo(page.locator('[data-group]').first(), 'left', 120);
+  const condition = (text: string) => page.locator('.seq-body text', { hasText: `[${text}]` });
   for (const [away, target, line] of [
     [toRight, drawn('note', 'Validates the cart'), 'note right: Validates the cart first'],
+    [toTop, drawn('note', 'Checked twice'), 'note left: Checked twice'],
+    [pastTab, condition('payment declined'), 'else payment declined'],
+    [pastTab, condition('payment accepted'), 'alt payment accepted'],
     [toRight, drawn('note', 'The customer can track'), 'note over Customer, Shop'],
     [toLeft, page.locator('[data-group]').nth(1), 'loop for each parcel'],
     [toLeft, drawn('ref', 'Hand over parcels'), 'ref over Workers, Courier'],
-    [toLeft, drawn('message', 'recheck').locator('text'), 'Courier -> Courier : recheck'],
+    [toLeft, drawn('message', 'recheck').locator(':scope > text'), 'Courier -> Courier : recheck'],
     [() => courier.click(), drawn('message', 'track the parcel').locator('text'), 'Customer -> Courier : track'],
   ] as const) {
     await away();
@@ -479,6 +504,25 @@ test('the selection goes both ways between the sequence canvas and the source, a
     await sourceLine(page, line);
     await expect.poll(() => inView(target)).toBe(true);
   }
+  // Left of the floating inspector, which brings it out from under the inspector as it opens: a
+  // message's label; on a phone, where the inspector leaves a strip of the canvas, a note's start.
+  await sourceLine(page, 'Checkout -> Orders ++ : save(order)');
+  const label = drawn('message', 'save(order)').locator('text');
+  await panTo(label, 'right', 40);
+  await page.keyboard.press('ControlOrMeta+i');
+  const floating = async (target: Locator, whole: boolean) => {
+    const [t, i] = [(await target.boundingBox())!, (await inspector(page).boundingBox())!];
+    return (whole ? t.x + t.width : t.x) <= i.x;
+  };
+  await expect.poll(() => floating(label, true)).toBe(true);
+  await page.keyboard.press('ControlOrMeta+i');
+  await sourceLine(page, 'note right: Validates the cart first');
+  await page.setViewportSize({ width: 390, height: 800 });
+  const note = drawn('note', 'Validates the cart');
+  await panTo(note, 'left', -150);
+  await page.getByRole('button', { name: 'Show inspector' }).click();
+  await expect.poll(() => floating(note, false)).toBe(true);
+  await inspector(page).getByRole('button', { name: 'Hide inspector' }).click();
 
   // Up and down, it stays clear of the controls over the canvas' bottom: an `else` by its own band
   // (not its frame's head line, in view already), the last row on a phone, the reply ⌘Enter drafts.
@@ -506,10 +550,7 @@ test('the selection goes both ways between the sequence canvas and the source, a
   const above = await rowOf(page, 'Delivered');
   await above.click();
   // Scrolled to the canvas' bottom: the rows drafted below it are out of view.
-  await above.evaluate((row) => {
-    const el = row.closest('.seq-canvas')!;
-    el.scrollBy(0, row.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom + 4);
-  });
+  await panTo(above, 'bottom', 4);
   await page.keyboard.press('m');
   await page.keyboard.type('ask');
   await page.keyboard.press('ControlOrMeta+Enter');
@@ -1139,7 +1180,7 @@ const MOVES = '@startuml\nparticipant Alice\nparticipant Bob\nparticipant Carol\
 /** The middle of the label of the message labelled `label`: on what its row draws. */
 const labelOf = (page: Page, label: string) => center(page.locator('[data-message] > text', { hasText: label }));
 
-test('a row dragged up or down by what it draws (all of a label to self) or anywhere on its band once selected lifts, while a drag off an unselected one pans, shows the gap it drops into with a badge naming the frame, and moves there with what depends on it; keys select rows above and below, Shift-click a range, and Alt with an arrow moves them a gap at a time into and out of frames; each move is one undo step and keeps the rows selected; a right-click on the rows selected keeps them, their menu and the inspector offer to wrap or delete them, and Backspace deletes them as one undo step', async ({ page }) => {
+test('a row dragged up or down by what it draws (all of a label to self) or anywhere on its band once selected lifts, while a drag off an unselected one pans, shows the gap it drops into with a badge naming the frame (above the gap over a frame\'s head), and moves there with what depends on it; keys select rows above and below, Shift-click a range, and Alt with an arrow moves them a gap at a time into and out of frames; each move is one undo step and keeps the rows selected; a right-click on the rows selected keeps them, their menu and the inspector offer to wrap or delete them, and Backspace deletes them as one undo step', async ({ page }) => {
   await openSequence(page, MOVES);
   const scope = page.locator('.seq-scope');
 
@@ -1176,6 +1217,17 @@ test('a row dragged up or down by what it draws (all of a label to self) or anyw
   await undo(page);
   await undo(page);
   expect(await source(page)).toBe(MOVES);
+  // Over the gap right above a frame, the badge is above the line, clear of the frame's tab and
+  // of the label dragged under the line.
+  const tab = (await page.locator('.seq-body text', { hasText: /^alt$/ }).boundingBox())!;
+  await page.mouse.move(done.x, done.y);
+  await page.mouse.down();
+  await page.mouse.move(done.x, tab.y - 2, { steps: 10 });
+  await expect(scope).toHaveText('Top level');
+  const [badge, dragged] = [(await scope.boundingBox())!, (await page.locator('.seq-lifted text', { hasText: 'done' }).boundingBox())!];
+  expect([overlaps(badge, tab), overlaps(badge, dragged)]).toEqual([false, false]);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
 
   // Off what a row draws, a drag pans; on the band of a row selected, it lifts that row.
   const sorry = (await (await rowOf(page, 'sorry')).boundingBox())!;
@@ -1707,7 +1759,7 @@ test('N and the dock\'s Note write a note right of the selected message or over 
   expect(await source(page)).toBe(MOVES);
 });
 
-test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is picked (a click, ↑/↓, or the first word typed in any case, as the hint says; under its field where the strip leaves no room above) and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one is named in its menu, shown alone in the source and deleted alone with its rows, has its label edited by Enter and the message M drafts last in it, also once relabelled or picked in the source; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
+test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is picked (a click, ↑/↓, or the first word typed in any case, as the hint says; beside its field, clear of the rows around it, else under it where the strip leaves no room above) and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one is named in its menu, shown alone in the source and deleted alone with its rows, has its label edited by Enter and the message M drafts last in it, its field under the `else` line, also once relabelled or picked in the source; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
   await openSequence(page, MOVES);
   const field = (name: string) => page.getByRole('textbox', { name });
   const groupHead = (n: number) => page.locator('.seq-row[data-type="group"]:not([data-section])').nth(n);
@@ -1744,6 +1796,14 @@ test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is pi
   await expect(groupHead(0)).toHaveAttribute('aria-selected', 'true');
   await undo(page);
   expect(await source(page)).toBe(MOVES);
+  // Beside its field, the kinds cover neither the frame above nor the row wrapped.
+  await (await rowOf(page, 'done')).click();
+  await page.keyboard.press('g');
+  const k = (await kinds.boundingBox())!;
+  for (const row of [page.locator('[data-group]').first(), page.locator('[data-message]', { hasText: 'done' })]) expect(overlaps(k, (await row.boundingBox())!)).toBe(false);
+  await page.keyboard.press('Escape');
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
 
   // The dock's Wrap: a first word that is a kind is the kind.
   await (await rowOf(page, 'hello')).click();
@@ -1755,12 +1815,16 @@ test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is pi
   expect(await source(page)).toBe(MOVES);
 
   // One row, left without a label; its menu changes the kind, a double-click on its tab the label.
-  // The first row's frame has its kinds under its field, clear of the participants' strip.
+  // The first row's frame has its field and its kinds clear of the participants' strip.
   await (await rowOf(page, 'hello')).click();
   await page.keyboard.press('g');
   const strip = (await page.locator('.seq-header').boundingBox())!, labelBox = (await field('Group label').boundingBox())!;
-  expect((await kinds.boundingBox())!.y).toBeGreaterThan(labelBox.y);
+  expect((await kinds.boundingBox())!.y).toBeGreaterThanOrEqual(strip.y + strip.height);
   expect(labelBox.y).toBeGreaterThanOrEqual(strip.y + strip.height);
+  // On a canvas with no room beside it, under it.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect.poll(async () => (await kinds.boundingBox())!.y > (await field('Group label').boundingBox())!.y).toBe(true);
+  await page.setViewportSize({ width: 1600, height: 1000 });
   await page.keyboard.press('Escape');
   await expectSource(page, '\nalt\n  Alice -> Bob : hello\n  note right: first\nend\nalt ok\n');
   await groupHead(0).click({ button: 'right' });
@@ -1839,6 +1903,9 @@ test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is pi
     await expect(field('Else label')).toHaveValue('never');
     await page.keyboard.press('Escape');
     await page.keyboard.press('m');
+    // Its field is under the `else` line.
+    const [line, draft] = [(await elseBand.boundingBox())!, (await page.locator('.seq-draft').boundingBox())!];
+    expect(draft.y).toBeGreaterThanOrEqual(line.y + line.height - 1);
     await page.keyboard.type('why');
     await page.keyboard.press('Enter');
     await page.keyboard.press('Escape');

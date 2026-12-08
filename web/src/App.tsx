@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Background, ConnectionMode, NodeToolbar, Position, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow, useStore,
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
@@ -66,6 +66,8 @@ const LEAVE_DISTANCE = 80;
 /** Narrower than this (px), the toolbar's actions on the right (Versions, Compare, Export, the
  *  theme) go into a More menu, so the document's name keeps room. */
 const FULL_TOOLBAR = 1180;
+/** Narrower than this (px), Undo and Redo go into the More menu too. */
+const TINY_TOOLBAR = 360;
 
 /** The canvas is one tab stop (see `tabStop`): every other element, and every relation, has
  *  tabIndex -1 and is reached with the keys below, so Tab never walks the whole diagram. Screen
@@ -370,6 +372,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const { stored: storedPane, setPane, toggle: togglePane, show: showPane, narrow, sourceShown, view, setTab } = useSourcePane(win);
   const besideSource = !narrow && sourceShown;
   const compact = win < FULL_TOOLBAR;
+  const tiny = win < TINY_TOOLBAR;
   const [toolbarMore] = useState(createMenuHandle);
   const inspector = useInspector(win, besideSource);
   const showInspector = inspector.show;
@@ -2400,7 +2403,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     : message
       ? message.isReturn
         ? `↵ label · ⌫ delete · ${more}`
-        : `↵ label · 1 sync · 2 async · 3 reply · 4 dashed · S swap · X activate · R reply · N note · drag an end to another lifeline · ⌫ delete`
+        : '↵ label · 1–4 style · S swap · X bar · R reply · N note · drag an end to another lifeline · ⌫ delete'
     : seqNote
       ? `↵ edit text · ${seqNote.on ? 'moves with its message' : `drag or ${ALT}+↑/↓ move`} · ⌫ delete`
     : isTitle(seq, seqItem?.key)
@@ -2442,15 +2445,38 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
         : selectedIds.length > 1
           ? `${selectedIds.length} selected: ⌫ delete · ${hintOf('class.duplicate')} duplicate · ${hintOf('package.wrap')} wraps them in a new package`
           : null;
+  // A floating inspector ends above the controls stacked at the canvas' bottom (the zoom pill, the
+  // hint and the dock, in rows on a narrow canvas; not a pill at its top), as `--chrome-h`
+  // (styles.css): measured again as the hint, the kind of canvas or its width change.
+  useLayoutEffect(() => {
+    const el = canvasEl.current;
+    if (inspector.mode !== 'floating' || !el) return;
+    const c = el.getBoundingClientRect();
+    const tops = [...el.querySelectorAll('.canvas-chrome [data-canvas-control]')].map((x) => x.getBoundingClientRect().top).filter((t) => t > c.top + c.height / 2);
+    el.parentElement!.style.setProperty('--chrome-h', `${c.bottom - Math.min(c.bottom, ...tops)}px`);
+  }, [inspector.mode, hint, !!seq, win, pane.width, pane.collapsed, comparing]);
   const context = contextFor.current();
   const focusAction = actionById('view.focus');
   const problems = errors ? plural(errors, 'error') : plural(diagnostics.length, 'warning');
   const toggleCompare = () => (comparing ? endCompare() : commands.compareVersions());
   const openExport = () => actionById('export.open').run(contextFor.current());
-  /** The compact toolbar's "More" menu: what the full toolbar shows on its right, and on a narrow
-   *  window the search and the diagnostics too. */
+  const [noUndo, noRedo] = [!history.undo || !!comparing, !history.redo || !!comparing];
+  const diagCount = !narrow && diagnostics.length > 0 && (
+    <Tip label="Show diagnostics">
+      <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane}>{problems}</button>
+    </Tip>
+  );
+  /** The compact toolbar's "More" menu: what the full toolbar shows on its right, on a narrow
+   *  window the search and the diagnostics too, and on a tiny one Undo and Redo. */
   const moreMenu: MenuContent = () => ({
     items: [
+      ...(tiny
+        ? [
+          { label: 'Undo', hint: hintOf('edit.undo'), disabled: noUndo, action: commands.undo },
+          { label: 'Redo', hint: hintOf('edit.redo'), disabled: noRedo, action: commands.redo },
+          { separator: true } as const,
+        ]
+        : []),
       ...(narrow
         ? [
           { label: 'Search all actions', hint: hintOf('palette.open'), disabled: !!comparing, action: commands.openPalette },
@@ -2493,19 +2519,25 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           </button>
         </Tip>
         <span className="toolbar-sep" />
-        <Tip label="Undo" hint={hintOf('edit.undo')}>
-          <button className="icon" onClick={commands.undo} disabled={!history.undo || !!comparing} aria-label="Undo"><UndoIcon /></button>
-        </Tip>
-        <Tip label="Redo" hint={hintOf('edit.redo')}>
-          <button className="icon" onClick={commands.redo} disabled={!history.redo || !!comparing} aria-label="Redo"><RedoIcon /></button>
-        </Tip>
-        <span className="toolbar-sep" />
+        {!tiny && (
+          <>
+            <Tip label="Undo" hint={hintOf('edit.undo')}>
+              <button className="icon" onClick={commands.undo} disabled={noUndo} aria-label="Undo"><UndoIcon /></button>
+            </Tip>
+            <Tip label="Redo" hint={hintOf('edit.redo')}>
+              <button className="icon" onClick={commands.redo} disabled={noRedo} aria-label="Redo"><RedoIcon /></button>
+            </Tip>
+            <span className="toolbar-sep" />
+          </>
+        )}
         {!narrow && (
           <Tip label="All actions">
             <button className="search-btn" onClick={commands.openPalette} disabled={!!comparing}><SearchIcon /><span className="label">Search</span> <kbd>{hintOf('palette.open')}</kbd></button>
           </Tip>
         )}
         <span className="spacer" />
+        {/* The More button stays last. */}
+        {compact && diagCount}
         {compact ? (
           <Tip label="More actions">
             <MenuTrigger
@@ -2540,11 +2572,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
             </Tip>
           </>
         )}
-        {!narrow && diagnostics.length > 0 && (
-          <Tip label="Show diagnostics">
-            <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane}>{problems}</button>
-          </Tip>
-        )}
+        {!compact && diagCount}
         {!compact && !diagnostics.length && <span className="muted">No problems</span>}
         {!compact && <ThemeToggle />}
       </header>
@@ -2604,6 +2632,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
               <SequenceCanvas
                 ref={seqCanvas} layout={canvasLayout!} pickedItem={draft ? null : seqPicked.item ?? null} pickedParticipant={draft ? null : seqPicked.participant ?? null}
                 tabStop={lastHead ?? seq?.participants[0]?.id ?? null} pillSlot={pillSlot}
+                covered={inspector.mode === 'floating'}
                 pickedSection={seqPicked.section} labeling={labeling?.key ?? null} labelSection={labeling?.section ?? 0} labelFresh={!!labeling?.fresh} range={draft ? NO_ROWS : seqPicked.rows ?? NO_ROWS} drafting={draft ? (draft.naming ? 'naming' : 'typing') : null} fresh={drafted} handlers={seqHandlers}
               />
             </NamingContext>
@@ -2722,7 +2751,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
             {seq ? <div className="pill-slot" ref={setPillSlot} /> : <ViewportPill context={context} />}
             <div className="canvas-center">
               <div className="canvas-above" ref={toastAnchor}>
-                {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}
+                {/* Its parts, the last first, give way to the width: none is cut short, but a first alone. */}
+                {hint && <div className="hint-pill" data-canvas-control>{hint.split(' · ').map((part, i) => <span key={i}>{i ? ` · ${part}` : part}</span>)}</div>}
               </div>
               {seq ? <SequenceDock context={context} /> : <CanvasDock context={context} />}
             </div>

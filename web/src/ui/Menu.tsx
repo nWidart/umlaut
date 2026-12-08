@@ -1,7 +1,7 @@
 // Menus on Base UI: the styled popup every menu uses, the items of a `MenuItem[]`, a menu opened
 // at a point (right-click, the menu key) and one menu shared by many trigger buttons.
 import { Menu } from '@base-ui/react/menu';
-import { useEffect, useEffectEvent, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useState, type ReactNode } from 'react';
 import { CheckIcon, ChevronRightIcon, KindIcon, type KindRef } from '../icons';
 import { inPopup, KEEP_EVENTS, popupRoot, usePointAnchor, useReturnFocus } from './popups';
 
@@ -85,21 +85,27 @@ function MenuEntry({ item }: { item: Entry }) {
       {item.hint && <kbd className="ctx-hint">{item.hint}</kbd>}
     </>
   );
-  if (item.items)
-    return (
-      <Menu.SubmenuRoot>
-        <Menu.SubmenuTrigger {...props}>
-          {body}
-          <span className="ctx-arrow"><ChevronRightIcon /></span>
-        </Menu.SubmenuTrigger>
-        <MenuPopup alignOffset={-5}>
-          <MenuItems items={item.items} />
-        </MenuPopup>
-      </Menu.SubmenuRoot>
-    );
+  if (item.items) return <Submenu {...props} items={item.items}>{body}</Submenu>;
   if (item.checked !== undefined)
     return <Menu.CheckboxItem {...props} checked={item.checked} closeOnClick onClick={item.action}>{body}</Menu.CheckboxItem>;
   return <Menu.Item {...props} onClick={item.action}>{body}</Menu.Item>;
+}
+
+/** An item that opens a submenu of `items`: on hover, from the keyboard, and on a click too (Base UI
+ *  leaves a mouse's to the hover, which a pointer already resting on the item never starts). */
+function Submenu({ items, children, ...props }: Pick<Entry, 'label' | 'disabled' | 'title'> & { className: string; items: MenuItem[]; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Menu.SubmenuRoot open={open} onOpenChange={setOpen}>
+      <Menu.SubmenuTrigger {...props} onClick={(e) => { if ((e.nativeEvent as PointerEvent).pointerType === 'mouse') setOpen(true); }}>
+        {children}
+        <span className="ctx-arrow"><ChevronRightIcon /></span>
+      </Menu.SubmenuTrigger>
+      <MenuPopup alignOffset={-5}>
+        <MenuItems items={items} />
+      </MenuPopup>
+    </Menu.SubmenuRoot>
+  );
 }
 
 /** A menu at a viewport point, open while mounted: `onClose` unmounts it (an item ran, Escape,
