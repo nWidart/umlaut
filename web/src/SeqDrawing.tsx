@@ -8,7 +8,7 @@ import { PARTICIPANT_COLORS, PARTICIPANT_GLYPHS, PARTICIPANT_LABELS } from './ic
 import type { DiffStatus, SeqHead } from './model';
 import { changeId, type SeqMarks } from './seqCompare';
 import {
-  BAR, GROUP, HEAD, LINE, NOTE_LINE, NOTE_PAD, SELF, SEQ_FONTS, groupLabelX, tabWidth,
+  BAR, GROUP, HEAD, LINE, NOTE_LINE, NOTE_PAD, SELF, SEQ_FONTS, TITLE_HEIGHT, groupLabelX, tabWidth,
   type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow,
 } from './seqLayout';
 import { FRAME_FILLS, baseline, fill, sansFont, stroke, type Tokens } from './svgPaint';
@@ -177,12 +177,14 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     );
   };
 
+  /** Where the participants' strip starts: under the title. */
+  const top = layout.title ? TITLE_HEIGHT : 0;
   const band = (b: SeqLayout['bands'][number], i: number) => {
     const color = cssColor(b.box.color);
     return (
       <g key={i} data-box={b.box.title ?? ''}>
-        <rect x={b.x + 0.5} y={0.5} width={b.width - 1} height={height - 1} rx={10} {...fill(color ?? t('package-fill-1'), color ? 0.16 : 1)} {...stroke(t('package-border'))} />
-        {b.box.title && <text x={b.x + b.width / 2} y={baseline(12, 11.5)} textAnchor="middle" {...sans(11.5, 600)} fill={t('text-secondary')}>{b.box.title}</text>}
+        <rect x={b.x + 0.5} y={top + 0.5} width={b.width - 1} height={height - top - 1} rx={10} {...fill(color ?? t('package-fill-1'), color ? 0.16 : 1)} {...stroke(t('package-border'))} />
+        {b.box.title && <text x={b.x + b.width / 2} y={baseline(top + 12, 11.5)} textAnchor="middle" {...sans(11.5, 600)} fill={t('text-secondary')}>{b.box.title}</text>}
       </g>
     );
   };
@@ -441,8 +443,15 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
   const frames = layout.rows.filter((r): r is GroupRow => r.type === 'group');
   const isLifted = (r: SeqRow) => !!lifted?.has(r.key);
   const heads = layout.columns.filter((c) => part === 'all' || c.created === (part === 'body'));
+  const title = layout.title;
   return (
     <g>
+      {title && part !== 'body' && (
+        <g data-seq-title={title.key}>
+          {interactive && <rect className="seq-title-hit" data-seq-item={title.key} data-type="title" aria-selected={picked(title.key)} x={x0} y={4} width={width} height={TITLE_HEIGHT - 8} rx={6} />}
+          <text x={x0 + width / 2} y={baseline(TITLE_HEIGHT / 2, 15)} textAnchor="middle" {...sans(15, 600)} fill={t('text-primary')}>{title.text}</text>
+        </g>
+      )}
       {layout.bands.map(band)}
       {part !== 'header' && (
         <>

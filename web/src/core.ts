@@ -274,6 +274,10 @@ export const addReply = (text: string, message: StatementRef, label: string | nu
  *  other `autonumber` (a start, a format, `stop`...) is refused: the source's to change. */
 export const setAutonumber = (text: string, on: boolean) => edits(wasm.set_autonumber(text, on));
 
+/** Gives the diagram a one-line `title` (blank: none), rewriting only its text where it has one.
+ *  A `title` ... `end title` block is refused: the source's to change. */
+export const setTitle = (text: string, title: string) => edits(wasm.set_title(text, title));
+
 /** Gives a message, a divider or a delay a label (blank: none), rewriting only the label where it
  *  can, or a note its text. */
 export const setItemLabel = (text: string, item: StatementRef, label: string): ItemEdit =>

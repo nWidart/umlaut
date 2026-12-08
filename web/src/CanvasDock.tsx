@@ -3,7 +3,7 @@ import { Menu } from '@base-ui/react/menu';
 import { Toolbar } from '@base-ui/react/toolbar';
 import { MenuPopup } from './ui/Menu';
 import { Tip } from './ui/Tooltip';
-import { COMMON_KINDS, COMMON_PARTICIPANTS, MORE_KINDS, MORE_PARTICIPANTS, actionById, actionsFor, hintOf, isEnabled, labelOf, type Action, type ActionContext } from './actions';
+import { COMMON_KINDS, COMMON_PARTICIPANTS, MORE_KINDS, MORE_PARTICIPANTS, ROW_INSERTS, actionById, actionsFor, hintOf, isEnabled, labelOf, type Action, type ActionContext } from './actions';
 import { ELEMENT_KINDS } from './names';
 import { ChevronUpIcon, KindIcon, PARTICIPANT_LABELS, type KindRef } from './icons';
 import type { ElementKind, ParticipantKind } from './model';
@@ -53,7 +53,7 @@ interface Kind<K> {
 
 /** The `⌃` button of a dock and its menu of the kinds that have no button; `onPick` runs after
  *  the picked kind's action, and `hint` says what a click does. */
-function MoreKinds<K extends string>({ label, hint, kinds, context, onPick }: { label: string; hint: string; kinds: Kind<K>[]; context: ActionContext; onPick(kind: K): void }) {
+function MoreKinds<K extends string>({ label, hint, kinds, context, onPick }: { label: string; hint: string; kinds: Kind<K>[]; context: ActionContext; onPick?(kind: K): void }) {
   // Two columns: left and right step by one, up and down by a row; the first arrow (the menu
   // opened by a click) goes to the first kind.
   const onGridKey = (e: Parameters<NonNullable<Menu.Popup.Props['onKeyDown']>>[0]) => {
@@ -86,7 +86,7 @@ function MoreKinds<K extends string>({ label, hint, kinds, context, onPick }: { 
               disabled={!isEnabled(action, context)}
               onClick={() => {
                 action.run(context);
-                onPick(kind);
+                onPick?.(kind);
               }}
             >
               <KindIcon kind={icon} size={16} />
@@ -157,9 +157,16 @@ export function CanvasDock({ context }: { context: ActionContext }) {
   );
 }
 
-/** The creation dock of a sequence diagram: a participant of each kind, declared last. */
+/** The creation dock of a sequence diagram: a participant of each kind, declared last; once there
+ *  are participants, the rows that go below the selection, as their keys write them. */
 export function SequenceDock({ context }: { context: ActionContext }) {
   const action = (kind: ParticipantKind) => actionById(`sequence.new.${kind}`);
+  // Rows selected: the group wraps them.
+  const wrap = actionById('sequence.wrap');
+  const wrapping = isEnabled(wrap, context);
+  const rowButton = (icon: KindRef, label: string, id: string) => (
+    <DockButton icon={<KindIcon kind={icon} size={18} />} label={label} name={label} action={actionById(id)} context={context} />
+  );
   /** The last kind picked under "More kinds", kept in the dock for this session. */
   const [recent, setRecent] = useState<ParticipantKind | null>(null);
 
@@ -185,6 +192,28 @@ export function SequenceDock({ context }: { context: ActionContext }) {
         context={context}
         onPick={setRecent}
       />
+      {!!context.sequence?.participants.length && (
+        <>
+          <Toolbar.Separator className="dock-sep" />
+          {rowButton({ row: 'message' }, 'Message', 'sequence.draftMessage')}
+          {rowButton('note', 'Note', 'sequence.insert.note')}
+          <DockButton
+            icon={<KindIcon kind={{ row: 'group' }} size={18} />}
+            label={wrapping ? 'Wrap' : 'Group'}
+            badge={wrapping && <span className="count-badge">{context.rows.length}</span>}
+            name={wrapping ? labelOf(wrap, context) : 'Group'}
+            action={wrapping ? wrap : actionById('sequence.insert.group')}
+            context={context}
+            className={wrapping ? 'on' : undefined}
+          />
+          <MoreKinds
+            label="More rows"
+            hint="Click to add below the selection"
+            kinds={ROW_INSERTS.map(([row, name]) => ({ kind: row, name, icon: { row }, action: actionById(`sequence.insert.${row}`) }))}
+            context={context}
+          />
+        </>
+      )}
     </Toolbar.Root>
   );
 }

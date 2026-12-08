@@ -126,7 +126,8 @@ export class SequenceIds extends Anchors {
   }
 
   /** Gives every item of a fresh parse of `text` (and every note on a message) its key, in the
-   *  items and wherever the model names one: a lifeline's start and end, an activation bar. */
+   *  items and wherever the model names one: a lifeline's start and end, an activation bar, the
+   *  title. */
   assign(model: SequenceModel, text: string) {
     const all = flatItems(model.items);
     const c = this.carried;
@@ -145,6 +146,7 @@ export class SequenceIds extends Anchors {
       a.from = key(a.from)!;
       a.to = key(a.to);
     }
+    if (model.title) model.title.key = key(model.title.key)!;
   }
 
   /** How the core addresses `item` (or a note on a message) in the current text. */
