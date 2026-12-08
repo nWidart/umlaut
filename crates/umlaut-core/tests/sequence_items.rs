@@ -287,7 +287,7 @@ fn delete_takes_the_statement_with_what_depends_on_it_and_nothing_else() {
 }
 
 #[test]
-fn delete_blocks_takes_the_rows_side_by_side_with_all_between_them() {
+fn delete_blocks_takes_the_rows_side_by_side_and_keeps_comments_between_them() {
     // From the divider to the delay under the group, either first: the group and all it holds.
     let (first, last) = (nth(DOC, "divider", 0), nth(DOC, "delay", 1));
     for (a, b) in [(&first, &last), (&last, &first)] {
@@ -304,6 +304,11 @@ fn delete_blocks_takes_the_rows_side_by_side_with_all_between_them() {
         text.contains("alt paid\n  ' paid by card\nelse\n"),
         "{text}"
     );
+    // Comments and blank lines between the rows stay.
+    let src = "A -> B : one\n' keep me\n\nB -> A : two\nA -> B : three\n";
+    let (one, two) = (nth(src, "message", 0), nth(src, "message", 1));
+    let text = apply(src, &delete_blocks(src, &one, &two).unwrap());
+    assert_eq!(text, "' keep me\n\nA -> B : three\n");
     // Rows of different sections are refused.
     assert_eq!(
         refusal(delete_blocks(DOC, &later, &nth(DOC, "divider", 1))),

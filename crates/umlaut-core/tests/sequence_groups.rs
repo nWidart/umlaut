@@ -196,7 +196,7 @@ fn kind_changes_only_the_keyword() {
 }
 
 #[test]
-fn labels_of_the_head_and_the_elses_are_written_cut_and_added_in_place() {
+fn labels_of_the_head_and_the_elses_are_written_cut_and_added_in_place_at_their_line() {
     let alt = nth(DOC, "group", 0);
     let cases = [
         (0, "card", "alt#Gold card\n"),
@@ -209,6 +209,10 @@ fn labels_of_the_head_and_the_elses_are_written_cut_and_added_in_place() {
         let out = apply(DOC, &r.edits);
         assert!(out.contains(line), "{label:?}: {out}");
         assert_eq!(out.lines().count(), DOC.lines().count());
+        // Where the line of that section starts, changed or not.
+        assert!(out[r.at as usize..].starts_with(line), "{label:?}");
+        let again = set_section_label(&out, &nth(&out, "group", 0), section, label).unwrap();
+        assert_eq!((again.edits.len(), again.at), (0, r.at));
     }
     // The same path as the other rows' labels, for the head; and a label added where none was.
     let out = apply(DOC, &set_item_label(DOC, &alt, "by card").unwrap().edits);

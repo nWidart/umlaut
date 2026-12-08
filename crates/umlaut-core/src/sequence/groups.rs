@@ -196,7 +196,8 @@ pub fn set_group_kind(src: &str, r: &StatementRef, kind: GroupKind) -> Result<It
 }
 
 /// Gives section `section` of the group `r` (0: its head line, then one per `else`) the label
-/// `label` (blank: none), rewriting only the label when it has one before and after.
+/// `label` (blank: none), rewriting only the label when it has one before and after. Returns where
+/// the section's line starts: the group's head line, or its `else` line.
 pub fn set_section_label(
     src: &str,
     r: &StatementRef,
@@ -220,7 +221,7 @@ pub(super) fn relabel_section(
         return err("the group has no such part");
     };
     if s.label.as_deref() == label {
-        return Ok(unchanged(r.at));
+        return Ok(unchanged(s.head_range.start));
     }
     let Some(node) = sections(ctx, r)?.get(section).cloned() else {
         return err("the group has no such part");
@@ -248,8 +249,7 @@ pub(super) fn relabel_section(
     let mut expect = shape(&ctx.model, &same, None);
     let entry = entry_at(&expect, s.head_range.start);
     expect[entry].text = section_entry(section, g.kind, label);
-    let group_entry = entry_at(&expect, g.range.start);
-    item_edit(ctx, edit.into_iter().collect(), &expect, group_entry)
+    item_edit(ctx, edit.into_iter().collect(), &expect, entry)
 }
 
 /// Writes an `else` with `label` into `slot`, a gap in a section of a group: what follows it in
