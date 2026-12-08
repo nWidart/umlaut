@@ -2,6 +2,21 @@
 
 The release workflow uses the section for a release as its GitHub Release notes.
 
+## 0.5.0
+
+- Export opens a dialog with each format's settings and a live preview, and adds Mermaid as a
+  source format for class and sequence diagrams.
+- Source editor: completes element and participant names, indents with Tab (two spaces, or the
+  whole selection), and formats the code from a Format button, the palette or Alt+Shift+F.
+- Sequence diagrams: a title above the participants, messages, notes and groups offered in the
+  dock, multi-row selection that Delete and right-click act on, and comments that move and delete
+  with their statement.
+- Sequence diagrams open at 80% zoom or more, wrap long message labels, and keep the selection,
+  zoom controls and message bar in view at any width.
+- The editor toolbar fits any width, moving what does not fit into a More menu.
+- Many sequence editing fixes: else sections, deletes, keyboard shortcuts and selection through
+  refits and source edits.
+
 ## 0.4.0
 
 - Sequence diagrams: pick "Sequence" in the New diagram dialog, or open any `.puml` whose
