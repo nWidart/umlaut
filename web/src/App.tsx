@@ -40,7 +40,7 @@ import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle, themeMenu } from './ThemeToggle';
 import { SequenceCanvas, type DraftHandlers, type SeqTarget, type SequenceHandlers } from './SequenceCanvas';
-import { DRAFT, GROUP_KINDS, NEW_PARTICIPANT, answers, findItem, firstGap, hasLabel, holderOf, isBand, isTitle, insertItem, involves, itemAt, layoutSequence, mapSlot, messageBefore, messageIn, repliesTo, noteAt, noteIn, pickedRange, rowsBetween, sameSlot, sectionAt, sectionTitle, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
+import { DRAFT, GROUP_KINDS, NEW_PARTICIPANT, answers, findItem, firstGap, hasLabel, holderOf, isBand, isTitle, insertItem, involves, itemAt, layoutSequence, mapSlot, messageBefore, messageIn, noteAt, noteIn, pickedRange, replyIn, rowsBetween, sameSlot, sectionAt, sectionTitle, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
 import { useTheme } from './theme';
 import { showToast, toastAnchor, type ToastAction } from './toast';
 import { Timeline } from './Timeline';
@@ -230,6 +230,10 @@ function withDraft(s: SequenceModel, d: Draft): SequenceModel {
   };
   return { ...s, participants, items: insertItem(s.items, liveSlot(s, d.at), m) };
 }
+
+/** The name of `id`, an end of the message drafted as `d` in `s`. */
+const draftEnd = (s: SequenceModel, d: Draft, id: string) =>
+  id === NEW_PARTICIPANT ? d.fresh || 'New participant' : s.participants.find((p) => p.id === id)?.label ?? id;
 
 /** Whether a participant of `s` has `name` for its id or its name. */
 const taken = (s: SequenceModel, name: string) => s.participants.some((p) => p.id === name || p.label === name);
@@ -1293,12 +1297,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   }, [itemOf, seqSelect]);
 
   /** Writes the reply to message `key` right below it, with its label typed over it; selects the
-   *  reply already there instead. */
+   *  reply already further down its section instead (see replyIn). */
   const replyTo = useCallback((key: string) => {
     const m = messageOf(key), s = seqRef.current;
     if (!m || !s) return;
-    const h = holderOf(s.items, key), next = h?.list[h.index + 1];
-    if (next?.type === 'message' && repliesTo(next, m)) return selectRows(next.key);
+    const h = holderOf(s.items, key), reply = h && replyIn(s, h.list, h.index);
+    if (reply) return selectRows(reply.key);
     const ref = seqIds.ref(m);
     addLabelled((t, label) => core.addReply(t, ref, label));
   }, [messageOf, seqIds, addLabelled, selectRows]);
@@ -2309,6 +2313,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     participant,
     collateral,
     message,
+    draft: draft && seq && { from: draftEnd(seq, draft, draft.from), to: draftEnd(seq, draft, draft.to) },
     seqNote,
     item: seqItem,
     section: seqPicked.section,

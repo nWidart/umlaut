@@ -50,7 +50,8 @@ export interface FocusRequest {
 }
 
 /** What the inspector shows, as one key: a new key starts it with fresh fields. */
-export function selectionKey({ participant, message, seqNote, item, relation, package: pkg, elements }: Pick<ActionContext, 'participant' | 'message' | 'seqNote' | 'item' | 'relation' | 'package' | 'elements'>) {
+export function selectionKey({ draft, participant, message, seqNote, item, relation, package: pkg, elements }: Pick<ActionContext, 'draft' | 'participant' | 'message' | 'seqNote' | 'item' | 'relation' | 'package' | 'elements'>) {
+  if (draft) return 'draft';
   if (participant) return `participant:${participant.id}`;
   if (seqNote) return `seqNote:${seqNote.note.key}`;
   if (message) return `message:${message.key}`;
@@ -101,7 +102,10 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
 
   const props = { context, getText };
   let title: ReactNode = 'Diagram', body: ReactNode;
-  if (participant) {
+  if (context.draft) {
+    title = 'New message';
+    body = <DraftFields draft={context.draft} />;
+  } else if (participant) {
     title = <><KindIcon kind={{ participant: participant.kind }} size={16} /><span title={participant.id}>{participant.label}</span></>;
     body = <ParticipantFields context={context} p={participant} />;
   } else if (seqNote && sequence) {
@@ -516,6 +520,24 @@ function ParticipantFields({ p, context }: { p: Participant; context: ActionCont
         </>
       )}
       <ActionButtons ids={['participant.move.left', 'participant.move.right', 'participant.showInSource', 'participant.delete']} context={context} />
+    </>
+  );
+}
+
+/** The message drafted on the sequence canvas: its ends, which change there, not here. */
+function DraftFields({ draft }: { draft: { from: string; to: string } }) {
+  const id = useId();
+  const end = (name: 'from' | 'to', label: string) => (
+    <div className="field">
+      <label htmlFor={`${id}-${name}`}>{label}</label>
+      <select id={`${id}-${name}`} disabled><option>{draft[name].replace(/\\n/g, ' ')}</option></select>
+    </div>
+  );
+  return (
+    <>
+      {end('from', 'From')}
+      {end('to', 'To')}
+      <p className="muted">Drafted on the canvas: type its label there, where Enter writes it and Escape drops it.</p>
     </>
   );
 }

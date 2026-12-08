@@ -89,7 +89,8 @@ export interface MessageRow extends RowBase {
   x2: number;
   lineY: number;
   self: boolean;
-  label: { lines: string[]; number: string | null; x: number; y: number; anchor: 'start' | 'middle' };
+  /** Its lines, drawn from `x` (`start`) or about it (`middle`), `width` wide. */
+  label: { lines: string[]; number: string | null; x: number; y: number; width: number; anchor: 'start' | 'middle' };
   notes: NoteBox[];
 }
 
@@ -401,7 +402,27 @@ export const answers = (prev: Message | null, from: string, to: string) =>
   !!prev && from !== to && !prev.dashed && 'id' in prev.from && 'id' in prev.to && prev.from.id === to && prev.to.id === from;
 
 /** Whether message `m` is the reply to the call `call`: dashed, from its receiver to its sender. */
-export const repliesTo = (m: Message, call: Message) => m.dashed && 'id' in m.from && 'id' in m.to && answers(call, m.from.id, m.to.id);
+const repliesTo = (m: Message, call: Message) => m.dashed && 'id' in m.from && 'id' in m.to && answers(call, m.from.id, m.to.id);
+
+/** The reply to the call at `index` of `list` (the body, or a section of a group) further down
+ *  `list`: the message back that ends the bar the call opened, else the first reply to it before
+ *  the next same call; null when there is none. */
+export function replyIn(model: SequenceModel, list: SeqItem[], index: number): Message | null {
+  const call = list[index];
+  if (call?.type !== 'message' || !('id' in call.from) || !('id' in call.to)) return null;
+  const [from, to] = [call.from.id, call.to.id];
+  /** Whether `m` goes from `a` to `b`. */
+  const goes = (m: Message, a: string, b: string) => 'id' in m.from && 'id' in m.to && m.from.id === a && m.to.id === b;
+  const later = list.slice(index + 1).filter((it): it is Message => it.type === 'message');
+  const bar = model.activations.find((a) => a.from === call.key && a.participant === to);
+  const closing = later.find((m) => m.key === bar?.to);
+  if (closing && goes(closing, to, from)) return closing;
+  for (const m of later) {
+    if (repliesTo(m, call)) return m;
+    if (!m.dashed && goes(m, from, to)) return null;
+  }
+  return null;
+}
 
 /** The innermost item whose text holds `offset`. */
 export function itemAt(items: SeqItem[], offset: number): SeqItem | undefined {
@@ -576,8 +597,8 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
         rows.push({
           ...row(height, lineY), type: 'message', m: it, x1, x2, lineY, self, notes,
           label: self
-            ? { lines: label.lines, number: it.number, x: x1 + selfReach(0), y: lineY + SELF.height / 2 - text / 2 + LINE / 2, anchor: 'start' }
-            : { lines: label.lines, number: it.number, x: mid, y: lineY - 3 - text + LINE / 2, anchor: 'middle' },
+            ? { lines: label.lines, number: it.number, width: label.width, x: x1 + selfReach(0), y: lineY + SELF.height / 2 - text / 2 + LINE / 2, anchor: 'start' }
+            : { lines: label.lines, number: it.number, width: label.width, x: mid, y: lineY - 3 - text + LINE / 2, anchor: 'middle' },
         });
       } else if (it.type === 'note') {
         const size = noteSize(it);
