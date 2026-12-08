@@ -25,6 +25,8 @@ const view = (page: Page) => page.evaluate(() => {
   return { x: b.left - c.left, y: b.top - c.top, width: b.width, height: b.height, strip: rect('.seq-header').top - c.top, fits: b.left >= c.left && b.right <= c.right };
 });
 const head = (page: Page, id: string) => page.locator(`[data-participant="${id}"]`);
+/** The zoom pill's level, which resets the zoom to 100%. */
+const zoomLevel = (page: Page) => page.getByRole('button', { name: /^Zoom \d+%/ });
 /** The names on the participants' boxes, in order. */
 const heads = (page: Page) => page.locator('[data-participant] > text:last-of-type');
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' }).click();
@@ -35,7 +37,7 @@ const TALK = '@startuml\nAlice -> Bob : hello\nBob -> Carol : forward\nCarol -->
 const SHOP = '@startuml\nactor Alice\nparticipant "Web shop" as Shop\n\nAlice -> Shop : order\nShop --> Alice : ok\nShop -> Mailer : notify\n@enduml\n';
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: participants in order, all in the first view, numbered messages, bars, frames, notes and undrawn lines as rows; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
@@ -62,8 +64,6 @@ test('a sequence diagram is drawn on its own canvas: participants in order, all 
   // Statements that are not drawn show as rows of their text.
   await expect(page.locator('[data-raw] text')).toHaveText(['title Checkout', 'autonumber']);
 
-  expect(await view(page)).toMatchObject({ fits: true, strip: 0 });
-
   // The dock creates participants, not classes; the inspector sums the diagram up.
   await expect(dock(page).getByRole('button')).toHaveText(['Participant', 'Actor', '']);
   await expect(page.getByRole('toolbar', { name: 'View' }).getByRole('button')).toHaveCount(4);
@@ -71,12 +71,36 @@ test('a sequence diagram is drawn on its own canvas: participants in order, all 
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await expect(inspector(page).locator('.diagram-stats')).toHaveText('Participants8Messages15');
   await expect(page.getByText('No problems')).toBeVisible();
+
+  // A long label wraps at its spaces, a word too wide after a '/', a self-message's too, each line
+  // at most 240 px: the columns stay close. The text keeps its lines.
+  const long = { spaced: 'Validate the cart against the catalogue, the stock levels and the current pricing rules', url: 'https://example.com/api/v1/orders/items/shipping/addresses/defaults' };
+  const wrapped = `@startuml\nAlice -> Bob : ${long.spaced}\nBob -> Bob : ${long.spaced}\nBob -> Alice : ${long.url}\nAlice -> Bob : first\\nsecond\n@enduml\n`;
+  await page.evaluate((text) => window.__umlaut.setText(text), wrapped);
+  await expect(page.locator('[data-message] > text')).toHaveCount(4);
+  const zoom = Number((await zoomLevel(page).textContent())!.replace('%', '')) / 100;
+  for (const [i, joined, by] of [[0, long.spaced, ' '], [1, long.spaced, ' '], [2, long.url, '']] as const) {
+    const lines = page.locator('[data-message] > text').nth(i).locator('tspan');
+    expect(await lines.count()).toBeGreaterThan(1);
+    expect((await lines.allTextContents()).join(by)).toBe(joined);
+    for (const box of await lines.evaluateAll((ts) => ts.map((t) => t.getBoundingClientRect().width))) expect(box).toBeLessThanOrEqual(240 * zoom + 1);
+  }
+  await expect(page.locator('[data-message] > text').nth(3).locator('tspan')).toHaveText(['first', 'second']);
+  expect((await lifeline(page, 'Bob')) - (await lifeline(page, 'Alice'))).toBeLessThan(300 * zoom);
+  await (await rowOf(page, 'first')).dblclick();
+  await expect(labelField(page)).toHaveValue('first\\nsecond');
+  await page.keyboard.press('Escape');
 });
 
-test('the sequence canvas pans with the wheel and with a drag, which keeps the selection; it zooms about the pointer with Ctrl and the wheel and with a pinch, and from the pill; the pill and the Fit view action fit it; the strip stays at the top and the pill is clear of it', async ({ page }) => {
+test('the sequence canvas opens at 80% at least, its left edge in view; it pans with the wheel and with a drag, which keeps the selection, and never past the drawing; it zooms about the pointer with Ctrl and the wheel and with a pinch, and from the pill, about the drawing; the pill and the Fit view action fit it; the strip stays at the top and the pill is clear of it', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   await openSequence(page);
   const box = (await canvas(page).boundingBox())!;
+  const level = zoomLevel(page);
+  await expect(level).toHaveText('80%');
+  const first = await view(page);
+  expect(first).toMatchObject({ fits: false, strip: 0 });
+  expect(first.x).toBeGreaterThanOrEqual(0);
   const save = await rowOf(page, 'save(order)');
   await save.click();
   const start = await view(page);
@@ -118,7 +142,6 @@ test('the sequence canvas pans with the wheel and with a drag, which keeps the s
     expect(zoomed.at[1]).toBeCloseTo(before.at[1], 2);
   }
 
-  const level = page.getByRole('button', { name: /^Zoom \d+%/ });
   await level.click();
   await expect(level).toHaveText('100%');
   await page.getByRole('button', { name: 'Zoom out' }).click();
@@ -132,6 +155,28 @@ test('the sequence canvas pans with the wheel and with a drag, which keeps the s
   await page.keyboard.type('Fit view');
   await page.keyboard.press('Enter');
   await expect.poll(() => view(page)).toMatchObject({ fits: true, strip: 0 });
+
+  // Fit in a taller window, then 100%: it zooms about the drawing, not the blank under it, whose
+  // bottom stays where it is, under its strip.
+  await page.setViewportSize({ width: 900, height: 1200 });
+  await page.getByRole('button', { name: 'Fit view' }).click();
+  const fitted = await view(page), tall = (await canvas(page).boundingBox())!;
+  expect(fitted.y + fitted.height).toBeLessThan(tall.height / 2);
+  await level.click();
+  await expect(level).toHaveText('100%');
+  const reset = await view(page);
+  expect(reset.strip).toBe(0);
+  expect(reset.y + reset.height).toBeCloseTo(fitted.y + fitted.height, 0);
+
+  // A long pan either way stops with some of the drawing in view.
+  await page.mouse.move(x, y);
+  for (const way of [1, -1]) {
+    for (let i = 0; i < 20; i++) await page.mouse.wheel(way * 1000, way * 1000);
+    await expect.poll(async () => {
+      const v = await view(page);
+      return way > 0 ? v.x + v.width > 0 && v.y + v.height > 0 : v.x < tall.width && v.strip < tall.height;
+    }).toBe(true);
+  }
 });
 
 test('the selection goes both ways between the sequence canvas and the source, follows edits and clears with Escape', async ({ page }) => {
@@ -662,6 +707,16 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   await canvas.evaluate((el, [left, top]) => el.scrollTo(left, top), scrolled);
   await page.keyboard.press('ArrowUp');
   await expect(inspector(page).getByLabel('Label')).toHaveValue('hello');
+
+  // On a canvas narrower than the whole bar, as beside the source and the inspector at 1440 px,
+  // its buttons keep their glyphs, their names in their tooltips, and all of it fits.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(bar.getByText('Sync', { exact: true })).toBeHidden();
+  await expect.poll(async () => {
+    const [c, b] = [(await canvas.boundingBox())!, (await bar.boundingBox())!];
+    return b.x >= c.x && b.x + b.width <= c.x + c.width;
+  }).toBe(true);
+  await page.setViewportSize({ width: 1600, height: 1000 });
 
   // An end dragged to another lifeline.
   await drag(page, await center(page.locator('.seq-handle[data-end="to"]')), { x: await lifeline(page, 'Carol'), y: 400 });
@@ -1234,7 +1289,16 @@ test('G wraps the selected rows in a group, whose kind is picked and label typed
   await (await rowOf(page, 'done')).click({ modifiers: ['Shift'] });
   await page.keyboard.press('g');
   await expect(field('Group label')).toBeFocused();
-  await page.locator('.seq-kinds').getByRole('button', { name: 'loop' }).click();
+  // Panned as far right as it goes, the field and its kinds slide to stay inside the canvas.
+  const kinds = page.locator('.seq-kinds'), box = (await canvas(page).boundingBox())!;
+  const left = await canvas(page).evaluate((el) => el.scrollLeft);
+  await canvas(page).evaluate((el) => el.scrollBy(-el.clientWidth, 0));
+  await expect.poll(async () => {
+    const [k, f] = [(await kinds.boundingBox())!, (await field('Group label').boundingBox())!];
+    return k.x >= box.x && k.x + k.width <= box.x + box.width && f.x + f.width <= box.x + box.width;
+  }).toBe(true);
+  await canvas(page).evaluate((el, x) => el.scrollTo({ left: x }), left);
+  await kinds.getByRole('button', { name: 'loop' }).click();
   await expect(field('Group label')).toBeFocused();
   await page.keyboard.type('retry');
   await page.keyboard.press('Enter');

@@ -11,11 +11,11 @@
 // to insert there. A note on a message is picked on its own; a note's text is typed in a field of
 // several lines over it.
 import { Toolbar } from '@base-ui/react/toolbar';
-import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { memo, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react';
 import { isMac, isTyping, type ActionContext } from './actions';
 import { DASH } from './edges';
 import { flatItems } from './anchors';
-import { CANVAS_MARGIN, slideInside, type Rect } from './geometry';
+import { CANVAS_MARGIN, clamp, slideInside, type Rect } from './geometry';
 import { FitIcon } from './icons';
 import { InlineName, NamingContext, useNaming, type Naming } from './InlineName';
 import { MessageBar } from './MessageBar';
@@ -146,6 +146,10 @@ const REACH = 12;
 const SELF_AT = 12;
 /** The bar over the selected message: the room it takes above the row (screen px). */
 const BAR_ROOM = 44;
+/** The first view's least zoom: a wider drawing scrolls sideways under its strip. */
+const FIRST_ZOOM = 0.8;
+/** How much of the drawing (screen px) a pan keeps in view at least, either way. */
+const KEEP = 48;
 
 /** The zoom, and the point of the drawing (in its units, from the corner of the body) to put at
  *  a point of the window once drawn at that zoom. */
@@ -253,13 +257,19 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     return x - columns[to].x >= SELF_AT / zoomNow.current ? to : null;
   };
 
-  /** Zooms to `to`; what is at (x, y) of the window, the middle of the view by default, stays there. */
+  /** The drawing's box in the window: its strip (stuck to the top or not) and its body. */
+  const drawn = () => {
+    const b = body.current!.getBoundingClientRect();
+    return { left: b.left, right: b.right, top: b.top - headerHeight * zoomNow.current, bottom: b.bottom };
+  };
+  /** Zooms to `to`; what is at (x, y) of the window, the middle of the view by default, stays
+   *  there. A point off the drawing is taken to its nearest point on it, which stays in view. */
   const zoomTo = (to: number, x?: number, y?: number) => {
-    to = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, to));
+    to = clamp(to, MIN_ZOOM, MAX_ZOOM);
     if (to === zoom) return;
-    const view = scroller.current!.getBoundingClientRect(), b = body.current!.getBoundingClientRect();
-    x ??= view.left + view.width / 2;
-    y ??= view.top + view.height / 2;
+    const view = scroller.current!.getBoundingClientRect(), b = body.current!.getBoundingClientRect(), d = drawn();
+    x = clamp(x ?? view.left + view.width / 2, d.left, d.right);
+    y = clamp(y ?? view.top + view.height / 2, d.top, d.bottom);
     setView({ zoom: to, pin: { u: (x - b.left) / zoom, v: (y - b.top) / zoom, x, y } });
   };
   /** Every participant in view where the zoom allows, the strip at the top. */
@@ -274,8 +284,17 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     scroller.current!.scrollBy(b.left + pin.u * zoom - pin.x, b.top + pin.v * zoom - pin.y);
   }, [zoom, pin]);
   // The first view: all the participants, unless that takes them below a readable size.
-  useLayoutEffect(() => fit(0.5), []);
+  useLayoutEffect(() => fit(FIRST_ZOOM), []);
   useImperativeHandle(ref, () => ({ fit, cancel: () => cancel.current?.() }));
+
+  // A pan stops while KEEP px of the drawing are still in view, so that it is never lost.
+  const onScroll = useEffectEvent(() => {
+    const el = scroller.current!, view = el.getBoundingClientRect(), d = drawn();
+    /** How far to scroll back along one axis: the drawing spans `lo..hi`, the view `a..b`. */
+    const back = (lo: number, hi: number, a: number, b: number) => Math.min(0, hi - a - KEEP) + Math.max(0, lo - b + KEEP);
+    const dx = back(d.left, d.right, view.left, view.left + el.clientWidth), dy = back(d.top, d.bottom, view.top, view.top + el.clientHeight);
+    if (dx || dy) el.scrollBy(dx, dy);
+  });
 
   // The wheel scrolls. With Ctrl or ⌘ it zooms about the pointer, in xyflow's steps, and so does a
   // pinch: a wheel event with Ctrl, or WebKit's gesture events (the desktop app on macOS).
@@ -297,6 +316,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     // Not React's onWheel, which is passive: the browser would zoom the page.
     el.addEventListener('wheel', onWheel, { passive: false, signal: off.signal });
     for (const type of ['gesturestart', 'gesturechange']) el.addEventListener(type, onGesture, { signal: off.signal });
+    el.addEventListener('scroll', onScroll, { passive: true, signal: off.signal });
     return () => off.abort();
   }, []);
 
@@ -640,16 +660,6 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     } else if (pickedItem !== null && now?.closest('[data-participant]')) body.current!.focus({ preventScroll: true });
   }, [pickedParticipant, pickedItem, layout, naming, drafting]);
 
-  // The field typed in, wherever its head or its message is, comes into view.
-  useEffect(() => {
-    const el = scroller.current!;
-    const field = el.querySelector('.seq-name, .seq-field')?.getBoundingClientRect();
-    if (!field) return;
-    const view = el.getBoundingClientRect();
-    if (field.right > view.right) el.scrollLeft += field.right - view.right + 24;
-    else if (field.left < view.left) el.scrollLeft += field.left - view.left - 24;
-  }, [naming, labeling]);
-
   const strip = columns.find((c) => !c.created)?.head ?? { y: 12, height: headerHeight - 22 };
   const end = Math.max(x0 + 24 - ADD.gap, ...columns.map((c) => c.head.x + c.head.width));
   const add = { x: end + ADD.gap + ADD.r, y: strip.y + strip.height / 2 };
@@ -694,7 +704,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     if (!c) return null;
     const w = Math.max(c.head.width * zoom, 132);
     const style = { left: (c.x - left) * zoom - w / 2, top: (c.head.y - top) * zoom, width: w, height: c.head.height * zoom };
-    return <div className="seq-name" style={style}><InlineName key={`${c.p.id}:${session}`} name={c.p.label} /></div>;
+    return <Field key={`${c.p.id}:${session}`} className="seq-name" style={style}><InlineName name={c.p.label} /></Field>;
   };
   const named = columns.find((c) => c.p.id === naming);
 
@@ -801,16 +811,13 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   };
 
   /** The field over the label of the message it is typed for. */
-  const labelField = (r: MessageRow) => {
-    const style = fieldAt(r, r.label.x - 4);
-    return (
-      <div className="seq-field" style={style}>
-        <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
-          <InlineName key={r.key} name={r.m.label ?? ''} label="Label" placeholder="Label" breaks />
-        </NamingContext>
-      </div>
-    );
-  };
+  const labelField = (r: MessageRow) => (
+    <Field key={r.key} className="seq-field" style={fieldAt(r, r.label.x - 4)}>
+      <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
+        <InlineName name={r.m.label ?? ''} label="Label" placeholder="Label" breaks />
+      </NamingContext>
+    </Field>
+  );
 
   /** The field over the label of a divider or a delay, which it covers: a pill like a divider's
    *  label, plain italics like a delay's. */
@@ -818,11 +825,11 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const width = Math.min(360, Math.max(180, layout.width * zoom * 0.4));
     const at = over(x0 + layout.width / 2, r.y + r.height / 2);
     return (
-      <div className={`seq-field seq-band ${r.type}`} style={{ left: at.left - width / 2, top: at.top - 12, width }}>
+      <Field key={r.key} className={`seq-field seq-band ${r.type}`} style={{ left: at.left - width / 2, top: at.top - 12, width }}>
         <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
-          <InlineName key={r.key} name={r.label ?? ''} label={r.type === 'divider' ? 'Divider label' : 'Delay label'} placeholder={r.type === 'divider' ? 'Section title' : 'Time passes'} />
+          <InlineName name={r.label ?? ''} label={r.type === 'divider' ? 'Divider label' : 'Delay label'} placeholder={r.type === 'divider' ? 'Section title' : 'Time passes'} />
         </NamingContext>
-      </div>
+      </Field>
     );
   };
 
@@ -831,11 +838,11 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const at = over(b.rect.x, b.rect.y);
     const width = Math.max(b.rect.width * zoom, 180);
     return (
-      <div className="seq-field seq-note-field" style={{ left: at.left, top: at.top, width, minHeight: b.rect.height * zoom }}>
+      <Field key={b.note.key} className="seq-field seq-note-field" style={{ left: at.left, top: at.top, width, minHeight: b.rect.height * zoom }}>
         <NamingContext value={{ id: b.note.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
-          <InlineName key={b.note.key} name={b.note.text} label="Note text" lines />
+          <InlineName name={b.note.text} label="Note text" lines />
         </NamingContext>
-      </div>
+      </Field>
     );
   };
 
@@ -852,7 +859,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       handlers.groupKind(r.key, kind, typed);
     };
     return (
-      <div className={`seq-field seq-group-field${head ? ' head' : ''}`} style={{ left: at.left, top: at.top - 12, width }}>
+      <Field key={`${r.key}:${section}`} className={`seq-field seq-group-field${head ? ' head' : ''}`} style={{ left: at.left, top: at.top - 12, width }}>
         {head && (
           <div className="seq-kinds" role="group" aria-label="Kind">
             {GROUP_KINDS.map((k) => (
@@ -866,9 +873,9 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           </div>
         )}
         <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
-          <InlineName key={`${r.key}:${section}`} name={current} label={head ? 'Group label' : 'Else label'} placeholder={head ? 'Condition' : 'Otherwise'} />
+          <InlineName name={current} label={head ? 'Group label' : 'Else label'} placeholder={head ? 'Condition' : 'Otherwise'} />
         </NamingContext>
-      </div>
+      </Field>
     );
   };
 
@@ -914,16 +921,17 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   };
 
   /** The field over the message drafted with the keyboard, for its label. */
-  const draftField = (r: MessageRow) => {
-    const style = fieldAt(r, r.x1 + SELF.width + 8);
-    return <div className="seq-field seq-draft" style={style}><DraftField handlers={handlers.draft} naming={drafting === 'naming'} /></div>;
-  };
+  const draftField = (r: MessageRow) => (
+    <Field className="seq-field seq-draft" style={fieldAt(r, r.x1 + SELF.width + 8)}>
+      <DraftField handlers={handlers.draft} naming={drafting === 'naming'} />
+    </Field>
+  );
 
   /** The bar over the selected message, kept in the visible canvas (see InView). */
   const bar = (r: MessageRow) => {
     const at = over((r.x1 + r.x2) / 2 + (r.self ? SELF.width / 2 : 0), r.y);
     return (
-      <InView scroller={scroller} {...at} height={r.height * zoom}>
+      <InView {...at} height={r.height * zoom}>
         <MessageBar context={handlers.context()} />
       </InView>
     );
@@ -1023,33 +1031,71 @@ const BAR_GAP = 6;
  * room, and shifted sideways to stay inside the visible canvas. Measured, so it follows a pan, a
  * zoom or a resize without drawing the canvas again.
  */
-function InView({ scroller, left, top, height, children }: { scroller: RefObject<HTMLDivElement | null>; left: number; top: number; height: number; children: ReactNode }) {
+function InView({ left, top, height, children }: { left: number; top: number; height: number; children: ReactNode }) {
   const anchor = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ dx: 0, above: true });
-  useLayoutEffect(() => {
-    const el = scroller.current!, a = anchor.current!, b = inner.current!;
+  useMeasured(inner, (el) => {
+    const b = inner.current!;
     // Measured: the strip is stuck to the top of the canvas only once the drawing's top is above it.
     const strip = el.querySelector('.seq-header')!;
-    const measure = () => {
-      const view = el.getBoundingClientRect(), at = a.getBoundingClientRect();
-      const w = b.offsetWidth, natural = at.left - w / 2;
-      const dx = slideInside(natural, w, view.left, view.left + el.clientWidth) - natural;
-      const above = at.top - BAR_GAP - b.offsetHeight >= Math.max(strip.getBoundingClientRect().bottom, view.top) + CANVAS_MARGIN;
-      setPlace((p) => (p.dx === dx && p.above === above ? p : { dx, above }));
-    };
-    measure();
-    const off = new AbortController(), resized = new ResizeObserver(measure);
-    el.addEventListener('scroll', measure, { passive: true, signal: off.signal });
-    resized.observe(el);
-    resized.observe(b);
-    return () => { off.abort(); resized.disconnect(); };
-  }, [scroller, left, top]);
+    const view = el.getBoundingClientRect(), at = anchor.current!.getBoundingClientRect();
+    const w = b.offsetWidth, natural = at.left - w / 2;
+    const dx = slideInside(natural, w, view.left, view.left + el.clientWidth) - natural;
+    const above = at.top - BAR_GAP - b.offsetHeight >= Math.max(strip.getBoundingClientRect().bottom, view.top) + CANVAS_MARGIN;
+    setPlace((p) => (p.dx === dx && p.above === above ? p : { dx, above }));
+  }, [left, top]);
   const y = place.above ? `calc(-100% - ${BAR_GAP}px)` : `${height + BAR_GAP}px`;
   return (
     <div ref={anchor} className="seq-over" style={{ left, top }}>
       <div ref={inner} className="seq-over-bar" style={{ transform: `translate(${place.dx}px, ${y})` }}>{children}</div>
     </div>
   );
+}
+
+/** The canvas that scrolls what is laid over its drawing, `el`. Found from it: on the canvas'
+ *  first render, its own ref is set only after the layout effects of what it holds. */
+const canvasOf = (el: Element) => el.closest<HTMLElement>('.seq-canvas')!;
+
+/** Runs `measure` with the canvas of `el` now, and again whenever that canvas scrolls or resizes
+ *  or `el` resizes, until `deps` change. */
+function useMeasured(el: RefObject<HTMLElement | null>, measure: (canvas: HTMLElement) => void, deps: unknown[]) {
+  useLayoutEffect(() => {
+    const view = canvasOf(el.current!), run = () => measure(view);
+    run();
+    const off = new AbortController(), resized = new ResizeObserver(run);
+    view.addEventListener('scroll', run, { passive: true, signal: off.signal });
+    resized.observe(view);
+    resized.observe(el.current!);
+    return () => { off.abort(); resized.disconnect(); };
+  }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/**
+ * A field typed in over the drawing (a name over its head, a label, a note...), at `style` (px in
+ * its sheet), with what floats from it (a group's kinds). Opened, the canvas scrolls it into view;
+ * then it slides sideways the least to stay inside the visible canvas as the canvas pans, zooms or
+ * resizes.
+ */
+function Field({ className, style, children }: { className: string; style: CSSProperties; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  /** How far it is slid. */
+  const dx = useRef(0);
+  /** Its span in the window, what floats from it included, where it is unslid. */
+  const span = () => {
+    const boxes = [ref.current!, ...ref.current!.children].map((c) => c.getBoundingClientRect());
+    return [Math.min(...boxes.map((b) => b.left)) - dx.current, Math.max(...boxes.map((b) => b.right)) - dx.current];
+  };
+  useLayoutEffect(() => {
+    const el = canvasOf(ref.current!), view = el.getBoundingClientRect(), [lo, hi] = span();
+    if (hi > view.right) el.scrollLeft += hi - view.right + 24;
+    else if (lo < view.left) el.scrollLeft += lo - view.left - 24;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useMeasured(ref, (el) => {
+    const view = el.getBoundingClientRect(), [lo, hi] = span();
+    dx.current = slideInside(lo, hi - lo, view.left, view.left + el.clientWidth) - lo;
+    ref.current!.style.translate = dx.current ? `${dx.current}px` : '';
+  }, [style.left, style.top, style.width]);
+  return <div ref={ref} className={className} style={style}>{children}</div>;
 }
 
 /** The label field of a message drafted with the keyboard. Its keys draft it (see DraftHandlers);
