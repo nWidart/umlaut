@@ -75,7 +75,8 @@ fn link_relations<'m>(model: &'m Model, id: &str) -> Vec<&'m crate::model::Relat
         .collect()
 }
 
-fn other_end<'r>(r: &'r crate::model::Relation, id: &str) -> &'r str {
+/// The end of a note's link that is not the note `id`.
+pub(crate) fn other_end<'r>(r: &'r crate::model::Relation, id: &str) -> &'r str {
     if r.from == id { &r.to } else { &r.from }
 }
 

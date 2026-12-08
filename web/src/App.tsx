@@ -28,7 +28,7 @@ import {
 import { BackIcon, FocusIcon, KIND_LABELS, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
 import { renderPng, renderSvg, type Scene } from './exportImage';
-import { ExportDialog, useExportSettings } from './ExportDialog';
+import { ExportDialog, useExportSettings, type SourceFormat } from './ExportDialog';
 import { InteractionContext, type InlineTarget, type Interaction, type SelectionTarget } from './interaction';
 import { NAME_CHAR, displayName, type Version } from './library';
 import { LibraryPage } from './LibraryPage';
@@ -803,6 +803,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     return scope.kind === 'all' ? doc : `${doc} - ${scope.name}`;
   };
 
+  /** The text `format` writes for the diagram `text`. */
+  const sourceOf = (format: SourceFormat, text: string) => (format === 'mmd' ? core.toMermaid(text, kindRef.current ?? undefined) : text);
+
   /** Copies or saves; true when done (false: failed, with a toast, or the save was cancelled). */
   const exportDiagram = async (format: ExportFormat, scope: ExportScope): Promise<boolean> => {
     const name = exportName(scope);
@@ -819,10 +822,14 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     try {
       switch (format) {
         case 'copy-puml':
-          await navigator.clipboard.writeText(text);
-          return copied('the PlantUML source');
+        case 'copy-mmd': {
+          const source = format === 'copy-puml' ? 'puml' : 'mmd';
+          await navigator.clipboard.writeText(sourceOf(source, text));
+          return copied(source === 'puml' ? 'the PlantUML source' : 'the diagram as Mermaid');
+        }
         case 'puml':
-          return await save(`${name}.puml`, new Blob([text], { type: 'text/plain' }));
+        case 'mmd':
+          return await save(`${name}.${format}`, new Blob([sourceOf(format, text)], { type: 'text/plain' }));
         case 'copy-svg':
           await navigator.clipboard.writeText(await renderSvg(scene(scope), exportOptions));
           return copied('the diagram as SVG');
@@ -2670,7 +2677,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
         <ExportDialog
           part={exportShown.part}
           scene={scene}
-          text={exportShown.text}
+          source={(f) => sourceOf(f, exportShown.text)}
           fileName={exportName}
           settings={exportOptions}
           onSettings={setExportOptions}

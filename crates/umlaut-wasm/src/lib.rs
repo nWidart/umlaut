@@ -84,12 +84,22 @@ fn edits(
 /// `undecided_is_sequence`.
 #[wasm_bindgen]
 pub fn parse(src: &str, undecided_is_sequence: bool) -> String {
+    to_json(&read(src, undecided_is_sequence).into_utf16(src))
+}
+
+/// `src` as Mermaid text, read as `parse` reads it.
+#[wasm_bindgen]
+pub fn to_mermaid(src: &str, undecided_is_sequence: bool) -> String {
+    umlaut_core::to_mermaid(&read(src, undecided_is_sequence), src)
+}
+
+fn read(src: &str, undecided_is_sequence: bool) -> umlaut_core::Diagram {
     let undecided = if undecided_is_sequence {
         DiagramKind::Sequence
     } else {
         DiagramKind::Class
     };
-    to_json(&umlaut_core::read_as(src, undecided).into_utf16(src))
+    umlaut_core::read_as(src, undecided)
 }
 
 /// The diagram type `src` asks for: JSON `"class"` or `"sequence"`, `null` when its text does not
