@@ -37,7 +37,7 @@ const TALK = '@startuml\nAlice -> Bob : hello\nBob -> Carol : forward\nCarol -->
 const SHOP = '@startuml\nactor Alice\nparticipant "Web shop" as Shop\n\nAlice -> Shop : order\nShop --> Alice : ok\nShop -> Mailer : notify\n@enduml\n';
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: its title over the participants (over the part in view on a narrow canvas), participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through; a click selects the title, Enter edits it in the inspector, which writes, removes and adds it, and Backspace deletes it', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: its title over the participants (over the part in view on a narrow canvas), participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through; a click selects the title, which is no row: rows go under the declarations, Alt+↓ and Shift-click leave it out; Enter edits it in the inspector, which writes, removes and adds it, and Backspace deletes it', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
@@ -94,6 +94,24 @@ test('a sequence diagram is drawn on its own canvas: its title over the particip
   await title.click();
   await expect(title).toHaveAttribute('aria-selected', 'true');
   await expect(activeLine(page)).toHaveText('title Checkout');
+  // No row: M drafts above the first row drawn, under the declarations and `autonumber`; Alt+↓
+  // moves nothing; a Shift-click selects the row clicked alone, which Backspace deletes alone.
+  await page.keyboard.press('m');
+  await page.keyboard.type('hi');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'participant Courier order 10\n\nCustomer -> Shop : hi\nCustomer -> Shop ++ : Place order\n');
+  await undo(page);
+  expect(await source(page)).toBe(CHECKOUT);
+  await title.click();
+  await page.keyboard.press('Alt+ArrowDown');
+  await (await rowOf(page, 'Delivered')).click({ modifiers: ['Shift'] });
+  await expect(title).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press('Backspace');
+  await expectNotInSource(page, 'Delivered');
+  expect(await source(page)).toBe(CHECKOUT.replace('Customer <- Shop : Delivered\n', ''));
+  await undo(page);
+  await title.click();
   await page.keyboard.press('Enter');
   await expect(field).toBeFocused();
   await expect(field).toHaveValue('Checkout');
@@ -220,7 +238,7 @@ test('the sequence canvas opens at 80% at least, its left edge in view; it pans 
   }
 });
 
-test('the selection goes both ways between the sequence canvas and the source, follows edits and clears with Escape', async ({ page }) => {
+test('the selection goes both ways between the sequence canvas and the source, an `else` band or line selecting its section alone, follows edits and clears with Escape', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
 
@@ -237,10 +255,13 @@ test('the selection goes both ways between the sequence canvas and the source, f
   await expect(selectedRows(page)).toHaveCount(0);
   await expect(activeLine(page)).toHaveText('participant Courier order 10');
 
-  await page.locator('.seq-row[data-type="group"][data-section="1"]').click();
+  const declined = page.locator('.seq-row[data-type="group"][data-section="1"]');
+  await declined.click();
   await expect(activeLine(page)).toHaveText('else payment declined');
-  // The frame's head line and its `else` line.
-  await expect(selectedRows(page)).toHaveCount(2);
+  // Its band alone, as the hint says.
+  await expect(selectedRows(page)).toHaveCount(1);
+  await expect(declined).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.hint-pill')).toContainText('M message in else');
   await expect(courier).toHaveAttribute('aria-selected', 'false');
 
   // Source to canvas: the item at the cursor, scrolled into view; a declaration selects its participant.
@@ -253,6 +274,9 @@ test('the selection goes both ways between the sequence canvas and the source, f
   await page.locator('.cm-line', { hasText: 'boundary "Web shop" as Shop' }).click();
   await expect(page.locator('[data-participant="Shop"]')).toHaveAttribute('aria-selected', 'true');
   await expect(selectedRows(page)).toHaveCount(0);
+  await page.locator('.cm-line', { hasText: 'else payment declined' }).click();
+  await expect(declined).toHaveAttribute('aria-selected', 'true');
+  await expect(selectedRows(page)).toHaveCount(1);
 
   // A line added above moves the text; the same message stays selected.
   await save.click();
@@ -280,6 +304,33 @@ test('the selection goes both ways between the sequence canvas and the source, f
     await expect(activeLine(page)).toHaveText(line);
     await undo(page);
   }
+
+  // So is what a move or a delete leaves: the participant moved or the one beside the one deleted,
+  // the rows moved or unwrapped.
+  const loop = page.locator('.seq-row[data-type="group"]:not([data-section])').nth(1);
+  for (const [pick, act, line] of [
+    [page.locator('[data-participant="Events"]'), () => page.keyboard.press('Alt+ArrowRight'), 'queue Events'],
+    [courier, () => page.keyboard.press('Backspace'), 'collections Workers'],
+    [delivered, () => page.keyboard.press('Alt+ArrowUp'), 'Customer <- Shop : Delivered'],
+    [loop, () => page.keyboard.press('Shift+G'), '  Workers --> Events : packed'],
+  ] as const) {
+    await pick.click();
+    await act();
+    await expect(activeLine(page)).toHaveText(line);
+    await undo(page);
+  }
+  // And each participant named in a row, Tab adding the next (last, so after Courier's `order`).
+  await courier.click();
+  await page.keyboard.press('p');
+  await page.keyboard.type('Bank');
+  await page.keyboard.press('Tab');
+  await expect(activeLine(page)).toHaveText('participant Participant order 10');
+  await page.keyboard.type('Mint');
+  await page.keyboard.press('Enter');
+  await expect(activeLine(page)).toHaveText('participant Mint order 10');
+  await undo(page);
+  await undo(page);
+  await expectNotInSource(page, 'Bank');
 
   await page.keyboard.press('Escape');
   await expect(selectedRows(page)).toHaveCount(0);
@@ -332,7 +383,7 @@ test('the text decides the canvas: messages alone make a sequence diagram, a cla
   await expect(canvas(page)).toHaveCount(0);
 });
 
-test('a participant is added from the dock, its other kinds, the + after the strip or a key, and named on its box: Tab names it and adds the next, a taken name is refused, and each one is one undo step; the + in a gap of the strip, Alt+Shift with an arrow from a head and its menu insert one there', async ({ page }) => {
+test('a participant is added from the dock, its other kinds, the + after the strip or a key, and named on its box: Tab names it and adds the next, which Escape takes back while unnamed, a taken name is refused, and each one is one undo step; the + in a gap of the strip, Alt+Shift with an arrow from a head and its menu insert one there', async ({ page }) => {
   await openSequence(page, TALK);
 
   // The participants that only messages name are declared with it, to keep their places.
@@ -384,6 +435,21 @@ test('a participant is added from the dock, its other kinds, the + after the str
   await expect(nameField(page)).toBeFocused();
   await page.keyboard.press('Escape');
   await expectSource(page, 'participant Participant2\n\nAlice');
+
+  // Escape on the one Tab added, still unnamed, takes it back: as if that Tab were Enter.
+  await page.keyboard.press('p');
+  await nameField(page).fill('Bea');
+  await page.keyboard.press('Tab');
+  await nameField(page).fill('Cy');
+  await page.keyboard.press('Tab');
+  await expect(nameField(page)).toHaveValue('Participant3');
+  await page.keyboard.press('Escape');
+  await expect(nameField(page)).toHaveCount(0);
+  await expectSource(page, 'participant Participant2\nparticipant Bea\nparticipant Cy\n\nAlice');
+  await expect(head(page, 'Cy')).toHaveAttribute('aria-selected', 'true');
+  await undo(page);
+  await expectSource(page, 'participant Participant2\nparticipant Bea\n\nAlice');
+  await undo(page);
 
   // The + in the gap before a head shows under the pointer and inserts one there; Tab names it
   // and inserts the next one right of it.
@@ -1330,7 +1396,7 @@ test('N and the dock\'s Note write a note right of the selected message or over 
   expect(await source(page)).toBe(MOVES);
 });
 
-test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is picked (a click, ↑/↓, or the first word typed, as the hint says) and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one has its label edited by Enter and the message M drafts last in it; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
+test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is picked (a click, ↑/↓, or the first word typed in any case, as the hint says) and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one is named in its menu and deleted alone with its rows, has its label edited by Enter and the message M drafts last in it, also once relabelled or picked in the source; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
   await openSequence(page, MOVES);
   const field = (name: string) => page.getByRole('textbox', { name });
   const groupHead = (n: number) => page.locator('.seq-row[data-type="group"]:not([data-section])').nth(n);
@@ -1371,7 +1437,7 @@ test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is pi
   // The dock's Wrap: a first word that is a kind is the kind.
   await (await rowOf(page, 'hello')).click();
   await dockButton(page, 'Wrap in group').click();
-  await page.keyboard.type('loop 3 times');
+  await page.keyboard.type('Loop 3 times');
   await page.keyboard.press('Enter');
   await expectSource(page, '\nloop 3 times\n  Alice -> Bob : hello\n  note right: first\nend\nalt ok\n');
   await undo(page);
@@ -1392,6 +1458,19 @@ test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is pi
   await page.keyboard.type('maybe');
   await page.keyboard.press('Enter');
   await expectSource(page, '\nopt maybe\n  Alice -> Bob : hello\n');
+
+  // An `else` selected: its menu, the inspector and Delete take it with its rows, not the group.
+  const no = page.locator('.seq-row[data-type="group"][data-section="1"]');
+  await no.click({ button: 'right' });
+  await expect(menu(page).locator('.ctx-title')).toHaveText('else [no]');
+  await expect(menu(page).locator('.ctx-item').last()).toHaveText('Delete else and 1 row⌫');
+  await page.keyboard.press('Escape');
+  await expect(inspector(page).getByRole('button', { name: 'Delete else and 1 row' })).toBeVisible();
+  await page.keyboard.press('Backspace');
+  await expectSource(page, 'alt ok\n  Bob -> Carol : forward\nend\nCarol');
+  await expect(groupHead(1)).toHaveAttribute('aria-selected', 'true');
+  await undo(page);
+  await expectSource(page, 'else no\n  Bob -> Alice : sorry\nend\n');
 
   // The selected alt's + else adds a section, labelled over its band; a double-click on the band
   // edits it, and the inspector lists it.
@@ -1426,6 +1505,28 @@ test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is pi
     await expectSource(page, 'else never\n  Alice -> Bob : why\nend\n');
     await undo(page);
   }
+  // Relabelled, or its line picked in the source, it stays selected for M and the dock's Message.
+  await elseBand.click();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('nope');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'else nope\nend\n');
+  await expect(elseBand).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('m');
+  await page.keyboard.type('why');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'else nope\n  Alice -> Bob : why\nend\n');
+  await undo(page);
+  await undo(page);
+  await page.locator('.cm-line', { hasText: 'else never' }).click();
+  await expect(elseBand).toHaveAttribute('aria-selected', 'true');
+  await dockButton(page, 'Message').click();
+  await page.keyboard.type('why');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expectSource(page, 'else never\n  Alice -> Bob : why\nend\n');
+  await undo(page);
 
   // Unwrapped from its menu: its rows stay, selected.
   await groupHead(0).click({ button: 'right' });

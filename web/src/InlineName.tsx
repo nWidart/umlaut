@@ -11,8 +11,8 @@ export interface Naming {
   /** Enter (`final` false) or leaving the field (`final` true). Returns false when the name is
    *  refused and the field stays open. */
   commit(name: string, final: boolean): boolean;
-  /** Escape: the element keeps the name it was created with. */
-  cancel(): void;
+  /** Escape, with what the field holds: the element keeps the name it was created with. */
+  cancel(typed: string): void;
   /** Tab, where a row of new elements is named one after the other: commits like Enter, then
    *  creates the next one and names it. Returns false when the name is refused. */
   next?(name: string): boolean;
@@ -62,7 +62,7 @@ export function InlineName({ name, label = 'Name', placeholder, breaks = false, 
         } else if (e.key === 'Escape') {
           e.preventDefault();
           done.current = true;
-          cancel();
+          cancel(el.value);
         } else if (e.key === 'Tab' && !e.shiftKey && next) {
           e.preventDefault();
           done.current = next(el.value);

@@ -223,9 +223,14 @@ function groupHead(g: Group): { tab: string; label: string | null; width: number
 }
 
 const bracketed = (label: string | null) => (label ? `[${label}]` : '');
+/** A keyword and the label beside it: "alt [paid]". */
+const titled = (keyword: string, label: string | null) => `${keyword}${label ? ` ${bracketed(label)}` : ''}`;
 
 /** A frame section as its tab and label read: "alt [paid]"; `label` instead of the head line's. */
-export const groupTitle = (g: Group, label = groupHead(g).label) => `${groupHead(g).tab}${label ? ` ${bracketed(label)}` : ''}`;
+export const groupTitle = (g: Group, label = groupHead(g).label) => titled(groupHead(g).tab, label);
+/** Section `section` of group `g` as its line reads: the whole group's title for its head line
+ *  (0), else "else [declined]". */
+export const sectionTitle = (g: Group, section = 0) => (section ? titled('else', g.sections[section]?.label ?? null) : groupTitle(g));
 
 /** The left edge of a frame's tab pill, its width, and where the label beside it starts. */
 export const tabWidth = (tab: string) => textWidth(tab, SEQ_FONTS.tab) + 14;
@@ -248,6 +253,14 @@ export const hasLabel = <T extends { type: string }>(it: T | null | undefined): 
 
 /** Whether the item `key` is the title of `model`, drawn over the participants. */
 export const isTitle = (model: SequenceModel | null | undefined, key: string | null | undefined) => key != null && key === model?.title?.key;
+/** Whether item `it` of `model` is drawn as no row: the title, over the participants, and a plain
+ *  `autonumber`, by the numbers. */
+export const isHidden = (model: SequenceModel, it: SeqItem) => isTitle(model, it.key) || (it.type === 'raw' && /^autonumber$/i.test(it.text.trim()));
+/** The first gap of the body: above its first row drawn, else last in it. */
+export function firstGap(model: SequenceModel): SlotAt {
+  const first = model.items.find((it) => !isHidden(model, it));
+  return first ? { before: first.key } : { end: true };
+}
 
 /** The kinds of group the canvas writes, in the order its pickers list them. */
 export const GROUP_KINDS: GroupKind[] = ['alt', 'opt', 'loop', 'par', 'break', 'critical', 'group'];
@@ -256,9 +269,11 @@ export const GROUP_KINDS: GroupKind[] = ['alt', 'opt', 'loop', 'par', 'break', '
 export const ELSE_KINDS: readonly GroupKind[] = ['alt', 'par', 'critical', 'group'];
 /** Whether the canvas offers `+ else` on group `g`: one of ELSE_KINDS, or one with an `else` already. */
 export const takesElse = (g: Group) => ELSE_KINDS.includes(g.kind) || g.sections.length > 1;
-/** How many rows group `g` holds, those of the groups in it included. */
-export const rowsIn = (g: Group): number =>
-  g.sections.reduce((n, s) => n + s.items.reduce((m, it) => m + 1 + (it.type === 'group' ? rowsIn(it) : 0), 0), 0);
+/** How many rows group `g` (or only its section `section`) holds, those of the groups in it
+ *  included. */
+export const rowsIn = (g: Group, section?: number): number =>
+  (section === undefined ? g.sections : g.sections.slice(section, section + 1))
+    .reduce((n, s) => n + s.items.reduce((m, it) => m + 1 + (it.type === 'group' ? rowsIn(it) : 0), 0), 0);
 
 /** The message with key `key`, if that item is one. */
 export function messageIn(items: SeqItem[], key: string): Message | null {
@@ -287,6 +302,14 @@ export function noteIn(items: SeqItem[], key: string): { note: SeqNote; on: Mess
 /** The text a click on statement `it` selects in the source: a group's head line, or the `else`
  *  line of its section `section`; any other statement's whole text. */
 export const pickedRange = (it: SeqItem | SeqNote, section = 0): Range => ('type' in it && it.type === 'group' ? it.sections[section].headRange : it.range);
+
+/** The section of group `it` whose `else` line holds offset `at`; undefined elsewhere (its head
+ *  line too) and for any other statement. */
+export function sectionAt(it: SeqItem | SeqNote, at: number): number | undefined {
+  if (!('type' in it) || it.type !== 'group') return undefined;
+  const i = it.sections.findIndex((s) => s.headRange.start <= at && at <= s.headRange.end);
+  return i > 0 ? i : undefined;
+}
 
 /** The note on message `item` (an item at offset `at`, see itemAt) that holds `at`. */
 export const noteAt = (item: SeqItem | null | undefined, at: number) =>
@@ -324,12 +347,13 @@ export function holderOf(items: SeqItem[], key: string, end: SlotAt = { end: tru
   return null;
 }
 
-/** The keys of the items from `a` to `b` (either first) when one list holds both; else `a`'s. */
-export function rowsBetween(items: SeqItem[], a: string, b: string): string[] {
-  const h = holderOf(items, a);
+/** The keys of the rows of `model` from `a` to `b` (either first) when one list holds both, the
+ *  lines not drawn (see isHidden) left out; else `a`'s. */
+export function rowsBetween(model: SequenceModel, a: string, b: string): string[] {
+  const h = holderOf(model.items, a);
   const j = h?.list.findIndex((it) => it.key === b) ?? -1;
   if (!h || j < 0) return [a];
-  return h.list.slice(Math.min(h.index, j), Math.max(h.index, j) + 1).map((it) => it.key);
+  return h.list.slice(Math.min(h.index, j), Math.max(h.index, j) + 1).filter((it) => !isHidden(model, it)).map((it) => it.key);
 }
 
 /** Whether two gaps are the same. */
@@ -487,8 +511,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
     /** The row above, when it is a note: a `/ note` goes beside it. */
     let noteAbove: { y: number; bottom: number } | null = null;
     for (const [i, it] of items.entries()) {
-      // The title's line is drawn over the participants, a plain `autonumber` by the numbers.
-      if (isTitle(model, it.key) || (it.type === 'raw' && /^autonumber$/i.test(it.text.trim()))) continue;
+      if (isHidden(model, it)) continue;
       // A `/ note` is beside the note above it: nothing goes between the two.
       if (!(it.type === 'note' && it.aligned && noteAbove)) slots.push({ y, at: { before: it.key }, prev: above(i), scope, frame });
       const base = { key: it.key, range: it.range, y, depth };

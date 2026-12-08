@@ -116,6 +116,9 @@ export interface AppCommands extends Interaction {
   /** Deletes rows of the sequence canvas (side by side in one section, in text order), or a note
    *  on a message, with the lines that depend on them (one undo step). */
   deleteRows(keys: string[]): void;
+  /** Deletes section `section` (from 1) of group `key`: its `else` line with the rows it holds
+   *  (one undo step). */
+  deleteElse(key: string, section: number): void;
   /** Shows the sequence diagram's title in the inspector, to edit. */
   editTitle(): void;
   /** Selects the row above (-1) or below (1) the selected rows of the sequence canvas. Below a
@@ -603,6 +606,8 @@ const titlePicked = (c: ActionContext) => isTitle(c.sequence, c.item?.key);
 
 /** The selected row, when it is a group. */
 const groupOf = (c: ActionContext): Group | null => (c.item?.type === 'group' ? c.item : null);
+/** Whether an `else` section of the group selected alone is selected. */
+const elsePicked = (c: ActionContext) => c.rows.length === 1 && !!groupOf(c) && !!c.section;
 
 const groupActions: Action[] = [
   {
@@ -647,7 +652,7 @@ const rowActions: Action[] = [
   })),
   ...([['up', -1, 'ArrowUp'], ['down', 1, 'ArrowDown']] as const).map(([dir, by, key]): Action => ({
     id: `row.move.${dir}`, group: 'Row', label: (c) => `Move ${c.rows.length > 1 ? 'rows' : 'row'} ${dir}`, keys: [`Alt+${key}`],
-    enabled: (c) => c.rows.length > 0,
+    enabled: (c) => c.rows.length > 0 && !titlePicked(c),
     run: (c) => c.app.moveRowsBy(by),
   })),
   {
@@ -687,11 +692,14 @@ const rowActions: Action[] = [
     id: 'row.delete', group: 'Row', keys: ['Backspace', 'Delete'], danger: true,
     label: (c) => {
       if (c.rows.length > 1) return `Delete ${c.rows.length} rows`;
-      const g = groupOf(c), n = g ? rowsIn(g) : 0;
-      return !g ? 'Delete' : n ? `Delete group and ${plural(n, 'row')}` : 'Delete group';
+      const g = groupOf(c);
+      if (!g) return 'Delete';
+      // A section selected: its `else` with its rows; the whole group only from its head.
+      const what = elsePicked(c) ? 'else' : 'group', n = rowsIn(g, elsePicked(c) ? c.section : undefined);
+      return n ? `Delete ${what} and ${plural(n, 'row')}` : `Delete ${what}`;
     },
     enabled: (c) => c.rows.length > 1 || (!!c.item && !c.message && !c.seqNote),
-    run: (c) => c.app.deleteRows(c.rows),
+    run: (c) => (elsePicked(c) ? c.app.deleteElse(c.item!.key, c.section!) : c.app.deleteRows(c.rows)),
   },
 ];
 

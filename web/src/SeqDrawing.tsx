@@ -22,6 +22,8 @@ interface Props {
   part: 'all' | 'header' | 'body';
   /** What is selected on the canvas: an item of the body (by key) or a participant (by id). */
   pickedItem?: string | null;
+  /** Of a group picked: the section selected alone (1 on: an `else`), when one is. */
+  pickedSection?: number;
   pickedParticipant?: string | null;
   /** The participant whose head Tab lands on: the heads are one tab stop, the arrow keys go
    *  between them. */
@@ -94,8 +96,11 @@ export function arrowHead(kind: SeqHead, x: number, y: number, dir: number, colo
 }
 
 // Memoised: a dragged head redraws the strip on every move, not the body under it.
-export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedParticipant = null, tabStop = null, drag = null, labeling = null, labelSection = 0, range, lifted = null, fresh = null, marks = null }: Props) {
+export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem = null, pickedSection, pickedParticipant = null, tabStop = null, drag = null, labeling = null, labelSection = 0, range, lifted = null, fresh = null, marks = null }: Props) {
   const picked = (key: string) => key === pickedItem || !!range?.has(key);
+  /** Whether band `section` of row `key` is selected: a group's `else` selected alone is the only
+   *  band of its group that is. */
+  const bandPicked = (key: string, section = 0) => picked(key) && (key !== pickedItem || !pickedSection || section === pickedSection);
   const { x0, width, height } = layout;
   const interactive = part !== 'all';
   const sans = sansFont(t);
@@ -308,7 +313,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
       <g key={r.key} data-group={r.key} {...(mark && !change && dim)}>
         <rect
           x={f.x + 0.5} y={f.y + 0.5} width={f.width - 1} height={f.height - 1} rx={8}
-          {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(change ? change.color : picked(r.key) ? 'accent' : 'package-border'))}
+          {...fill(t(FRAME_FILLS[r.depth % 3]))} {...stroke(t(change ? change.color : bandPicked(r.key) ? 'accent' : 'package-border'))}
           strokeDasharray={mark?.status === 'removed' ? DASH : undefined}
         />
         {r.sections.map((s, i) => {
@@ -396,7 +401,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     const one = (y: number, h: number, section?: number) => (
       <rect
         key={`${r.key}:${section ?? 0}`} className="seq-row" data-seq-item={r.key} data-type={r.type} data-section={section}
-        aria-selected={picked(r.key)} x={x0} y={y} width={width} height={h}
+        aria-selected={bandPicked(r.key, section)} x={x0} y={y} width={width} height={h}
       />
     );
     // A note on a message takes its own clicks, over the message's band.
