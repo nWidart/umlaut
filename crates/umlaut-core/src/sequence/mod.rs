@@ -17,7 +17,8 @@ pub use edit::{
     set_participant_order, set_participant_stereotypes, statement,
 };
 pub use groups::{
-    add_else, remove_else, set_group_kind, set_section_label, unwrap_group, wrap_blocks,
+    add_else, delete_else, remove_else, set_group_kind, set_section_label, unwrap_group,
+    wrap_blocks,
 };
 pub use items::{
     ItemEdit, ItemSpec, Slot, add_item, delete_blocks, delete_item, set_item_label, set_title,

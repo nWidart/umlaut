@@ -13,7 +13,7 @@ use super::items::{
     ItemEdit, Slot, aligned, block_end, blocks, checked, entries, entry_at, filled_lines,
     group_unit, index, item_edit, one_line, own_lines, place, unit,
 };
-use super::model::{Group, GroupKind, Item, StatementRef};
+use super::model::{Group, GroupKind, Item, Section, StatementRef};
 use crate::edit::{EditError, TextEdit};
 use crate::model::{Range, tokens};
 use crate::refactor::removal_edits;
@@ -56,7 +56,7 @@ fn group<'m>(ctx: &'m Ctx, r: &StatementRef) -> Result<&'m Group, EditError> {
 fn parent<'m>(items: &'m [Item], r: &StatementRef) -> Option<&'m Group> {
     items.iter().find_map(|it| {
         let Item::Group(g) = it else { return None };
-        let holds = |s: &super::model::Section| index(&s.items, r).is_some();
+        let holds = |s: &Section| index(&s.items, r).is_some();
         if g.sections.iter().any(holds) {
             return Some(g);
         }
@@ -125,21 +125,26 @@ pub fn wrap_blocks(
     item_edit(&ctx, joined(edits), &expect, span.start)
 }
 
+/// The `end` line of the group `g` that `r` refers to.
+fn end_line(ctx: &Ctx, r: &StatementRef, g: &Group) -> Result<Range, EditError> {
+    let node = node_of(ctx, r, r.at, &[GROUP])?;
+    let own = node.children_with_tokens().filter_map(|e| e.into_token());
+    let Some(end) = own.into_iter().find(|t| t.kind() == WORD) else {
+        return err("the group has no `end`: add it in the source");
+    };
+    Ok(Range {
+        start: usize::from(end.text_range().start()) as u32,
+        end: g.range.end,
+    })
+}
+
 /// Unwraps the group `r`: its head line, its `else` lines and its `end` go, and what it holds
 /// stays where it is, in text order, with one level of blanks less. The labels of its `else`s go
 /// with their lines.
 pub fn unwrap_group(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditError> {
     let ctx = read(src)?;
     let g = group(&ctx, r)?;
-    let node = node_of(&ctx, r, r.at, &[GROUP])?;
-    let own = node.children_with_tokens().filter_map(|e| e.into_token());
-    let Some(end) = own.into_iter().find(|t| t.kind() == WORD) else {
-        return err("the group has no `end`: add it in the source");
-    };
-    let end = Range {
-        start: usize::from(end.text_range().start()) as u32,
-        end: g.range.end,
-    };
+    let end = end_line(&ctx, r, g)?;
     let lines: Vec<Range> = g
         .sections
         .iter()
@@ -283,14 +288,24 @@ pub fn add_else(src: &str, slot: &Slot, label: Option<&str>) -> Result<ItemEdit,
     )
 }
 
+/// The group `r` and its section `section`, one an `else` opens (from 1).
+fn else_of<'m>(
+    ctx: &'m Ctx,
+    r: &StatementRef,
+    section: usize,
+) -> Result<(&'m Group, &'m Section), EditError> {
+    let g = group(ctx, r)?;
+    match g.sections.get(section).filter(|_| section > 0) {
+        Some(s) => Ok((g, s)),
+        None => err("the group has no such `else`"),
+    }
+}
+
 /// Removes the `else` that opens section `section` (from 1) of the group `r`: what that section
 /// holds joins the one above it.
 pub fn remove_else(src: &str, r: &StatementRef, section: usize) -> Result<ItemEdit, EditError> {
     let ctx = read(src)?;
-    let g = group(&ctx, r)?;
-    let Some(s) = g.sections.get(section).filter(|_| section > 0) else {
-        return err("the group has no such `else`");
-    };
+    let (g, s) = else_of(&ctx, r, section)?;
     let Some(line) = own_lines(src, s.head_range) else {
         return err("the `else` shares a line with another statement: remove it in the source");
     };
@@ -298,4 +313,27 @@ pub fn remove_else(src: &str, r: &StatementRef, section: usize) -> Result<ItemEd
     expect.remove(entry_at(&expect, s.head_range.start));
     let entry = entry_at(&expect, g.range.start);
     item_edit(&ctx, removal_edits(vec![line]), &expect, entry)
+}
+
+/// Deletes section `section` (from 1) of the group `r`: its `else` line and every line up to the
+/// next `else` or the `end`, comments and blank lines too. A participant only it named is
+/// declared. Returns where the group starts.
+pub fn delete_else(src: &str, r: &StatementRef, section: usize) -> Result<ItemEdit, EditError> {
+    let ctx = read(src)?;
+    let (g, s) = else_of(&ctx, r, section)?;
+    let next = match g.sections.get(section + 1) {
+        Some(n) => n.head_range,
+        None => end_line(&ctx, r, g)?,
+    };
+    let (Some(head), Some(next)) = (own_lines(src, s.head_range), own_lines(src, next)) else {
+        return err("the `else` shares a line with another statement: delete it in the source");
+    };
+    let cut = Range {
+        start: head.start,
+        end: next.start,
+    };
+    let mut expect = shape(&ctx.model, &same, None);
+    expect.retain(|e| !(cut.start..cut.end).contains(&e.at));
+    let entry = entry_at(&expect, g.range.start);
+    item_edit(&ctx, removal_edits(vec![cut]), &expect, entry)
 }

@@ -718,3 +718,11 @@ pub fn remove_else(src: &str, group: &str, section: usize) -> Result<String, Ref
     let r = statement_ref(src, group)?;
     item_edit_json(src, umlaut_core::sequence::remove_else(src, &r, section))
 }
+
+/// Deletes section `section` (from 1) of group `group`: its `else` line and every line up to the
+/// next `else` or the `end`. Returns `{ edits, at }`, `at` where the group starts.
+#[wasm_bindgen]
+pub fn delete_else(src: &str, group: &str, section: usize) -> Result<String, Refusal> {
+    let r = statement_ref(src, group)?;
+    item_edit_json(src, umlaut_core::sequence::delete_else(src, &r, section))
+}
