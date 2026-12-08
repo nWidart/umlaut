@@ -351,7 +351,7 @@ export const SeqDrawing = memo(function SeqDrawing({ layout, t, part, pickedItem
     /** A label of the frame's head line (section 0) or of an `else` line, in its change's colour. */
     const label = (text: string, x: number, y: number, section: number) => {
       const change = changeOf(mark?.sections?.[section]?.status);
-      return <text x={x} y={baseline(y, 12)} {...sans(12)} fill={t(change ? change.color : 'text-secondary')} {...(change ? {} : rim)}>[{text}]</text>;
+      return <text data-condition={`${r.key}:${section}`} x={x} y={baseline(y, 12)} {...sans(12)} fill={t(change ? change.color : 'text-secondary')} {...(change ? {} : rim)}>[{text}]</text>;
     };
     return (
       <g key={r.key}>
