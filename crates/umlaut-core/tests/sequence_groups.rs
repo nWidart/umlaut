@@ -3,8 +3,8 @@
 //! that keep comments, formatting and what the other statements say.
 
 use umlaut_core::sequence::{
-    self, GroupKind, Item, ItemSpec, Slot, StatementRef, add_else, add_item, remove_else,
-    set_group_kind, set_item_label, set_section_label, unwrap_group, wrap_blocks,
+    self, GroupKind, Item, ItemSpec, Slot, StatementRef, add_else, add_item, delete_else,
+    remove_else, set_group_kind, set_item_label, set_section_label, unwrap_group, wrap_blocks,
 };
 use umlaut_core::{Cause, EditError, apply};
 
@@ -271,6 +271,48 @@ fn else_is_added_at_the_end_of_a_section_or_above_a_row_and_removed_into_the_sec
     };
     assert_eq!((g.sections.len(), g.sections[0].items.len()), (1, 2));
     assert!(remove_else(DOC, &alt, 0).is_err());
+}
+
+#[test]
+fn delete_else_cuts_its_lines_with_their_comments_and_declares_who_only_it_named() {
+    let alt = nth(DOC, "group", 0);
+    let r = delete_else(DOC, &alt, 1).unwrap();
+    let out = apply(DOC, &r.edits);
+    assert_eq!(
+        out,
+        DOC.replace("else declined\n  ' none\n  Bob -> Alice : five\n", "")
+    );
+    assert_eq!(&out[r.at as usize..][..8], "alt#Gold");
+    assert!(delete_else(DOC, &alt, 0).is_err());
+    assert!(delete_else(DOC, &alt, 2).is_err());
+
+    // A middle section, up to the next `else`; Carol, named only there, stays declared.
+    let src = "\
+@startuml
+participant Alice
+alt one
+  Alice -> Alice : a
+else two
+  ' about b
+  Alice -> Carol : b
+else three
+  Alice -> Alice : c
+end
+@enduml
+";
+    let alt = nth(src, "group", 0);
+    let out = apply(src, &delete_else(src, &alt, 1).unwrap().edits);
+    assert!(
+        out.contains("  Alice -> Alice : a\nelse three\n  Alice -> Alice : c\nend\n"),
+        "{out}"
+    );
+    assert!(!out.contains("about b"), "{out}");
+    let ids: Vec<_> = sequence::analyze(&out)
+        .participants
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ids, ["Alice", "Carol"]);
 }
 
 #[test]

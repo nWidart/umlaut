@@ -612,7 +612,8 @@ const elsePicked = (c: ActionContext) => c.rows.length === 1 && !!groupOf(c) && 
 const groupActions: Action[] = [
   {
     id: 'sequence.wrap', group: 'Row', label: 'Wrap in group', keys: ['G'],
-    enabled: (c) => !!c.sequence && c.rows.length > 0 && !titlePicked(c),
+    // An `else` selected: New group writes one inside it.
+    enabled: (c) => !!c.sequence && c.rows.length > 0 && !titlePicked(c) && !elsePicked(c),
     run: (c) => c.app.wrapRows(),
   },
   {
@@ -652,7 +653,7 @@ const rowActions: Action[] = [
   })),
   ...([['up', -1, 'ArrowUp'], ['down', 1, 'ArrowDown']] as const).map(([dir, by, key]): Action => ({
     id: `row.move.${dir}`, group: 'Row', label: (c) => `Move ${c.rows.length > 1 ? 'rows' : 'row'} ${dir}`, keys: [`Alt+${key}`],
-    enabled: (c) => c.rows.length > 0 && !titlePicked(c),
+    enabled: (c) => c.rows.length > 0 && !titlePicked(c) && !elsePicked(c),
     run: (c) => c.app.moveRowsBy(by),
   })),
   {

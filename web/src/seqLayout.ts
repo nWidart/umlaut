@@ -3,6 +3,7 @@
 // export and the library's miniature draw the same picture. Participants are columns, spaced so
 // that every label between two of them fits; the body's items are rows, top to bottom.
 import { FONTS, GAP, ICON, LINE_H, NOTE_BAR, TITLE_PAD, stereoText, textWidth, type Rect } from './geometry';
+import { flatItems } from './anchors';
 import type { Group, GroupKind, Message, Participant, ParticipantBox, Range, SeqEnd, SeqItem, SeqNote, SequenceModel, Slot } from './model';
 
 export const SEQ_FONTS = {
@@ -383,10 +384,24 @@ export function insertItem(items: SeqItem[], slot: SlotAt, item: SeqItem): SeqIt
   });
 }
 
+/** The message nearest above gap `slot` of `model` in text order, in any frame; null when none is. */
+export function messageBefore(model: SequenceModel, slot: SlotAt): Message | null {
+  let at = Infinity;
+  if ('before' in slot) at = findItem(model.items, slot.before)?.range.start ?? at;
+  else if ('endOf' in slot) {
+    const g = findItem(model.items, slot.endOf);
+    if (g?.type === 'group') at = g.sections[slot.section + 1]?.headRange.start ?? g.range.end;
+  }
+  return flatItems(model.items).findLast((it): it is Message => 'type' in it && it.type === 'message' && it.range.start < at) ?? null;
+}
+
 /** Whether a message from `from` to `to` right under `prev` answers it: `prev` is the same call
  *  the other way. The canvas then draws a reply (`-->`). */
 export const answers = (prev: Message | null, from: string, to: string) =>
   !!prev && from !== to && !prev.dashed && 'id' in prev.from && 'id' in prev.to && prev.from.id === to && prev.to.id === from;
+
+/** Whether message `m` is the reply to the call `call`: dashed, from its receiver to its sender. */
+export const repliesTo = (m: Message, call: Message) => m.dashed && 'id' in m.from && 'id' in m.to && answers(call, m.from.id, m.to.id);
 
 /** The innermost item whose text holds `offset`. */
 export function itemAt(items: SeqItem[], offset: number): SeqItem | undefined {

@@ -708,7 +708,7 @@ function GroupFields({ g, context, statementRef }: { g: Group; context: ActionCo
           {g.sections.slice(1).map((s, i) => (
             <div key={s.headRange.start} className="group-section">
               <CommitInput aria-label={`Else ${i + 1} label`} value={s.label ?? ''} placeholder="else" steps={label(i + 1)} select={select} />
-              <button type="button" className="icon-btn" aria-label={`Remove else ${i + 1}`} title="Remove this else: its rows join the section above" onClick={() => apply(removeElse(i + 1), select)}>
+              <button type="button" className="icon-btn" aria-label={`Remove else ${i + 1}, keep its rows`} title="Remove else, keep its rows" onClick={() => apply(removeElse(i + 1), select)}>
                 <CloseIcon size={12} />
               </button>
             </div>

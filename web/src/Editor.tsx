@@ -23,6 +23,10 @@ export interface EditorHandle {
    *  `onUndoLast` only: the caller applies its replacement edits right after. Otherwise leaves the
    *  text as it is and returns false. */
   undoLast(before: string): boolean;
+  /** Undoes the last step when that brings the text back to `before`, as undoLast, and keeps it
+   *  out of the redo history: the step before it is undone and made again as a new step.
+   *  Reported to `onChange` as one change from the history. */
+  dropLast(before: string): boolean;
 }
 
 interface Props {
@@ -80,9 +84,10 @@ const NUDGE = 'input.type.nudge';
 export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory, readOnly = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  /** Set while `undoLast` probes the history: those changes are not reported, the last one kept. */
+  /** Set while `undoLast` and `dropLast` probe the history: those changes are not reported, the
+   *  last one kept. */
   const quiet = useRef(false);
-  const probed = useRef<ChangeDesc | null>(null);
+  const probed = useRef<ChangeSet | null>(null);
   const onUndoLastRef = useRef(onUndoLast);
   onUndoLastRef.current = onUndoLast;
   const onChangeRef = useRef(onChange);
@@ -135,6 +140,25 @@ export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory
     view.current!.dispatch({ effects: readOnlyState.reconfigure(readOnly ? EditorState.readOnly.of(true) : []) });
   }, [readOnly]);
 
+  /** Runs `f` without reporting the changes it makes; `probed` holds the last one. */
+  const silent = <T,>(f: () => T): T => {
+    quiet.current = true;
+    probed.current = null;
+    try {
+      return f();
+    } finally {
+      quiet.current = false;
+    }
+  };
+  /** Undoes the last step when that brings the text back to `before`, unreported: what it changed,
+   *  else null (and the text as it was). */
+  const undoTo = (v: EditorView, before: string) => silent(() => {
+    if (!undo(v)) return null;
+    if (v.state.doc.toString() === before) return probed.current;
+    redo(v); // the last step was not the one that left `before`
+    return null;
+  });
+
   useImperativeHandle(ref, () => ({
     getText: () => view.current!.state.doc.toString(),
     applyEdits: (batches, nudge) => {
@@ -165,19 +189,19 @@ export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory
     undo: () => undo(view.current!),
     redo: () => redo(view.current!),
     undoLast: (before) => {
-      const v = view.current!;
-      quiet.current = true;
-      probed.current = null;
-      try {
-        if (!undo(v)) return false;
-        if (v.state.doc.toString() !== before) {
-          redo(v); // the last step was not the one that left `before`
-          return false;
-        }
-      } finally {
-        quiet.current = false;
-      }
-      if (probed.current) onUndoLastRef.current?.(probed.current);
+      const changes = undoTo(view.current!, before);
+      if (changes) onUndoLastRef.current?.(changes);
+      return !!changes;
+    },
+    dropLast: (before) => {
+      const v = view.current!, dropped = undoTo(v, before);
+      if (!dropped) return false;
+      // A new step empties the redo history: the one before, undone and made again.
+      const doc = v.state.doc, back = silent(() => (undo(v) ? probed.current : null));
+      if (back) silent(() => v.dispatch({ changes: back.invert(doc), userEvent: 'input.canvas', annotations: isolateHistory.of('full') }));
+      lastNudge.current = null;
+      onChangeRef.current(v.state.doc.toString(), dropped, true);
+      onHistoryRef.current?.(undoDepth(v.state) > 0, redoDepth(v.state) > 0);
       return true;
     },
     select: ({ start, end }) => {
