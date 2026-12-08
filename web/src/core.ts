@@ -340,6 +340,11 @@ export const setSectionLabel = (text: string, group: StatementRef, section: numb
 export const addElse = (text: string, slot: Slot, label: string): ItemEdit =>
   JSON.parse(wasm.add_else(text, JSON.stringify(slot), label));
 
+/** Deletes section `section` (from 1): its `else` line and every line up to the next `else` or
+ *  the `end`, comments too. */
+export const deleteElse = (text: string, group: StatementRef, section: number): ItemEdit =>
+  JSON.parse(wasm.delete_else(text, JSON.stringify(group), section));
+
 /** Removes the `else` opening section `section` (from 1): what it held joins the section above. */
 export const removeElse = (text: string, group: StatementRef, section: number): ItemEdit =>
   JSON.parse(wasm.remove_else(text, JSON.stringify(group), section));

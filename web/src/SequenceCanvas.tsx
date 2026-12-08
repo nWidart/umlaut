@@ -227,16 +227,23 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const { id: naming, session } = useNaming();
   const [drag, setDrag] = useState<Drag | null>(null);
   /** The lifeline (by place) and the gap whose dot shows under the pointer. */
-  const [dot, setDot] = useState<{ column: number; slot: number } | null>(null);
+  const [dotOn, setDot] = useState<{ column: number; slot: number } | null>(null);
   /** The gap (by index) whose `+` shows in the gutter, under the pointer. */
-  const [gutter, setGutter] = useState<number | null>(null);
-  const [gesture, setGesture] = useState<Gesture | null>(null);
+  const [gutterOn, setGutter] = useState<number | null>(null);
+  const [gestureOn, setGesture] = useState<Gesture | null>(null);
+  /** The layout the three above index into: until the effect below drops them, a new one (the text
+   *  changed under them) has none. */
+  const targetsOf = useRef(layout);
+  const [dot, gutter, gesture] = targetsOf.current === layout ? [dotOn, gutterOn, gestureOn] : [null, null, null];
   /** Whether the pointer is on what a row draws, which a drag up or down moves. */
   const [grabbing, setGrabbing] = useState(false);
   /** Ends the gesture under way without writing anything. */
   const cancel = useRef<(() => void) | null>(null);
   // A gesture is about the drawing it started on: a change to the text ends it.
-  useEffect(() => () => { cancel.current?.(); setDot(null); setGutter(null); }, [layout]);
+  useEffect(() => {
+    targetsOf.current = layout;
+    return () => { cancel.current?.(); setDot(null); setGutter(null); };
+  }, [layout]);
   const zoomNow = useRef(zoom);
   zoomNow.current = zoom;
 
@@ -506,6 +513,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   // lifted; a line shows the gap it would go into and a badge the frame that gap is in.
   const lift = (start: { clientY: number }, row: SeqRow) => {
     const rows = range.includes(row.key) ? range : [row.key];
+    // A row lifted alone is selected: the inspector shows it.
+    if (rows !== range) handlers.pick(row.type === 'group' ? pickedRange(row.group) : row.range, { item: row.key });
     const [first, last] = [rows[0], rows.at(-1)!];
     const items = layout.rows.filter((r) => rows.includes(r.key));
     const held = items.flatMap((r) => (r.type === 'group' ? flatItems(r.group.sections.flatMap((s) => s.items)) : []));
