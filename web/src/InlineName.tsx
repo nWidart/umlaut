@@ -5,6 +5,9 @@ import { TextArea, TextInput } from './TextInput';
 /** The element being named on the canvas, right after it was created. */
 export interface Naming {
   id: string | null;
+  /** Changes with each element named, so that each gets a field of its own: the next of a row
+   *  can take the id the one before had. */
+  session?: number;
   /** Enter (`final` false) or leaving the field (`final` true). Returns false when the name is
    *  refused and the field stays open. */
   commit(name: string, final: boolean): boolean;

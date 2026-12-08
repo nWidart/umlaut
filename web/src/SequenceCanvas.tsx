@@ -208,7 +208,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const width = layout.width + 2 * PAD + ADD.gap + 2 * ADD.r + GUTTER.width;
   /** Where the sheet starts, in the drawing's units: the gutter, then the drawing. */
   const left = x0 - PAD - GUTTER.width;
-  const naming = useNaming().id;
+  const { id: naming, session } = useNaming();
   const [drag, setDrag] = useState<Drag | null>(null);
   /** The lifeline (by place) and the gap whose dot shows under the pointer. */
   const [dot, setDot] = useState<{ column: number; slot: number } | null>(null);
@@ -688,7 +688,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     if (!c) return null;
     const w = Math.max(c.head.width * zoom, 132);
     const style = { left: (c.x - left) * zoom - w / 2, top: (c.head.y - top) * zoom, width: w, height: c.head.height * zoom };
-    return <div className="seq-name" style={style}><InlineName key={c.p.id} name={c.p.label} /></div>;
+    return <div className="seq-name" style={style}><InlineName key={`${c.p.id}:${session}`} name={c.p.label} /></div>;
   };
   const named = columns.find((c) => c.p.id === naming);
 

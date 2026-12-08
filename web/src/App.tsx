@@ -294,9 +294,11 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const [drafted, setDrafted] = useState<string | null>(null);
-  /** The participant whose name is typed on its head (see InlineName). A new one has the kind it
-   *  was created with, the participant it went before (null: last) and the text before it was. */
-  const [seqName, setSeqName] = useState<{ id: string; fresh?: { kind: ParticipantKind; place: string | null; before: string } } | null>(null);
+  /** The participant whose name is typed on its head (see InlineName), in naming session
+   *  `session` (see Naming). A new one has the kind it was created with, the participant it went
+   *  before (null: last) and the text before it was. */
+  const [seqName, setSeqName] = useState<{ id: string; session: number; fresh?: { kind: ParticipantKind; place: string | null; before: string } } | null>(null);
+  const namings = useRef(0);
   /** The row (by key: a message, a divider, a delay, a group: `section` 0 its head line, then one
    *  per `else`) whose label is typed over it. One just written has the text before it was, the
    *  steps that write it with a label, and where those put it; a group just written, the kind
@@ -1143,13 +1145,13 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     let id = name;
     if (!runEdit(withId((t) => core.addParticipant(t, kind, name, place), (made) => { id = made; }))) return;
     setSeqPick({ participant: id });
-    setSeqName({ id, fresh: { kind, place, before } });
+    setSeqName({ id, session: ++namings.current, fresh: { kind, place, before } });
   }, [getText, runEdit]);
 
   const renameParticipant = useCallback((id: string) => {
     setMenu(null);
     setSeqPick({ participant: id });
-    setSeqName({ id });
+    setSeqName({ id, session: ++namings.current });
   }, []);
 
   const moveParticipant = useCallback((id: string, to: number) => {
@@ -1511,6 +1513,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     };
     return {
       id: seqName?.id ?? null,
+      session: seqName?.session,
       commit,
       cancel: () => setSeqName(null),
       // A row of new participants is named one after the other, each right of the one before.

@@ -239,9 +239,12 @@ test('a participant is added from the dock, its other kinds, the + after the str
   await nameField(page).fill('Dave');
   await page.keyboard.press('Tab');
   await expectSource(page, 'participant Dave\nparticipant Participant\n\nAlice');
+  // The next one's field is new, with its own name selected, though it takes the name the last one had.
   await expect(nameField(page)).toBeFocused();
+  await expect(nameField(page)).toHaveValue('Participant');
   // A name of several words gets an alias for the messages to use.
-  await nameNew(page, 'Order service');
+  await page.keyboard.type('Order service');
+  await page.keyboard.press('Enter');
   await expectSource(page, 'participant Dave\nparticipant "Order service" as OrderService\n\nAlice');
   await expect(heads(page)).toHaveText(['Alice', 'Bob', 'Carol', 'Dave', 'Order service']);
   await expect(head(page, 'OrderService')).toHaveAttribute('aria-selected', 'true');
