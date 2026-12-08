@@ -2,7 +2,7 @@
 import init, * as wasm from './wasm/umlaut_wasm.js';
 import type { RelationRef } from './anchors';
 import { errorMessage, withAt, type Step } from './textEdits';
-import type { Cause, DiagramKind, Diff, ElementKind, GroupKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, SeqNote, Slot, StatementRef, TextEdit } from './model';
+import type { Cause, Completion, DiagramKind, Diff, ElementKind, GroupKind, Message, Model, ParticipantKind, RelationKind, SeqEnd, SeqHead, SeqNote, Slot, StatementRef, TextEdit } from './model';
 
 let ready: Promise<unknown> | null = null;
 export function loadCore(): Promise<unknown> {
@@ -69,6 +69,9 @@ export type Lookup = { status: 'found'; id: string } | { status: 'ambiguous'; id
 /** Resolves names as PlantUML would inside `pkg` (null = root), against the whole diagram. */
 export const lookup = (text: string, pkg: string | null, names: string[]): Lookup[] =>
   JSON.parse(wasm.lookup(text, pkg ?? '', JSON.stringify(names)));
+
+/** Names to complete while the word at `from..to` is typed; empty unless a reference goes there. */
+export const completions = (text: string, from: number, to: number): Completion[] => JSON.parse(wasm.completions(text, from, to));
 
 export const genericRefs = (generics: string): string[] => JSON.parse(wasm.generic_refs(generics));
 

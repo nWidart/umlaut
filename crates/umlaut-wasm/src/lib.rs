@@ -253,6 +253,15 @@ pub fn lookup(src: &str, package: &str, names: &str) -> Result<String, Refusal> 
     ))
 }
 
+/// Names to complete while the word at `from..to` (UTF-16 offsets) is typed: a JSON array of
+/// `Completion` (web/src/model.ts), empty unless a reference goes there.
+#[wasm_bindgen]
+pub fn completions(src: &str, from: u32, to: u32) -> String {
+    let map = Utf16Map::new(src);
+    let byte = |o: u32| map.byte(o) as usize;
+    to_json(&umlaut_core::completions(src, byte(from), byte(to)))
+}
+
 /// Type names referenced by a type-parameter list (JSON array).
 #[wasm_bindgen]
 pub fn generic_refs(generics: &str) -> String {

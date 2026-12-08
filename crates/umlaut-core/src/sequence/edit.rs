@@ -222,7 +222,7 @@ fn is_bare(name: &str) -> bool {
     !name.is_empty() && name.chars().all(is_name_char)
 }
 
-pub(super) fn written(name: &str) -> String {
+pub(crate) fn written(name: &str) -> String {
     if is_bare(name) {
         name.to_string()
     } else {

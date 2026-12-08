@@ -1,4 +1,4 @@
-import { expect, open, test } from './helpers';
+import { expect, expectSource, open, test } from './helpers';
 
 test('highlights PlantUML keywords, arrows and comments', async ({ page }) => {
   await open(page, "@startuml\n' a comment\nclass A <<Entity>>\nclass B\nA <|-- B\nA -up-> B\n@enduml\n");
@@ -58,4 +58,17 @@ test('shows diagnostics inline and in a collapsible strip, by line; Enter on one
   await page.evaluate((t) => window.__umlaut.setText(t.replace('enum Color { RED }', 'enum Color')), text);
   await expect(strip).toHaveCount(0);
   await expect(underline).toHaveCount(0);
+});
+
+test('completes names as they resolve from the package typed in', async ({ page }) => {
+  await open(page, '@startuml\npackage shop {\n  class Order\n}\npackage crm {\n  class Order\n}\n@enduml\n');
+  await page.locator('.cm-line', { hasText: 'class Order' }).first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('\nOrder --> Ord');
+  // Inside `shop`, its own `Order` by its short name; the other by its id.
+  const options = page.locator('.cm-tooltip-autocomplete li');
+  await expect(options).toHaveText(['Ordershop', 'crm.Ordercrm']);
+  // A click: CodeMirror ignores the keys that pick one for 75 ms after the list opens.
+  await options.filter({ hasText: 'crm.Order' }).click();
+  await expectSource(page, 'package shop {\n  class Order\n  Order --> crm.Order\n}');
 });

@@ -236,6 +236,13 @@ export interface SequenceModel {
   diagnostics: Diagnostic[];
 }
 
+/** A name to complete in the source (core `Completion`). */
+export interface Completion {
+  text: string; // what to write: the shortest name that resolves to the element or participant there, quoted when it must be
+  kind: { element: ElementKind } | { participant: ParticipantKind }; // some kinds (`entity`) are both
+  detail: string | null; // an element's package; a participant's label when it differs from its id
+}
+
 /** What the core reads a text as: the text alone decides the diagram type. */
 export type Model = ClassModel | SequenceModel;
 export type DiagramKind = Model['diagram'];

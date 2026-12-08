@@ -1,6 +1,7 @@
 //! PlantUML core: lossless parsing and semantic models of class and sequence diagrams, and canvas
 //! edits of both as text edits.
 
+pub mod complete;
 pub mod diagram;
 pub mod diff;
 pub mod duplicate;
@@ -15,6 +16,7 @@ pub mod sequence;
 pub mod syntax;
 pub mod types;
 
+pub use complete::{Completion, completions};
 pub use diagram::{Diagram, DiagramKind, detect, read, read_as};
 pub use diff::{Diff, diff};
 pub use duplicate::{Duplicate, duplicate_elements};

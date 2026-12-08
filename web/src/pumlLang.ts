@@ -1,9 +1,13 @@
-// PlantUML syntax highlighting for the source editor, and dimming of the app's layout comments.
+// PlantUML syntax highlighting for the source editor, completion of names, and dimming of the
+// app's layout comments.
+import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
 import { HighlightStyle, StreamLanguage, syntaxHighlighting, type StringStream } from '@codemirror/language';
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from '@codemirror/view';
 import { RangeSetBuilder } from '@codemirror/state';
 import { classHighlighter, tags as t } from '@lezer/highlight';
 import { NAME_CHAR } from './library';
+import { completions, loadCore } from './core';
+import type { ElementKind } from './model';
 
 const KEYWORDS = new Set([
   'package', 'namespace', 'class', 'abstract', 'interface', 'enum', 'annotation', 'entity', 'record',
@@ -86,6 +90,27 @@ const pumlHighlight = HighlightStyle.define([
   { tag: t.brace, color: 'var(--syntax-brace, #64748b)' },
 ]);
 
+/** Completion icons (CodeMirror option types) by element kind; else a class. */
+const ICONS: Partial<Record<ElementKind, string>> = { interface: 'interface', enum: 'enum', note: 'text' };
+/** A name being typed, which may be qualified: `shop.Ord`. */
+const WORD = new RegExp(`(?:${NAME_CHAR.source}|\\.)*`);
+const WHOLE_WORD = new RegExp(`^${WORD.source}$`);
+
+/** Offers the elements or participants a reference being typed can name, written as they resolve
+ *  from there (the core decides where a reference goes and how to write each name). */
+async function completeNames(context: CompletionContext): Promise<CompletionResult | null> {
+  const word = context.matchBefore(WORD);
+  if (!word || (word.from === word.to && !context.explicit)) return null;
+  await loadCore();
+  const options: Completion[] = completions(context.state.doc.toString(), word.from, context.pos).map((c) => ({
+    label: c.text,
+    detail: c.detail ?? undefined,
+    type: 'participant' in c.kind ? 'variable' : (ICONS[c.kind.element] ?? 'class'),
+  }));
+  // The names are the same for every word typed at this place.
+  return options.length ? { from: word.from, options, validFor: WHOLE_WORD } : null;
+}
+
 /** `' @pos <id> x y` lines the app writes to remember the layout. */
 const POS_LINE = /^\s*'\s*@pos\b/;
 const posLine = Decoration.line({ class: 'cm-pos-line' });
@@ -111,5 +136,6 @@ const dimPosLines = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
-/** PlantUML language, its colours (plus stable `tok-*` classes) and dimmed layout comments. */
-export const plantumlSupport = [plantuml, syntaxHighlighting(pumlHighlight), syntaxHighlighting(classHighlighter), dimPosLines];
+/** PlantUML language, its name completion, its colours (plus stable `tok-*` classes) and dimmed
+ *  layout comments. */
+export const plantumlSupport = [plantuml, plantuml.data.of({ autocomplete: completeNames }), syntaxHighlighting(pumlHighlight), syntaxHighlighting(classHighlighter), dimPosLines];
