@@ -217,6 +217,10 @@ export interface ActionContext {
   slot: SlotAt | null;
   /** The rows selected on the sequence canvas (by key), side by side, in text order. */
   rows: string[];
+  /** The section of the group selected alone (or right-clicked) that is selected: 0 the one under
+   *  its head line, then one per `else`; undefined for the whole group. A new row goes last in it,
+   *  and its label is the one edited. */
+  section?: number;
   /** Selected elements (one for actions that need a single target). */
   elements: Element[];
   relation: Relation | null;
@@ -607,9 +611,9 @@ const groupActions: Action[] = [
   },
   {
     id: 'group.editLabel', group: 'Group', keys: ['Enter', 'F2'],
-    label: (c) => (groupOf(c)?.sections[0].label ? 'Edit label' : 'Add label'),
+    label: (c) => (groupOf(c)?.sections[c.section ?? 0]?.label ? 'Edit label' : 'Add label'),
     enabled: (c) => !!groupOf(c),
-    run: (c) => c.app.editLabel(c.item!.key, 0),
+    run: (c) => c.app.editLabel(c.item!.key, c.section ?? 0),
   },
   ...GROUP_KINDS.map((kind): Action => ({
     id: `group.kind.${kind}`, group: 'Group', label: `Make it ${kind === 'group' ? 'a plain group' : `\`${kind}\``}`, menuLabel: kind,

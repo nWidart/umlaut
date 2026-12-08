@@ -1224,7 +1224,7 @@ test('N writes a note right of the selected message or over the selected partici
   expect(await source(page)).toBe(MOVES);
 });
 
-test('G wraps the selected rows in a group, whose kind is picked and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands, it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
+test('G wraps the selected rows in a group, whose kind is picked and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one has its label edited by Enter and the message M drafts last in it; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
   await openSequence(page, MOVES);
   const field = (name: string) => page.getByRole('textbox', { name });
   const groupHead = (n: number) => page.locator('.seq-row[data-type="group"]:not([data-section])').nth(n);
@@ -1275,6 +1275,23 @@ test('G wraps the selected rows in a group, whose kind is picked and label typed
   await expect(inspector(page).getByRole('textbox', { name: 'Else 2 label' })).toHaveValue('never');
   await inspector(page).getByRole('button', { name: 'Remove else 1' }).click();
   await expectSource(page, 'alt ok\n  Bob -> Carol : forward\n  Bob -> Alice : sorry\nelse never\nend\n');
+
+  // A section selected, by its band or by the box of an empty one: Enter edits its label, and M
+  // drafts the message last in it.
+  const elseBand = page.locator('.seq-row[data-type="group"][data-section="1"]');
+  await expect(page.locator('.seq-drop-zone')).toHaveCount(1);
+  for (const pick of [elseBand, page.locator('.seq-drop-zone')]) {
+    await pick.click();
+    await page.keyboard.press('Enter');
+    await expect(field('Else label')).toHaveValue('never');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('m');
+    await page.keyboard.type('why');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expectSource(page, 'else never\n  Alice -> Bob : why\nend\n');
+    await undo(page);
+  }
 
   // Unwrapped from its menu: its rows stay, selected.
   await groupHead(0).click({ button: 'right' });

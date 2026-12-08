@@ -1247,8 +1247,8 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 }
 .seq-add-else:hover { background: var(--accent-soft); }
 .seq-add-else:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
-/* An empty section of a frame: where rows go. */
-.seq-drop-zone { pointer-events: none; }
+/* An empty section of a frame: where rows go. A click selects that section. */
+.seq-drop-zone { pointer-events: all; cursor: pointer; }
 .seq-drop-zone rect { fill: none; stroke: var(--border-strong); stroke-dasharray: 4 3; }
 .seq-drop-zone text { font: 11px var(--sans); fill: var(--text-tertiary); }
 /* The bar over the selected message: its place set by InView (SequenceCanvas.tsx). */

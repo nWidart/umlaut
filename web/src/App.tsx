@@ -197,7 +197,7 @@ const rowLabel = (item: SeqItem | null | undefined, section = 0): string | null 
   item?.type === 'group' ? (item.sections[section] ? item.sections[section].label ?? '' : null) : hasLabel(item) ? item.label ?? '' : null;
 
 /** What is selected on the sequence canvas (see seqPick). */
-type SeqPick = { at: number } | { item: string; through?: string } | { participant: string } | null;
+type SeqPick = { at: number } | { item: string; through?: string; section?: number } | { participant: string } | null;
 
 /** A message drafted on the sequence canvas with the keyboard, into gap `at`. `from` and `to` are participants, or NEW_PARTICIPANT for the one named
  *  `fresh`, drafted with it past the last lifeline (`naming` while its name is typed). `back`: what
@@ -240,10 +240,11 @@ const neighbour = (ids: string[], id: string) => {
 /** The gap below row `key` (null, or a row no longer there: last in the body). */
 const slotBelow = (s: SequenceModel, key: string | null): SlotAt => (key === null ? null : holderOf(s.items, key)?.below) ?? { end: true };
 
-/** The gap a new row goes into: inside the group selected alone when it holds nothing yet, else
- *  under the rows selected. */
-const slotUnder = (s: SequenceModel, rows: string[]): SlotAt => {
+/** The gap a new row goes into: last in section `section` of the group selected alone, or inside
+ *  it when it holds nothing yet, else under the rows selected. */
+const slotUnder = (s: SequenceModel, rows: string[], section?: number): SlotAt => {
   const only = rows.length === 1 ? findItem(s.items, rows[0]) : undefined;
+  if (only?.type === 'group' && section !== undefined && only.sections[section]) return { endOf: only.key, section };
   return only?.type === 'group' && only.sections.every((x) => !x.items.length) ? { endOf: only.key, section: 0 } : slotBelow(s, rows.at(-1) ?? null);
 };
 
@@ -734,14 +735,14 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
    *  so the columns stay put while it is typed. */
   const canvasLayout = useMemo(() => (seq && draft ? layoutSequence(withDraft(seq, draft)) : seqLayout), [seq, draft, seqLayout]);
   /** The selection on the sequence canvas: an item's key (and the rows selected with it, in text
-   *  order), or a participant's id. */
-  const seqPicked = useMemo((): { item?: string; participant?: string; rows?: string[] } => {
+   *  order; the section of a group selected alone, when one is), or a participant's id. */
+  const seqPicked = useMemo((): { item?: string; participant?: string; rows?: string[]; section?: number } => {
     if (!seq || !seqPick) return {};
     if ('participant' in seqPick) return seq.participants.some((p) => p.id === seqPick.participant) ? seqPick : {};
     if ('item' in seqPick) {
       // A note on a message is no row: selected alone.
       if (!seqLayout?.rows.some((r) => r.key === seqPick.item)) return noteIn(seq.items, seqPick.item) ? { item: seqPick.item, rows: NO_ROWS } : {};
-      return { item: seqPick.item, rows: rowsBetween(seq.items, seqPick.item, seqPick.through ?? seqPick.item) };
+      return { item: seqPick.item, rows: rowsBetween(seq.items, seqPick.item, seqPick.through ?? seqPick.item), section: seqPick.through === undefined ? seqPick.section : undefined };
     }
     const { at } = seqPick;
     const item = itemAt(seq.items, at);
@@ -1191,10 +1192,15 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const pickStatement = useCallback((at: number) => {
     const item = seqRef.current && itemAt(seqRef.current.items, at);
     const picked = noteAt(item, at) ?? item;
-    setSeqPick(picked ? { item: picked.key } : null);
-    if (!picked) return null;
-    const section = 'type' in picked && picked.type === 'group' ? picked.sections.find((x) => x.headRange.start <= at && at <= x.headRange.end) ?? picked.sections[0] : null;
-    editor.current?.select(section ? section.headRange : picked.range);
+    if (!picked) {
+      setSeqPick(null);
+      return null;
+    }
+    const sections = 'type' in picked && picked.type === 'group' ? picked.sections : null;
+    // An `else` line: its section, selected.
+    const section = sections ? Math.max(0, sections.findIndex((x) => x.headRange.start <= at && at <= x.headRange.end)) : 0;
+    setSeqPick({ item: picked.key, section: section || undefined });
+    editor.current?.select(sections ? sections[section].headRange : picked.range);
     return picked.key;
   }, []);
   /** Selects the row just written, which starts at `made()`, and opens its label field: the label
@@ -1250,7 +1256,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
 
   const editLabel = useCallback((key: string, section?: number) => {
     setMenu(null);
-    setSeqPick({ item: key });
+    // Row `key` selected alone stays so, with the section selected in it.
+    setSeqPick((p) => (p && 'item' in p && p.item === key && p.through === undefined ? p : { item: key }));
     setSeqLabel({ key, section });
   }, []);
 
@@ -1907,7 +1914,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
         if (!s || !item) return setMenu({ x, y, items: buildMenu(MENUS.sequence, contextFor.current()) });
         setSeqPick(on);
         const message = item.type === 'message' ? item : null;
-        const c = contextFor.current({ participant: null, collateral: null, message, item, rows: [item.key], slot: slotBelow(s, item.key) });
+        const c = contextFor.current({ participant: null, collateral: null, message, item, section: on.section, rows: [item.key], slot: on.section === undefined ? slotBelow(s, item.key) : { endOf: item.key, section: on.section } });
         const spec = message ? MENUS.message : isBand(item) ? MENUS.band : item.type === 'group' ? MENUS.group : MENUS.row;
         const title = item.type === 'group' ? groupTitle(item) : (hasLabel(item) && item.label) || sentence(item.type);
         setMenu({ x, y, title, items: buildMenu(spec, c) });
@@ -2121,7 +2128,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
 
   const selectedRel = selectedEdge ? model?.relations.find((r) => r.key === selectedEdge) : undefined;
   /** The gap a new row goes into, for the rows selected (see slotUnder). */
-  const below = (s: SequenceModel) => slotUnder(s, seqPicked.rows ?? []);
+  const below = (s: SequenceModel) => slotUnder(s, seqPicked.rows ?? [], seqPicked.section);
   const commands: AppCommands = {
     ...interaction,
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
@@ -2226,6 +2233,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     message,
     seqNote,
     item: seqItem,
+    section: seqPicked.section,
     slot: null,
     rows: draft ? [] : seqPicked.rows ?? [],
     elements: selectedIds.map((id) => model?.elements.find((e) => e.id === id)).filter((e): e is Element => !!e),
@@ -2316,7 +2324,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     : isBand(seqItem)
       ? `↵ label · drag or ${ALT}+↑/↓ move · G group · M message · D divider · . delay below · ⌫ delete`
     : seqItem?.type === 'group'
-      ? `↵ label · ${isMac ? '⇧' : 'Shift+'}G unwrap · drag or ${ALT}+↑/↓ move · M message ${seqItem.sections.every((x) => !x.items.length) ? 'inside' : 'below'} · ⌫ delete with what it holds`
+      ? `↵ label · ${isMac ? '⇧' : 'Shift+'}G unwrap · drag or ${ALT}+↑/↓ move · M message ${seqPicked.section !== undefined || seqItem.sections.every((x) => !x.items.length) ? 'inside' : 'below'} · ⌫ delete with what it holds`
     : participant
       ? `←/→ select · ↓ rows · ↵ rename · drag or ${ALT}+←/→ move · M message · N note · ⌫ delete`
     : inline

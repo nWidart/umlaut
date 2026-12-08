@@ -28,7 +28,7 @@ import { Tip } from './ui/Tooltip';
 import { ZoomPill } from './ViewportPill';
 
 /** What is picked on the canvas: an item of the body (by key) or a participant (by id). */
-export type SeqTarget = { item: string } | { participant: string };
+export type SeqTarget = { item: string; section?: number } | { participant: string };
 
 /** What the canvas asks the app to do; points are in the viewport. */
 export interface SequenceHandlers {
@@ -47,8 +47,9 @@ export interface SequenceHandlers {
   /** The `+` at the end of the strip (`before` null), or one in the gap before a participant. */
   add(before: string | null): void;
   kindMenu(participant: string, x: number, y: number): void;
-  /** A right-click: on a participant's head, on an item of the body, else on the canvas. */
-  menu(target: { participant: string } | { item: string } | null, x: number, y: number): void;
+  /** A right-click: on a participant's head, on an item of the body (a section of a group), else
+   *  on the canvas. */
+  menu(target: SeqTarget | null, x: number, y: number): void;
   /** A message drawn from a lifeline at a gap between two rows: to another lifeline, to its own
    *  (`to` is `from`), or past the last one (`to` null), which asks at (x, y) for the participant
    *  to add there. */
@@ -175,6 +176,9 @@ interface Lift { kind: 'lift'; keys: ReadonlySet<string>; slot: number | null }
 type Aim = number | 'new' | null;
 
 const itemAt = (e: { target: EventTarget }) => (e.target as Element).closest<SVGElement>('[data-seq-item]')?.dataset;
+/** The section of a group that `data` (see itemAt) is on: an `else` line, the box of an empty
+ *  section; undefined on the frame's head line or any other row. */
+const sectionOf = (data: DOMStringMap | undefined) => (data?.section === undefined ? undefined : Number(data.section));
 /** Whether the event is on something laid over the drawing: a field, the bar. */
 const onOverlay = (e: { target: EventTarget }) => !!(e.target as Element).closest('.seq-name, .seq-field, .seq-bar, .seq-gutter, .seq-add-else');
 
@@ -554,8 +558,10 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const row = layout.rows.find((r) => r.key === data?.seqItem);
     // On a message, a note of its own is no row.
     const note = data?.seqItem === undefined ? undefined : notes.get(data.seqItem)?.note;
-    // A frame's head line or one of its `else` lines.
-    if (row) handlers.pick(row.type === 'group' ? row.group.sections[Number(data!.section ?? 0)].headRange : row.range, { item: row.key }, e.shiftKey);
+    // A frame's head line (the whole frame), or one of its sections: its `else` line, the box of
+    // an empty one.
+    const section = sectionOf(data);
+    if (row) handlers.pick(row.type === 'group' ? row.group.sections[section ?? 0].headRange : row.range, { item: row.key, section }, e.shiftKey);
     else if (note) handlers.pick(note.range, { item: note.key });
     else if (!target.closest('.seq-add, .seq-gap')) handlers.pick(null);
   };
@@ -580,8 +586,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
 
   const onContextMenu = (e: MouseEvent) => {
     e.preventDefault();
-    const participant = participantAt(e), item = itemAt(e)?.seqItem;
-    handlers.menu(participant !== undefined ? { participant } : item !== undefined ? { item } : null, e.clientX, e.clientY);
+    const participant = participantAt(e), data = itemAt(e), item = data?.seqItem;
+    handlers.menu(participant !== undefined ? { participant } : item !== undefined ? { item, section: sectionOf(data) } : null, e.clientX, e.clientY);
   };
 
   const onDoubleClick = (e: MouseEvent) => {
@@ -871,7 +877,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const f = r.frame, x = f.x + 8, w = f.width - 16, h = GROUP.empty - 8;
     const text = w >= 170 ? 'Drop rows here or press M' : 'Drop rows here';
     return (
-      <g key={`${r.key}:${section}`} className="seq-drop-zone" aria-hidden="true">
+      <g key={`${r.key}:${section}`} className="seq-drop-zone" aria-hidden="true" data-seq-item={r.key} data-type="group" data-section={section}>
         <rect x={x} y={y + 4} width={w} height={h} rx={6} />
         <text x={x + w / 2} y={y + 4 + h / 2} textAnchor="middle" dominantBaseline="central">{text}</text>
       </g>
