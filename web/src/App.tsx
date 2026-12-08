@@ -1102,6 +1102,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   }, [model, commitPositions]);
 
   const seqCanvas = useRef<{ fit(): void; cancel(): void }>(null);
+  /** Where the sequence canvas puts its zoom pill: in the canvas' controls, beside the dock. */
+  const [pillSlot, setPillSlot] = useState<HTMLDivElement | null>(null);
   const fit = useCallback(() => { if (seqRef.current) seqCanvas.current?.fit(); else fitView({ ...FIT, duration: 200 }); }, [fitView]);
 
   const getText = useCallback(() => editor.current?.getText() ?? '', []);
@@ -2547,7 +2549,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
             <NamingContext value={seqNaming}>
               <SequenceCanvas
                 ref={seqCanvas} layout={canvasLayout!} pickedItem={draft ? null : seqPicked.item ?? null} pickedParticipant={draft ? null : seqPicked.participant ?? null}
-                tabStop={lastHead ?? seq?.participants[0]?.id ?? null}
+                tabStop={lastHead ?? seq?.participants[0]?.id ?? null} pillSlot={pillSlot}
                 pickedSection={seqPicked.section} labeling={labeling?.key ?? null} labelSection={labeling?.section ?? 0} labelFresh={!!labeling?.fresh} range={draft ? NO_ROWS : seqPicked.rows ?? NO_ROWS} drafting={draft ? (draft.naming ? 'naming' : 'typing') : null} fresh={drafted} handlers={seqHandlers}
               />
             </NamingContext>
@@ -2662,8 +2664,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
               onClose={endCompare}
             />
           ) : (
-          <div className="canvas-chrome">
-            {!seq && <ViewportPill context={context} />}
+          <div className={seq ? 'canvas-chrome seq-chrome' : 'canvas-chrome'}>
+            {seq ? <div className="pill-slot" ref={setPillSlot} /> : <ViewportPill context={context} />}
             <div className="canvas-center">
               <div className="canvas-above" ref={toastAnchor}>
                 {hint && <div className="hint-pill" data-canvas-control>{hint}</div>}

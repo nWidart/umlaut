@@ -1,9 +1,10 @@
 import { Toolbar } from '@base-ui/react/toolbar';
-import type { ReactNode } from 'react';
-import { MESSAGE_BARS, MESSAGE_STYLES, actionById, hintOf, type ActionContext } from './actions';
+import { useState, type ReactNode } from 'react';
+import { MENUS, MESSAGE_BARS, MESSAGE_STYLES, actionById, buildMenu, hintOf, type ActionContext } from './actions';
 import { ActionButton } from './fields';
-import { SwapIcon } from './icons';
+import { MoreIcon, SwapIcon } from './icons';
 import type { SeqHead } from './model';
+import { createMenuHandle, MenuTrigger, SharedMenu } from './ui/Menu';
 
 /** A small arrow as the canvas draws it, in the text colour of what holds it. */
 export function ArrowGlyph({ head, dashed }: { head: SeqHead; dashed: boolean }) {
@@ -30,8 +31,10 @@ export function BarGlyph({ end }: { end: 'from' | 'to' }) {
 }
 
 /** Actions on the selected message, floating over it: each button runs an action from the
- *  registry, so it does what the same key or menu item does. */
+ *  registry, so it does what the same key or menu item does. On a canvas too narrow for all of
+ *  them, the arrows stay and the message's menu, behind "More actions", has the rest (styles.css). */
 export function MessageBar({ context }: { context: ActionContext }) {
+  const [more] = useState(createMenuHandle);
   const button = (id: string, label: string, content?: ReactNode) => (
     <ActionButton key={id} action={actionById(id)} context={context} label={label} toolbar>{content}</ActionButton>
   );
@@ -46,12 +49,21 @@ export function MessageBar({ context }: { context: ActionContext }) {
       <Toolbar.Separator className="bar-sep" />
       {style('message.dashed', 'Dashed', { head: 'none', dashed: true })}
       {button('message.swap', 'Swap ends', <SwapIcon />)}
-      <Toolbar.Separator className="bar-sep" />
-      {MESSAGE_BARS.map((b) => keyed(`message.${b.id}`, b.label, <BarGlyph end={b.end} />, ''))}
-      {keyed('message.reply', 'Add reply', <span className="glyph-back"><ArrowGlyph head="filled" dashed /></span>, '')}
-      <Toolbar.Separator className="bar-sep" />
-      {button('message.editLabel', 'Label')}
-      {button('message.delete', 'Delete')}
+      <Toolbar.Group className="bar-extra">
+        <Toolbar.Separator className="bar-sep" />
+        {MESSAGE_BARS.map((b) => keyed(`message.${b.id}`, b.label, <BarGlyph end={b.end} />, ''))}
+        {keyed('message.reply', 'Add reply', <span className="glyph-back"><ArrowGlyph head="filled" dashed /></span>, '')}
+        <Toolbar.Separator className="bar-sep" />
+        {button('message.editLabel', 'Label')}
+        {button('message.delete', 'Delete')}
+      </Toolbar.Group>
+      <Toolbar.Button
+        className="bar-more" aria-label="More actions"
+        render={<MenuTrigger handle={more} payload={() => ({ items: buildMenu(MENUS.message, context) })} />}
+      >
+        <MoreIcon />
+      </Toolbar.Button>
+      <SharedMenu handle={more} align="end" />
     </Toolbar.Root>
   );
 }

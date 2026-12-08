@@ -1050,18 +1050,24 @@ button.twisty:hover { background: var(--hover); color: var(--text-primary); }
 .viewport-pill { justify-self: start; border-radius: 10px; padding: 3px; }
 .viewport-pill button { padding: 4px 8px; }
 .viewport-pill .zoom-level { min-width: 52px; justify-content: center; font-variant-numeric: tabular-nums; }
+/* A sequence diagram's pill (SequenceCanvas.tsx puts it in .pill-slot) stays at the bottom, clear
+   of the participants at the top: beside the dock, whose labels hide where both would not fit;
+   where even the short dock does not, above it and its hint. */
+.pill-slot { display: contents; }
+.seq-chrome .viewport-pill { grid-area: 1 / 1; }
 /* Too narrow for the labelled dock (with a recent kind and "Wrap (n)") beside the pill: the pill
-   moves to the top left. Without a dock (a sequence diagram) it stays at the bottom. */
+   moves to the top left, but a sequence diagram's. Without a dock it stays at the bottom. */
 @container (max-width: 909px) {
-  .canvas-chrome { grid-template-columns: 1fr; }
-  .canvas-chrome > * { grid-area: 1 / 1; }
-  .canvas-chrome:has(.canvas-dock) .viewport-pill { align-self: start; }
+  .canvas-chrome:not(.seq-chrome) { grid-template-columns: 1fr; }
+  .canvas-chrome:not(.seq-chrome) > * { grid-area: 1 / 1; }
+  .canvas-chrome:not(.seq-chrome):has(.canvas-dock) .viewport-pill { align-self: start; }
   .canvas-center { justify-self: center; }
+  .seq-chrome .dock-label { display: none; }
 }
-/* A sequence diagram's pill is in a layer of its own (SequenceCanvas.tsx), clear of the
-   participants at the top: where it would meet the dock, it sits above it and its hint. */
 @container (max-width: 559px) {
-  .seq-canvas + .canvas-chrome .viewport-pill { margin-bottom: 88px; }
+  .seq-chrome { grid-template-columns: 1fr; }
+  .seq-chrome .canvas-center { grid-area: 1 / 1; }
+  .seq-chrome .viewport-pill { margin-bottom: 88px; }
 }
 
 /* ---- Empty canvas: centred prompt on a diagram with nothing in it ---- */
@@ -1202,7 +1208,7 @@ path.seq-new { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-line
 /* A message drafted with the keyboard: its field has the accent ring. */
 .seq-draft .uml-name-input { box-shadow: 0 0 0 3px var(--accent-ring); }
 .seq-scope {
-  position: absolute; z-index: 2; transform: translate(-50%, 10px); pointer-events: none; white-space: nowrap;
+  position: absolute; transform: translate(-50%, 10px); pointer-events: none; white-space: nowrap;
   font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--surface-elevated);
   border: 1px solid var(--accent); border-radius: 999px; padding: 1px 8px; box-shadow: var(--shadow-node);
 }
@@ -1235,6 +1241,7 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
   position: absolute; bottom: calc(100% + 6px); left: -4px; display: flex; gap: 2px; padding: 3px;
   background: var(--surface-elevated); border: 1px solid var(--border-node); border-radius: 8px; box-shadow: var(--shadow-pop);
 }
+.seq-kinds[data-below] { bottom: auto; top: calc(100% + 6px); }
 .seq-kinds button {
   height: 22px; padding: 0 7px; border: 0; border-radius: 5px; background: none; cursor: pointer;
   font: 600 11px/1 var(--sans); color: var(--text-secondary);
@@ -1262,9 +1269,16 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 :is(.seq-bar, .inspector label.check) kbd { font: 600 9.5px/1 var(--sans); color: var(--text-tertiary); border: 0; padding: 0; background: none; }
 .seq-bar button.active kbd { color: var(--accent-text); }
 .seq-bar .bar-sep { align-self: stretch; width: 1px; margin: 4px 2px; background: var(--border-subtle); }
-/* Narrower than the whole bar: its buttons keep their glyphs, their names and keys in tooltips. */
+/* Narrower than the whole bar: its buttons keep their glyphs, their names and keys in tooltips.
+   Narrower than that (it is 454px): the buttons past the arrows are in its More actions menu. */
+.seq-bar .bar-extra { display: contents; }
+.seq-bar .bar-more { display: none; }
 @container seq-canvas (width < 720px) {
   .seq-bar :is(.bar-name, kbd) { display: none; }
+}
+@container seq-canvas (width < 470px) {
+  .seq-bar .bar-extra { display: none; }
+  .seq-bar .bar-more { display: inline-flex; }
 }
 .arrow-glyph { flex: none; }
 @media (prefers-reduced-motion: no-preference) {
@@ -1319,8 +1333,6 @@ fieldset.note-over { border: 0; margin: 0; padding: 0; min-width: 0; display: fl
 
 /* ---- Compare mode (Timeline.tsx): the comparison over the canvas, the timeline in place of the dock ---- */
 .contents { display: contents; }
-/* The live canvas's own controls hide under compare mode's. */
-.contents[inert] > .canvas-chrome { display: none; }
 .compare-canvas {
   position: absolute; inset: 0; z-index: 15; overflow: auto; background: var(--bg-canvas);
   display: flex; justify-content: safe center; align-items: flex-start; padding: 64px 16px 120px; cursor: grab;

@@ -8,6 +8,8 @@ import type { Group, GroupKind, Message, Participant, ParticipantBox, Range, Seq
 export const SEQ_FONTS = {
   name: FONTS.title,
   small: FONTS.stereo,
+  /** A frame's conditions: `[payment accepted]`. */
+  condition: FONTS.note,
   text: FONTS.note,
   number: '600 12px "Inter Variable"',
   tab: FONTS.tab,
@@ -174,9 +176,16 @@ function fit(text: string, font: string, max: number): string {
 /** How wide a line of a message label grows before it wraps. */
 const WRAP = 240;
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+/** Where a word wider than WRAP px may break: after a '/', ',' or '.', and a part still too wide
+ *  (a checksum, an ID) between any two of its characters, never inside one. */
+const breaks = (word: string, font: string) => word.split(/(?<=[/,.])/).flatMap((part) =>
+  (textWidth(part, font) > WRAP ? Array.from(graphemes.segment(part), (g) => g.segment) : [part]));
+
 /** The lines a message label is drawn in: broken where written (`\n`), then each line wrapped to
- *  WRAP px at its spaces, and inside a word still too wide after a '/', ',' or '.'. Only the
- *  drawing wraps: the text keeps its lines. */
+ *  WRAP px at its spaces, and inside a word still too wide (see `breaks`). Only the drawing wraps:
+ *  the text keeps its lines. */
 export function labelLines(label: string): string[] {
   const font = SEQ_FONTS.text;
   return textLines(label).flatMap((line) => {
@@ -184,7 +193,7 @@ export function labelLines(label: string): string[] {
     // Each piece with what joins it to the piece before: the space it was written with, or
     // nothing inside a word.
     const pieces = line.split(' ').flatMap((word, i) =>
-      (textWidth(word, font) > WRAP ? word.split(/(?<=[/,.])/) : [word]).map((text, j) => ({ text, join: i && !j ? ' ' : '' })));
+      (textWidth(word, font) > WRAP ? breaks(word, font) : [word]).map((text, j) => ({ text, join: i && !j ? ' ' : '' })));
     const lines: string[] = [];
     let now = '', width = 0;
     for (const { text, join } of pieces) {
@@ -219,7 +228,7 @@ function groupHead(g: Group): { tab: string; label: string | null; width: number
   const m = g.kind === 'group' ? written?.match(/^(.*?)\s*\[(.*)\]$/) : null;
   const tab = g.kind !== 'group' ? g.kind : m ? m[1] || 'group' : written ?? 'group';
   const label = g.kind !== 'group' ? written : m ? m[2] : null;
-  return { tab, label, width: textWidth(tab, SEQ_FONTS.tab) + textWidth(bracketed(label), SEQ_FONTS.small) + HEAD_SLACK };
+  return { tab, label, width: textWidth(tab, SEQ_FONTS.tab) + textWidth(bracketed(label), SEQ_FONTS.condition) + HEAD_SLACK };
 }
 
 const bracketed = (label: string | null) => (label ? `[${label}]` : '');
@@ -610,7 +619,7 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
           const [a, b] = span([]);
           [glo, ghi] = [xs[a] - half(a), xs[b] + half(b)];
         }
-        const labels = Math.max(head.width, ...sections.map((s) => textWidth(bracketed(s.label), SEQ_FONTS.small) + 24));
+        const labels = Math.max(head.width, ...sections.map((s) => textWidth(bracketed(s.label), SEQ_FONTS.condition) + 24));
         const frame = { x: glo - GROUP.pad, y: top, width: Math.max(ghi - glo + 2 * GROUP.pad, labels), height: y - top };
         growRect(frame);
         eventY.set(it.key, top + GROUP.head / 2);

@@ -1,6 +1,6 @@
 // Sequence diagrams (src/SequenceCanvas.tsx over src/seqLayout.ts): a text that is one is drawn on
 // its own canvas, in step with the source pane; its participants are edited there.
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { CHECKOUT, center, dock, dockButton, drag, expect, expectNotInSource, expectSource, expectToolbarKeys, inspector, menu, nameField, nameNew, node, openSample, paletteOption, source, starters, test, toasts } from './helpers';
 
 const canvas = (page: Page) => page.locator('.seq-canvas');
@@ -37,7 +37,7 @@ const TALK = '@startuml\nAlice -> Bob : hello\nBob -> Carol : forward\nCarol -->
 const SHOP = '@startuml\nactor Alice\nparticipant "Web shop" as Shop\n\nAlice -> Shop : order\nShop --> Alice : ok\nShop -> Mailer : notify\n@enduml\n';
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: its title over the participants (over the part in view on a narrow canvas), participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through; a click selects the title, which is no row: rows go under the declarations, Alt+↓ and Shift-click leave it out; Enter edits it in the inspector, which writes, removes and adds it, and Backspace deletes it', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: its title over the participants (over the part in view on a narrow canvas), participants in order, numbered messages, bars, frames with their conditions at 12px, notes and undrawn lines as rows, long labels wrapped on the canvas only, a token with no place to break between its characters; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through; a click selects the title, which is no row: rows go under the declarations, Alt+↓ and Shift-click leave it out; Enter edits it in the inspector, which writes, removes and adds it, and Backspace deletes it', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
@@ -58,6 +58,7 @@ test('a sequence diagram is drawn on its own canvas: its title over the particip
   for (const label of ['alt', '[payment accepted]', '[payment declined]', 'loop', '[for each parcel]']) {
     await expect(page.locator('.seq-body').getByText(label, { exact: true })).toBeVisible();
   }
+  for (const condition of ['[payment accepted]', '[payment declined]']) await expect(page.locator('.seq-body').getByText(condition, { exact: true })).toHaveAttribute('font-size', '12');
   await expect(page.locator('[data-note] text')).toHaveText(['Validates the cart first', 'The customer can trackthe parcel in the shop.']);
   await expect(page.locator('[data-divider] text')).toHaveText('Delivery');
   await expect(page.locator('[data-ref] text')).toHaveText(['ref', 'Hand over parcels']);
@@ -132,16 +133,22 @@ test('a sequence diagram is drawn on its own canvas: its title over the particip
   await expect(page.locator('[data-seq-title]')).toHaveCount(0);
 
   // A long label wraps at its spaces, a word too wide after a '/', a self-message's too, each line
-  // at most 240 px: the columns stay close. The text keeps its lines.
-  const long = { spaced: 'Validate the cart against the catalogue, the stock levels and the current pricing rules', url: 'https://example.com/api/v1/orders/items/shipping/addresses/defaults' };
-  const wrapped = `@startuml\nAlice -> Bob : ${long.spaced}\nBob -> Bob : ${long.spaced}\nBob -> Alice : ${long.url}\nAlice -> Bob : first\\nsecond\n@enduml\n`;
+  // at most 240 px: the columns stay close. A token with neither (a checksum) breaks between two
+  // characters, never inside one (an accent on its letter). The text keeps its lines.
+  const long = {
+    spaced: 'Validate the cart against the catalogue, the stock levels and the current pricing rules',
+    url: 'https://example.com/api/v1/orders/items/shipping/addresses/defaults',
+    id: `sha256:${'9f86d081884c7d659a2feaa0c55ad015'.repeat(2)}${'e\u0301'.repeat(30)}`,
+  };
+  const wrapped = `@startuml\nAlice -> Bob : ${long.spaced}\nBob -> Bob : ${long.spaced}\nBob -> Alice : ${long.url}\nAlice -> Bob : first\\nsecond\nBob -> Alice : ${long.id}\n@enduml\n`;
   await page.evaluate((text) => window.__umlaut.setText(text), wrapped);
-  await expect(page.locator('[data-message] > text')).toHaveCount(4);
+  await expect(page.locator('[data-message] > text')).toHaveCount(5);
   const zoom = Number((await zoomLevel(page).textContent())!.replace('%', '')) / 100;
-  for (const [i, joined, by] of [[0, long.spaced, ' '], [1, long.spaced, ' '], [2, long.url, '']] as const) {
+  for (const [i, joined, by] of [[0, long.spaced, ' '], [1, long.spaced, ' '], [2, long.url, ''], [4, long.id, '']] as const) {
     const lines = page.locator('[data-message] > text').nth(i).locator('tspan');
     expect(await lines.count()).toBeGreaterThan(1);
     expect((await lines.allTextContents()).join(by)).toBe(joined);
+    for (const text of await lines.allTextContents()) expect(text).not.toMatch(/^\p{M}/u);
     for (const box of await lines.evaluateAll((ts) => ts.map((t) => t.getBoundingClientRect().width))) expect(box).toBeLessThanOrEqual(240 * zoom + 1);
   }
   await expect(page.locator('[data-message] > text').nth(3).locator('tspan')).toHaveText(['first', 'second']);
@@ -151,7 +158,7 @@ test('a sequence diagram is drawn on its own canvas: its title over the particip
   await page.keyboard.press('Escape');
 });
 
-test('the sequence canvas opens at 80% at least, its left edge in view; it pans with the wheel and with a drag, which keeps the selection, and never past the drawing; it zooms about the pointer with Ctrl and the wheel and with a pinch, and from the pill, about the drawing; the pill and the Fit view action fit it; the strip stays at the top and the pill is clear of it', async ({ page }) => {
+test('the sequence canvas opens at 80% at least, its left edge in view; it pans with the wheel and with a drag, which keeps the selection, and never past the drawing; it zooms about the pointer with Ctrl and the wheel and with a pinch, and from the pill, about the drawing; the pill and the Fit view action fit it, and so does a resize until the view is zoomed or panned; the strip stays at the top and the pill is clear of it and of the dock at any width', async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   await openSequence(page);
   const box = (await canvas(page).boundingBox())!;
@@ -160,6 +167,14 @@ test('the sequence canvas opens at 80% at least, its left edge in view; it pans 
   const first = await view(page);
   expect(first).toMatchObject({ fits: false, strip: 0 });
   expect(first.x).toBeGreaterThanOrEqual(0);
+  // Until the view is zoomed or panned, a wider canvas fits it again: centred, at up to 100%.
+  await page.setViewportSize({ width: 2000, height: 600 });
+  await expect.poll(async () => {
+    const [v, c] = [await view(page), (await canvas(page).boundingBox())!];
+    return v.fits && v.strip === 0 && Math.abs(v.x - (c.width - v.width) / 2) < 1;
+  }).toBe(true);
+  await page.setViewportSize({ width: 900, height: 600 });
+  await expect.poll(() => view(page)).toEqual(first);
   const save = await rowOf(page, 'save(order)');
   await save.click();
   const start = await view(page);
@@ -177,6 +192,17 @@ test('the sequence canvas opens at 80% at least, its left edge in view; it pans 
   await page.mouse.up();
   expect(await view(page)).toMatchObject({ x: start.x - 60, y: start.y - 160 });
   await expect(canvas(page)).toHaveCSS('cursor', 'grab');
+  // Panned, a resize leaves the view where it is.
+  const scroll = () => canvas(page).evaluate((el) => [el.scrollLeft, el.scrollTop]);
+  const panned = await scroll();
+  const canvasWidth = async () => (await canvas(page).boundingBox())!.width;
+  await page.setViewportSize({ width: 1400, height: 600 });
+  await expect.poll(canvasWidth).toBeGreaterThan(box.width);
+  // The canvas observes its size before the next frame is drawn.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await scroll()).toEqual(panned);
+  await page.setViewportSize({ width: 900, height: 600 });
+  await expect.poll(canvasWidth).toBe(box.width);
   await expect(save).toHaveAttribute('aria-selected', 'true');
 
   // What is under the pointer, as a part of the body, stays under it.
@@ -236,9 +262,25 @@ test('the sequence canvas opens at 80% at least, its left edge in view; it pans 
       return way > 0 ? v.x + v.width > 0 && v.y + v.height > 0 : v.x < tall.width && v.strip < tall.height;
     }).toBe(true);
   }
+
+  // The pill and the dock (its rows' buttons and Wrap 2 shown) never meet, the source and the
+  // inspector beside the canvas or not.
+  await page.getByRole('button', { name: 'Fit view' }).click();
+  await save.click();
+  await (await rowOf(page, 'saved')).click({ modifiers: ['Shift'] });
+  await expect(dockButton(page, 'Wrap in group')).toContainText('2');
+  for (const width of [1600, 1440, 1280, 1100, 1000, 900, 800, 700, 600, 520, 440, 360]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [p, d, c] = [page.getByRole('toolbar', { name: 'View' }), dock(page), canvas(page)];
+    await expect.poll(async () => {
+      const [a, b, box] = [(await p.boundingBox())!, (await d.boundingBox())!, (await c.boundingBox())!];
+      const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+      return apart && b.x >= box.x && b.x + b.width <= box.x + box.width;
+    }, `the pill and the dock apart, inside the canvas, at ${width}px`).toBe(true);
+  }
 });
 
-test('the selection goes both ways between the sequence canvas and the source, an `else` band or line selecting its section alone, follows edits and clears with Escape', async ({ page }) => {
+test('the selection goes both ways between the sequence canvas and the source, an `else` band or line selecting its section alone, follows edits and clears with Escape, and scrolls into view sideways', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
 
@@ -334,6 +376,32 @@ test('the selection goes both ways between the sequence canvas and the source, a
 
   await page.keyboard.press('Escape');
   await expect(selectedRows(page)).toHaveCount(0);
+
+  // On a canvas narrower than the drawing, what the source selects scrolls sideways into view: a
+  // participant, a message; so does the lifeline a message is drafted to.
+  await page.setViewportSize({ width: 900, height: 600 });
+  const inView = async (target: Locator) => {
+    const [t, c] = [(await target.boundingBox())!, (await canvas(page).boundingBox())!];
+    return t.x >= c.x && t.x + t.width <= c.x + c.width;
+  };
+  const toLeft = () => canvas(page).evaluate((el) => el.scrollBy(-10000, 0));
+  await toLeft();
+  await expect.poll(() => inView(courier)).toBe(false);
+  const declaration = page.locator('.cm-line', { hasText: 'participant Courier order 10' });
+  await declaration.scrollIntoViewIfNeeded();
+  await declaration.click();
+  await expect.poll(() => inView(courier)).toBe(true);
+  await toLeft();
+  const pack = page.locator('[data-message]', { hasText: 'pack' }).first();
+  await expect.poll(() => inView(pack)).toBe(false);
+  await page.locator('.cm-line', { hasText: 'Events -> Workers : pack' }).click();
+  await expect.poll(() => inView(pack)).toBe(true);
+  await toLeft();
+  await (await rowOf(page, 'Place order')).click();
+  await page.keyboard.press('m');
+  for (let i = 0; i < 7; i++) await page.keyboard.press('Tab');
+  await expect.poll(() => inView(courier)).toBe(true);
+  await page.keyboard.press('Escape');
 });
 
 test('the text decides the canvas: messages alone make a sequence diagram, a class makes a class diagram, and a line that is not understood is a row with a warning; a text that decides no type keeps the canvas of the last one, through undo and redo, which offers its first participant or class', async ({ page }) => {
@@ -766,13 +834,15 @@ test('a message is drawn from the dot on a lifeline, at the gap the pointer is a
   expect(await source(page)).toBe(before);
 });
 
-test('the selected message has a bar and keys for its arrow and its ends, a handle at each end to drag to another lifeline, a field over it for its label and its fields in the inspector; its menu and Backspace delete it; the bar is one tab stop the arrows go through', async ({ page }) => {
+test('the selected message has a bar and keys for its arrow and its ends, a handle at each end to drag to another lifeline, a field over it for its label and its fields in the inspector; its menu and Backspace delete it; the bar is one tab stop the arrows go through, over the gutter\'s badge, its secondary buttons in a More actions menu on a narrow canvas; changing the first row leaves the drawing where it is', async ({ page }) => {
   await openSequence(page, DECLARED);
   const line = async (text: string) => {
     await expectSource(page, `participant Carol\n\n${text}\nBob -> Carol : forward\n`);
     await expect(selectedRows(page)).toHaveCount(1);
   };
   const bar = page.getByRole('toolbar', { name: 'Message actions' });
+  const top = async () => (await page.locator('.seq-body').boundingBox())!.y;
+  const natural = await top();
   await (await rowOf(page, 'hello')).click();
 
   // The arrow: keys, then the bar's buttons, which show the one in use.
@@ -785,6 +855,19 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
     await line(text);
   }
   await expect(bar.getByRole('button', { pressed: true })).toHaveText(['Reply3', 'Dashed4']);
+  // The first row, in view under the strip, does not scroll the blank above the drawing in.
+  expect(await top()).toBe(natural);
+  // Under the first row, the bar stays over the badge the gutter's + shows at the gap it is in.
+  const [body, picked] = [(await page.locator('.seq-body').boundingBox())!, (await selectedRows(page).boundingBox())!];
+  await page.mouse.move(body.x + 12, picked.y + picked.height + 2);
+  const badge = (await page.locator('.seq-scope').boundingBox())!, barBox = (await bar.boundingBox())!;
+  expect(badge.y).toBeLessThan(barBox.y + barBox.height);
+  // Which of the two is drawn on top at the badge's middle (the badge takes no pointer: let it).
+  expect(await page.locator('.seq-scope').evaluate((el, [x, y]) => {
+    (el as HTMLElement).style.pointerEvents = 'auto';
+    return !!document.elementFromPoint(x, y)?.closest('.seq-bar');
+  }, [badge.x + badge.width / 2, badge.y + badge.height / 2])).toBe(true);
+  await page.mouse.move(body.x + body.width / 2, body.y + body.height + 40);
   await expectToolbarKeys(page, bar);
 
   // Panned until a message is just under the participants' strip, the bar goes under it, clear of
@@ -819,11 +902,27 @@ test('the selected message has a bar and keys for its arrow and its ends, a hand
   // its buttons keep their glyphs, their names in their tooltips, and all of it fits.
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(bar.getByText('Sync', { exact: true })).toBeHidden();
-  await expect.poll(async () => {
+  const fits = async () => {
     const [c, b] = [(await canvas.boundingBox())!, (await bar.boundingBox())!];
     return b.x >= c.x && b.x + b.width <= c.x + c.width;
-  }).toBe(true);
+  };
+  await expect.poll(fits).toBe(true);
+  // Narrower still, down to a 340 px canvas, its arrows stay and the rest of what it does is in its
+  // More actions menu, the message's menu; the arrows go through what it shows.
+  const more = bar.getByRole('button', { name: 'More actions' });
+  await expect(more).toBeHidden();
+  for (const width of [480, 420, 376]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(more).toBeVisible();
+    await expect.poll(fits, `the bar fits a ${(await canvas.boundingBox())!.width} px canvas`).toBe(true);
+  }
+  await expect(bar.getByRole('button')).toHaveCount(6);
+  await expectToolbarKeys(page, bar);
+  await more.click();
+  await expect(menu(page).locator('.ctx-item')).toContainText(['Edit label', 'Activate target', 'Add reply', 'Delete']);
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1600, height: 1000 });
+  await expect(page.locator('.app')).not.toHaveClass(/narrow/);
 
   // An end dragged to another lifeline.
   await drag(page, await center(page.locator('.seq-handle[data-end="to"]')), { x: await lifeline(page, 'Carol'), y: 400 });
@@ -1396,7 +1495,7 @@ test('N and the dock\'s Note write a note right of the selected message or over 
   expect(await source(page)).toBe(MOVES);
 });
 
-test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is picked (a click, ↑/↓, or the first word typed in any case, as the hint says) and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one is named in its menu and deleted alone with its rows, has its label edited by Enter and the message M drafts last in it, also once relabelled or picked in the source; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
+test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is picked (a click, ↑/↓, or the first word typed in any case, as the hint says; under its field where the strip leaves no room above) and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one is named in its menu and deleted alone with its rows, has its label edited by Enter and the message M drafts last in it, also once relabelled or picked in the source; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
   await openSequence(page, MOVES);
   const field = (name: string) => page.getByRole('textbox', { name });
   const groupHead = (n: number) => page.locator('.seq-row[data-type="group"]:not([data-section])').nth(n);
@@ -1444,8 +1543,12 @@ test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is pi
   expect(await source(page)).toBe(MOVES);
 
   // One row, left without a label; its menu changes the kind, a double-click on its tab the label.
+  // The first row's frame has its kinds under its field, clear of the participants' strip.
   await (await rowOf(page, 'hello')).click();
   await page.keyboard.press('g');
+  const strip = (await page.locator('.seq-header').boundingBox())!, labelBox = (await field('Group label').boundingBox())!;
+  expect((await kinds.boundingBox())!.y).toBeGreaterThan(labelBox.y);
+  expect(labelBox.y).toBeGreaterThanOrEqual(strip.y + strip.height);
   await page.keyboard.press('Escape');
   await expectSource(page, '\nalt\n  Alice -> Bob : hello\n  note right: first\nend\nalt ok\n');
   await groupHead(0).click({ button: 'right' });
