@@ -177,6 +177,24 @@ test('the selection goes both ways between the sequence canvas and the source, f
   await expect(await rowOf(page, 'save(order)')).toHaveAttribute('aria-selected', 'true');
   await expect(selectedRows(page)).toHaveCount(1);
 
+  // What an edit on the canvas writes is selected in the source too: a reply, a drafted message
+  // (Escape then drops the next draft), a group wrapped around the row, an `else`.
+  const frame = page.locator('.seq-row[data-type="group"]:not([data-section])').first();
+  for (const [pick, make, line] of [
+    [save, () => page.keyboard.press('r'), 'Orders --> Checkout : ok'],
+    [save, () => page.keyboard.press('m'), 'Orders -> Checkout : ok'],
+    [save, () => page.keyboard.press('g'), 'alt ok'],
+    [frame, () => page.getByRole('button', { name: '+ else' }).click(), 'else ok'],
+  ] as const) {
+    await pick.click();
+    await make();
+    await page.keyboard.type('ok');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Escape');
+    await expect(activeLine(page)).toHaveText(line);
+    await undo(page);
+  }
+
   await page.keyboard.press('Escape');
   await expect(selectedRows(page)).toHaveCount(0);
 });

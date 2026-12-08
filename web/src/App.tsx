@@ -1185,12 +1185,16 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const itemOf = useCallback((key: string) => (seqRef.current ? findItem(seqRef.current.items, key) : undefined), []);
   /** The message with key `key` in the diagram as last parsed. */
   const messageOf = useCallback((key: string) => (seqRef.current ? messageIn(seqRef.current.items, key) : null), []);
-  /** Selects the statement that starts at `at` of the text just parsed; its key. */
+  /** Selects the statement that starts at `at` of the text just parsed, on the canvas and in the
+   *  source (a group's head line or the `else` line there); its key. */
   const pickStatement = useCallback((at: number) => {
     const item = seqRef.current && itemAt(seqRef.current.items, at);
-    const key = (noteAt(item, at) ?? item)?.key ?? null;
-    setSeqPick(key === null ? null : { item: key });
-    return key;
+    const picked = noteAt(item, at) ?? item;
+    setSeqPick(picked ? { item: picked.key } : null);
+    if (!picked) return null;
+    const section = 'type' in picked && picked.type === 'group' ? picked.sections.find((x) => x.headRange.start <= at && at <= x.headRange.end) ?? picked.sections[0] : null;
+    editor.current?.select(section ? section.headRange : picked.range);
+    return picked.key;
   }, []);
   /** Selects the row just written, which starts at `made()`, and opens its label field: the label
    *  typed there is written with it by `create`, as one undo step from text `before`. */
