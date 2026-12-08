@@ -97,6 +97,8 @@ interface Props {
   layout: SeqLayout;
   /** What is selected: an item of the body (by key) or a participant (by id). */
   pickedItem: string | null;
+  /** The section of the group picked that is selected (1 on: an `else`), when one is. */
+  pickedSection?: number;
   pickedParticipant: string | null;
   /** The participant whose head Tab lands on. */
   tabStop: string | null;
@@ -211,7 +213,7 @@ const onKindIcon = (e: { target: EventTarget }) => (e.target as Element).closest
 
 // Memoised: the workspace renders on every cursor move and keystroke; the drawing changes with
 // the parsed text and the selection only.
-export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, tabStop, labeling, labelSection, labelFresh, range, drafting, fresh, handlers }: Props) {
+export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedSection, pickedParticipant, tabStop, labeling, labelSection, labelFresh, range, drafting, fresh, handlers }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<SVGSVGElement>(null);
   const [{ zoom, pin }, setView] = useState<View>({ zoom: 1 });
@@ -977,7 +979,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const newColumn = drafting === 'naming' ? columns.find((c) => c.p.id === NEW_PARTICIPANT) : undefined;
 
   // SeqDrawing is memoised: not drawn again on a zoom, which only resizes it.
-  const drawing = { layout, t: cssTokens, pickedItem: drafted ? DRAFT : pickedItem, pickedParticipant, tabStop };
+  const drawing = { layout, t: cssTokens, pickedItem: drafted ? DRAFT : pickedItem, pickedSection, pickedParticipant, tabStop };
   const lifted = gesture?.kind === 'lift' ? gesture.keys : null;
   const rangeSet = useMemo(() => new Set(range), [range]);
   return (

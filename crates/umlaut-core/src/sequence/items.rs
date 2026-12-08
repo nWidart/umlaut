@@ -481,7 +481,8 @@ pub fn delete_item(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditErr
 }
 
 /// Deletes the blocks from `first` to `last` (either first), side by side in one section, as
-/// `delete_item` deletes one: with all between them. The same note on a message, alone.
+/// `delete_item` deletes one; the comments and blank lines between them stay. The same note on a
+/// message, alone.
 pub fn delete_blocks(
     src: &str,
     first: &StatementRef,
@@ -503,11 +504,9 @@ pub fn delete_blocks(
     let j = block_end(list, j);
     let mut expect = shape(&ctx.model, &same, None);
     expect.drain(entries(&expect, &list[i], &list[j]));
-    let range = Range {
-        start: list[i].range().start,
-        end: list[j].range().end,
-    };
-    let edits = removal_edits(vec![whole_lines(src, range)]);
+    // Each block's own lines: comments and blank lines between them stay.
+    let lines = list[i..=j].iter().map(|it| whole_lines(src, it.range()));
+    let edits = removal_edits(lines.collect());
     Ok(checked(&ctx, edits, &expect)?.0)
 }
 
