@@ -1,6 +1,6 @@
 // Export (src/ExportDialog.tsx, src/exportImage.tsx): the toolbar's Export button opens a dialog
 // that copies or saves the diagram as an SVG drawn from the model and layout, a PNG of it, or the
-// PlantUML source, with a live preview; the ⌘K actions do the same with the dialog's settings.
+// PlantUML source or Mermaid text, with a live preview; the ⌘K actions do the same with the dialog's settings.
 import { readFileSync } from 'node:fs';
 import type { Page } from '@playwright/test';
 import { CHECKOUT, expect, node, open, openSample, P, segment, source, test, toasts } from './helpers';
@@ -14,7 +14,7 @@ const clipboard = (page: Page) => page.evaluate(() => navigator.clipboard.readTe
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Export', exact: true });
 
 interface Settings {
-  format?: 'SVG' | 'PNG' | 'PlantUML';
+  format?: 'SVG' | 'PNG' | 'PlantUML' | 'Mermaid';
   scope?: string;
   background?: 'Light' | 'Dark' | 'Transparent';
   scale?: 1 | 2 | 4;
@@ -192,20 +192,37 @@ test('a sequence diagram exports as the drawing of its canvas, in resolved colou
   expect(pngSize(png.bytes)).toEqual(picture.size.map((n) => 2 * n));
 });
 
-test('source: the PlantUML format previews, copies and saves the exact text', async ({ page }) => {
+test('source: each source format previews, copies and saves its text; Mermaid writes the diagram type the text is', async ({ page }) => {
   await open(page);
   const text = await source(page);
-  const d = await exportDialog(page, { format: 'PlantUML' });
-  await expect(d.locator('.export-source')).toHaveText(text);
-  await expect(d.locator('.export-dest code')).toHaveText('Harbor.puml');
-  await d.getByRole('button', { name: 'Copy', exact: true }).click();
-  await expect(toasts(page)).toHaveText('Copied the PlantUML source.');
-  expect(await clipboard(page)).toBe(text);
+  const formats = [
+    { format: 'PlantUML', ext: 'puml', copied: 'the PlantUML source', expected: (shown: string) => expect(shown).toBe(text) },
+    {
+      format: 'Mermaid', ext: 'mmd', copied: 'the diagram as Mermaid',
+      expected: (shown: string) => {
+        expect(shown.startsWith('classDiagram\n')).toBe(true);
+        expect(shown).toContain('  Crate ..|> Shipment\n');
+      },
+    },
+  ] as const;
+  for (const { format, ext, copied, expected } of formats) {
+    const d = await exportDialog(page, { format });
+    const shown = (await d.locator('.export-source').textContent())!;
+    expected(shown);
+    await expect(d.locator('.export-dest code')).toHaveText(`Harbor.${ext}`);
+    await d.getByRole('button', { name: 'Copy', exact: true }).click();
+    await expect(toasts(page).last()).toHaveText(`Copied ${copied}.`);
+    expect(await clipboard(page)).toBe(shown);
 
-  const file = await download(page, () => exportDialog(page, {}, 'Export'));
-  expect(file.name).toBe('Harbor.puml');
-  expect(file.bytes.toString('utf8')).toBe(text);
-  expect((await download(page, () => fromPalette(page, 'Download .puml'))).bytes.toString('utf8')).toBe(text);
+    const file = await download(page, () => exportDialog(page, {}, 'Export'));
+    expect(file.name).toBe(`Harbor.${ext}`);
+    expect(file.bytes.toString('utf8')).toBe(shown);
+    expect((await download(page, () => fromPalette(page, `Download .${ext}`))).bytes.toString('utf8')).toBe(shown);
+  }
+
+  await page.evaluate((t) => window.__umlaut.setText(t), CHECKOUT);
+  const d = await exportDialog(page, { format: 'Mermaid' });
+  await expect(d.locator('.export-source')).toContainText(/^sequenceDiagram\n/);
 });
 
 test('with a selection or a package selected, the dialog offers it first and pictures of it show only it and the notes attached to it', async ({ page }) => {

@@ -152,7 +152,7 @@ export interface AppCommands extends Interaction {
   unwrapGroup(key: string): void;
 }
 
-export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml';
+export type ExportFormat = 'copy-svg' | 'copy-png' | 'svg' | 'png' | 'copy-puml' | 'puml' | 'copy-mmd' | 'mmd';
 
 /** What a picture shows: everything, the selected elements, or one package and its contents.
  *  `name` names the part in file names. */
@@ -1017,7 +1017,7 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => (!!c.model && c.model.elements.length + c.model.packages.length > 0) || !!c.sequence?.participants.length,
     run: (c) => c.app.exportDiagram(format, exportScope(c)),
   })),
-  ...([['copy-puml', 'Copy PlantUML'], ['puml', 'Download .puml']] as const).map(([format, label]): Action => ({
+  ...([['copy-puml', 'Copy PlantUML'], ['puml', 'Download .puml'], ['copy-mmd', 'Copy Mermaid'], ['mmd', 'Download .mmd']] as const).map(([format, label]): Action => ({
     id: `export.${format}`, group: 'Export', label,
     enabled: (c) => !!c.model || !!c.sequence,
     run: (c) => c.app.exportDiagram(format, { kind: 'all' }),

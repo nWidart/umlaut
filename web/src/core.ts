@@ -14,6 +14,9 @@ export function loadCore(): Promise<unknown> {
  *  `undecided` when nothing in the text decides (an empty diagram). */
 export const parse = (text: string, undecided: DiagramKind = 'class'): Model => JSON.parse(wasm.parse(text, undecided === 'sequence'));
 
+/** `text` as Mermaid text, read as `parse` reads it. */
+export const toMermaid = (text: string, undecided: DiagramKind = 'class'): string => wasm.to_mermaid(text, undecided === 'sequence');
+
 /** The diagram type `text` asks for; null when nothing in it decides (an empty diagram). */
 export const detect = (text: string): DiagramKind | null => JSON.parse(wasm.detect(text));
 

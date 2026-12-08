@@ -14,12 +14,19 @@ import { Radio, RadioGroup } from './ui/RadioGroup';
 import { Tip } from './ui/Tooltip';
 
 /** A file format the dialog offers. */
-type Format = Extract<ExportFormat, 'svg' | 'png' | 'puml'>;
+type Format = Extract<ExportFormat, 'svg' | 'png' | SourceFormat>;
+/** A format that writes text, not a picture. */
+export type SourceFormat = Extract<ExportFormat, 'puml' | 'mmd'>;
 
-const GROUPS: { group: string; formats: { id: Format; label: string }[] }[] = [
-  { group: 'Image', formats: [{ id: 'svg', label: 'SVG' }, { id: 'png', label: 'PNG' }] },
-  { group: 'Source', formats: [{ id: 'puml', label: 'PlantUML' }] },
+const IMAGES: { id: Format; label: string }[] = [{ id: 'svg', label: 'SVG' }, { id: 'png', label: 'PNG' }];
+const SOURCES: { id: SourceFormat; label: string; note: string }[] = [
+  { id: 'puml', label: 'PlantUML', note: 'The diagram’s text, exactly as written: comments and formatting included.' },
+  {
+    id: 'mmd', label: 'Mermaid',
+    note: 'The diagram in Mermaid’s language. What Mermaid cannot draw stays as %% comments; layout and colours are left out.',
+  },
 ];
+const GROUPS = [{ group: 'Image', formats: IMAGES }, { group: 'Source', formats: SOURCES }];
 const FORMATS = GROUPS.flatMap((g) => g.formats);
 
 /** What the dialog remembers: the format last picked and the picture settings. */
@@ -62,8 +69,8 @@ interface Props {
   part: ExportScope | null;
   /** What a picture of `scope` draws. */
   scene(scope: ExportScope): Scene;
-  /** The PlantUML source. */
-  text: string;
+  /** The text a source format writes. */
+  source(format: SourceFormat): string;
   /** The file's name for `scope`, without its extension. */
   fileName(scope: ExportScope): string;
   settings: ExportSettings;
@@ -73,10 +80,13 @@ interface Props {
   onClose(): void;
 }
 
-export function ExportDialog({ part, scene: sceneOf, text, fileName, settings, onSettings, onExport, onClose }: Props) {
+export function ExportDialog({ part, scene: sceneOf, source: sourceOf, fileName, settings, onSettings, onExport, onClose }: Props) {
   const [scope, setScope] = useState<ExportScope>(part ?? { kind: 'all' });
   const { format, background, scale, embedFonts, margin } = settings;
-  const picture = format !== 'puml';
+  const sourceFormat = SOURCES.find((f) => f.id === format);
+  const picture = !sourceFormat;
+  // The dialog is modal: the text does not change under it.
+  const source = useMemo(() => (sourceFormat ? sourceOf(sourceFormat.id) : ''), [sourceFormat]);
   // The dialog is modal: the diagram does not change under it.
   const scene = useMemo(() => sceneOf(scope), [scope]);
   const view = useMemo(() => sceneView(scene, null, margin), [scene, margin]);
@@ -112,7 +122,7 @@ export function ExportDialog({ part, scene: sceneOf, text, fileName, settings, o
   const svg = shown && 'svg' in shown ? shown.svg : null;
   useEffect(() => {
     setBytes(null);
-    if (format === 'puml') return setBytes(new Blob([text]).size);
+    if (!picture) return setBytes(new Blob([source]).size);
     if (!svg) return;
     let live = true;
     // Out of the effect: renderSvg renders with flushSync, which React refuses during one.
@@ -127,7 +137,7 @@ export function ExportDialog({ part, scene: sceneOf, text, fileName, settings, o
       live = false;
       clearTimeout(timer);
     };
-  }, [svg, format, text, embedFonts, scale]);
+  }, [svg, format, source, embedFonts, scale]);
 
   const s = format === 'png' ? pngScale(view, scale) : 1;
   const size = { width: Math.round(view.width * s), height: Math.round(view.height * s) };
@@ -194,17 +204,17 @@ export function ExportDialog({ part, scene: sceneOf, text, fileName, settings, o
               )}
             </>
           ) : (
-            <p className="export-note">The diagram’s text, exactly as written: comments and formatting included.</p>
+            <p className="export-note">{sourceFormat?.note}</p>
           )}
         </div>
         <div className="export-preview">
           <div className="export-preview-info" aria-live="polite">
-            <b data-testid="export-size">{picture ? `${size.width} × ${size.height} px` : `${text.split('\n').length - (text.endsWith('\n') ? 1 : 0)} lines`}</b>
+            <b data-testid="export-size">{picture ? `${size.width} × ${size.height} px` : `${source.split('\n').length - (source.endsWith('\n') ? 1 : 0)} lines`}</b>
             <span data-testid="export-bytes">{bytes === null ? 'measuring…' : formatBytes(bytes)}</span>
           </div>
           <div className="export-stage">
             {!picture ? (
-              <pre className="export-source">{text}</pre>
+              <pre className="export-source">{source}</pre>
             ) : shown && 'error' in shown ? (
               <p className="export-empty">{shown.error}</p>
             ) : shown && (

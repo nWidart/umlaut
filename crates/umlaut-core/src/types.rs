@@ -128,6 +128,14 @@ fn typed(part: &str) -> Option<&str> {
     }
 }
 
+/// Whether a member line of a class body is a separator (`--`, `.. title ..`, `==`, `__`).
+pub(crate) fn is_separator(member: &str) -> bool {
+    let member = member.trim_start();
+    ["--", "..", "==", "__"]
+        .iter()
+        .any(|s| member.starts_with(s))
+}
+
 /// Types referenced by a member line (`+find(id: Long): Future<List<Manifest>>`, `-name: String`,
 /// `Manifest get(Criteria c)`), excluding the type variables of the class's `generics`.
 /// Not meaningful for enum constants, which look like capitalized types.
@@ -141,7 +149,7 @@ pub fn member_refs(member: &str, generics: &str) -> Vec<String> {
         text = rest; // {static}, {abstract}, {field}, {method}
     }
     let text = text.trim_start_matches(['+', '-', '#', '~']).trim();
-    if ["--", "..", "==", "__"].iter().any(|s| text.starts_with(s)) {
+    if is_separator(text) {
         return Vec::new();
     }
     let vars = type_vars(generics);
