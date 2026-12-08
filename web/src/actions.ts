@@ -1020,6 +1020,7 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => c.clipboard.some((id) => c.model?.elements.some((e) => e.id === id)),
     run: (c) => c.app.duplicate(c.clipboard, c.at?.point ?? null),
   },
+  { id: 'edit.format', group: 'Edit', label: 'Format code', keys: ['Alt+Shift+F'], whileTyping: true, run: (c) => c.app.runEdit(core.format) },
   { id: 'edit.undo', group: 'Edit', label: 'Undo', keys: ['Mod+Z'], enabled: (c) => c.history.undo, run: (c) => c.app.undo() },
   {
     id: 'edit.redo', group: 'Edit', label: 'Redo', keys: isMac ? ['Shift+Mod+Z', 'Mod+Y'] : ['Mod+Y', 'Shift+Mod+Z'],
@@ -1104,7 +1105,9 @@ export function matchesKey(e: KeyboardEvent, key: string): boolean {
   // Shifted digits and punctuation are told apart by e.key itself; letters and named keys (Enter,
   // ArrowLeft) by the Shift key (e.key is compared lowercased, so Caps Lock does not matter).
   if ((mod || k.length > 1 || /^[a-z]$/i.test(k)) && e.shiftKey !== shift) return false;
-  return e.key?.toLowerCase() === k.toLowerCase(); // autofill sends keydowns without a key
+  if (e.key?.toLowerCase() === k.toLowerCase()) return true; // autofill sends keydowns without a key
+  // With Alt, macOS types a character for a letter (⌥⇧F gives Ï): the key's place names it.
+  return e.altKey && /^[a-z]$/i.test(k) && e.code === `Key${k.toUpperCase()}`;
 }
 
 /** The enabled action bound to this key, if any. */

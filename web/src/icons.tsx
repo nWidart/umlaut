@@ -142,6 +142,8 @@ export const StarIcon = ({ filled }: { filled: boolean }) => (
     <path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5z" fill={filled ? 'currentColor' : 'none'} />
   </Svg>
 );
+/** Lines at two depths, for formatting the source. */
+export const FormatIcon = () => <Svg><path d="M2.5 3.5h11M5.5 6.5h8M5.5 9.5h8M2.5 12.5h11" /></Svg>;
 export const UndoIcon = () => <Svg><path d="M5.5 3 2.5 6l3 3" /><path d="M2.5 6h7a4 4 0 0 1 0 8H7" /></Svg>;
 export const RedoIcon = () => <Svg><path d="m10.5 3 3 3-3 3" /><path d="M13.5 6h-7a4 4 0 0 0 0 8H9" /></Svg>;
 /** A panel docked on the right, for the inspector. */

@@ -1,4 +1,4 @@
-import { expect, expectSource, open, test } from './helpers';
+import { expect, expectSource, open, paletteOption, source, test } from './helpers';
 
 test('highlights PlantUML keywords, arrows and comments', async ({ page }) => {
   await open(page, "@startuml\n' a comment\nclass A <<Entity>>\nclass B\nA <|-- B\nA -up-> B\n@enduml\n");
@@ -85,4 +85,27 @@ test('Tab inserts two spaces at the cursor and indents selected lines; Shift+Tab
   await expectSource(page, '@startuml\n    class A\n  class B');
   await page.keyboard.press('Shift+Tab');
   await expectSource(page, '@startuml\n  class A\nclass B');
+});
+
+test('Format code, by its shortcut, the palette or the button over the source, re-indents by nesting and trims blank lines and trailing spaces, as one undo step', async ({ page }) => {
+  const messy = '@startuml\n\npackage shop {\n    class Order {   \n        + id : int\n    }\n\n\n    class Line\n}\n\n@enduml\n';
+  const tidy = '@startuml\npackage shop {\n  class Order {\n    + id : int\n  }\n\n  class Line\n}\n@enduml\n';
+  await open(page, messy);
+  const viaShortcut = async () => {
+    await page.locator('.cm-line', { hasText: 'class Line' }).click();
+    await page.keyboard.press('Alt+Shift+F');
+  };
+  const viaPalette = async () => {
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(paletteOption(page, 'Edit', 'Format code').locator('.palette-hint')).toHaveText(/^(⌥⇧F|Alt\+Shift\+F)$/);
+    await paletteOption(page, 'Edit', 'Format code').click();
+  };
+  const viaButton = () => page.getByRole('toolbar', { name: 'Source' }).getByRole('button', { name: 'Format' }).click();
+  for (const run of [viaShortcut, viaPalette, viaButton]) {
+    await run();
+    await expect.poll(() => source(page)).toBe(tidy);
+    await page.locator('.cm-content').focus();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => source(page)).toBe(messy);
+  }
 });

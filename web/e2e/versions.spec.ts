@@ -610,6 +610,7 @@ test('compare mode from the keyboard: arrows pin, Shift extends, the canvas and 
   await page.keyboard.press('ControlOrMeta+z');
   await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
   await expect(page.getByText('The current text, read only while comparing versions')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Format' })).toBeDisabled();
   expect(await source(page)).toBe(CHECKOUT);
   expect(await page.evaluate(() => window.__umlaut.sequence()!.participants.length)).toBe(participants);
 

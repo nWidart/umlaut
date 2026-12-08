@@ -25,7 +25,7 @@ import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Place, type Rect, type Size, placed,
 } from './geometry';
-import { BackIcon, FocusIcon, InspectorIcon, KIND_LABELS, MoreIcon, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import { BackIcon, FocusIcon, FormatIcon, InspectorIcon, KIND_LABELS, MoreIcon, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
 import { renderPng, renderSvg, type Scene } from './exportImage';
 import { ExportDialog, useExportSettings, type SourceFormat } from './ExportDialog';
@@ -2588,7 +2588,12 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           inert={!sourceShown}
           {...(narrow && { role: 'tabpanel', 'aria-labelledby': 'source-tab' })}
         >
-          {comparing && <p className="source-note">The current text, read only while comparing versions</p>}
+          <div className="source-bar" role="toolbar" aria-label="Source">
+            <span className="source-bar-note">{comparing && 'The current text, read only while comparing versions'}</span>
+            <Tip label="Format code" hint={hintOf('edit.format')}>
+              <button onClick={() => runEdit(core.format)} disabled={!!comparing}><FormatIcon />Format</button>
+            </Tip>
+          </div>
           <Editor ref={editor} initial={initial} readOnly={!!comparing} onChange={onTextChange} onUndoLast={mapPositions} onCursor={onCursor} onHistory={(undo, redo) => setHistory({ undo, redo })} />
           {(parseError || diagnostics.length > 0) && (
             <details className="diagnostics" open>
