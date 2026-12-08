@@ -595,6 +595,16 @@ pub fn delete_item(src: &str, item: &str) -> Result<String, Refusal> {
     edits(src, umlaut_core::sequence::delete_item(src, &r))
 }
 
+/// Deletes the blocks from `first` to `last` (side by side in one section) with all between them.
+#[wasm_bindgen]
+pub fn delete_blocks(src: &str, first: &str, last: &str) -> Result<String, Refusal> {
+    let (first, last) = (statement_ref(src, first)?, statement_ref(src, last)?);
+    edits(
+        src,
+        umlaut_core::sequence::delete_blocks(src, &first, &last),
+    )
+}
+
 /// Gives message, divider or delay `item` the label `label` (blank: none), or note `item` the
 /// text `label`. Returns `{ edits, at }`.
 #[wasm_bindgen]

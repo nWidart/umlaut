@@ -476,22 +476,45 @@ pub(super) fn write_lines(
 /// participant only it named is declared.
 pub fn delete_item(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditError> {
     let ctx = read(src)?;
-    let Some((list, i)) = holder(&ctx.model.items, r) else {
-        // A note on a message is no statement of its own.
-        if let Some((note, Some(m))) = ctx.model.note_at(r.at).filter(|_| r.kind == "note") {
-            return notes::delete_message_note(&ctx, m, note);
-        }
-        return err(format!("the {} is no longer there", r.kind));
-    };
-    let j = block_end(list, i);
+    // A note on a message is no statement of its own.
+    if holder(&ctx.model.items, r).is_none()
+        && let Some((note, Some(m))) = ctx.model.note_at(r.at).filter(|_| r.kind == "note")
+    {
+        return notes::delete_message_note(&ctx, m, note);
+    }
+    delete_rows(&ctx, r, r)
+}
+
+/// Deletes the blocks from `first` to `last` (either first), side by side in one section, as
+/// `delete_item` deletes one: with all between them.
+pub fn delete_blocks(
+    src: &str,
+    first: &StatementRef,
+    last: &StatementRef,
+) -> Result<Vec<TextEdit>, EditError> {
+    delete_rows(&read(src)?, first, last)
+}
+
+fn delete_rows(
+    ctx: &Ctx,
+    first: &StatementRef,
+    last: &StatementRef,
+) -> Result<Vec<TextEdit>, EditError> {
+    let (list, i, j) = blocks(
+        &ctx.model,
+        first,
+        last,
+        "the rows to delete are in different groups: select rows of one section, or the group around them",
+    )?;
+    let j = block_end(list, j);
     let mut expect = shape(&ctx.model, &same, None);
     expect.drain(entries(&expect, &list[i], &list[j]));
     let range = Range {
         start: list[i].range().start,
         end: list[j].range().end,
     };
-    let edits = removal_edits(vec![whole_lines(src, range)]);
-    Ok(checked(&ctx, edits, &expect)?.0)
+    let edits = removal_edits(vec![whole_lines(ctx.src, range)]);
+    Ok(checked(ctx, edits, &expect)?.0)
 }
 
 /// Gives the message, the divider or the delay `r` the label `label` (blank: none), rewriting

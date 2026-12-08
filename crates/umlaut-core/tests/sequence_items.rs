@@ -3,7 +3,7 @@
 //! formatting and what the other statements say.
 
 use umlaut_core::sequence::{
-    self, Item, ItemSpec, Slot, StatementRef, add_item, delete_item, set_item_label,
+    self, Item, ItemSpec, Slot, StatementRef, add_item, delete_blocks, delete_item, set_item_label,
 };
 use umlaut_core::{EditError, apply};
 
@@ -283,4 +283,29 @@ fn delete_takes_the_statement_with_what_depends_on_it_and_nothing_else() {
     let src = "@startuml\nA -> B\nnote over A: one\n/ note over B: two\nB -> A\n@enduml\n";
     let text = apply(src, &delete_item(src, &nth(src, "note", 0)).unwrap());
     assert_eq!(text, "@startuml\nA -> B\nB -> A\n@enduml\n");
+}
+
+#[test]
+fn delete_blocks_takes_the_rows_side_by_side_with_all_between_them() {
+    // From the divider to the delay under the group, either first: the group and all it holds.
+    let (first, last) = (nth(DOC, "divider", 0), nth(DOC, "delay", 1));
+    for (a, b) in [(&first, &last), (&last, &first)] {
+        let text = apply(DOC, &delete_blocks(DOC, a, b).unwrap());
+        assert_eq!(
+            text,
+            "@startuml\nparticipant Alice\nparticipant Bob\n\n' the start\nAlice -> Bob : order\nBob -> Alice : bye\n@enduml\n"
+        );
+    }
+    // Rows of one section, inside a group.
+    let (ok, later) = (nth(DOC, "message", 1), nth(DOC, "delay", 0));
+    let text = apply(DOC, &delete_blocks(DOC, &ok, &later).unwrap());
+    assert!(
+        text.contains("alt paid\n  ' paid by card\nelse\n"),
+        "{text}"
+    );
+    // Rows of different sections are refused.
+    assert_eq!(
+        refusal(delete_blocks(DOC, &later, &nth(DOC, "divider", 1))),
+        "the rows to delete are in different groups: select rows of one section, or the group around them"
+    );
 }

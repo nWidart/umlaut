@@ -19,7 +19,7 @@ pub use edit::{
 pub use groups::{
     add_else, remove_else, set_group_kind, set_section_label, unwrap_group, wrap_blocks,
 };
-pub use items::{ItemEdit, ItemSpec, Slot, add_item, delete_item, set_item_label};
+pub use items::{ItemEdit, ItemSpec, Slot, add_item, delete_blocks, delete_item, set_item_label};
 pub use messages::{MessageSpec, add_reply, set_autonumber, update_message};
 pub use model::{
     Activation, End, Group, GroupKind, Item, LifecycleOp, Message, Note, NoteShape, Participant,
