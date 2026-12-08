@@ -37,12 +37,13 @@ export function Select<T>({ value, options, onChange, className, iconOnly, 'aria
   return (
     <BaseSelect.Root value={value} items={options} modal={false} onValueChange={(v) => { if (v !== value) onChange(v as T); }}>
       {/* The trigger renders the tooltip, not the reverse, as menu buttons do: a tooltip around
-          the trigger breaks the keys of submenus opened elsewhere. */}
+          the trigger breaks the keys of submenus opened elsewhere. A function, as an element's own
+          `children` (the button) would replace the trigger's. */}
       <BaseSelect.Trigger
         {...attrs}
         className={['ui-select', iconOnly && 'icon-only', className].filter(Boolean).join(' ')}
         aria-label={name}
-        render={iconOnly ? <Tip label={name} side="top"><button type="button" /></Tip> : undefined}
+        render={iconOnly ? (props) => <Tip label={name} side="top"><button type="button" {...props} /></Tip> : undefined}
       >
         {current?.icon}
         {!iconOnly && <BaseSelect.Value className="ui-select-value" />}
