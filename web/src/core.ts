@@ -23,6 +23,10 @@ export const detect = (text: string): DiagramKind | null => JSON.parse(wasm.dete
 /** What changed from the diagram `before` describes to the one `after` describes. */
 export const diff = (before: string, after: string): Diff => JSON.parse(wasm.diff(before, after));
 
+/** The edits that format `text`: two-space indentation by nesting, no trailing whitespace, no
+ *  runs of blank lines, one newline at the end. */
+export const format = (text: string): TextEdit[] => JSON.parse(wasm.format(text));
+
 export const setPositions = (text: string, positions: Record<string, [number, number]>): TextEdit[] =>
   JSON.parse(wasm.set_positions(text, JSON.stringify(positions)));
 

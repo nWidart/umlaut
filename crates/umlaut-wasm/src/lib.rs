@@ -116,6 +116,13 @@ pub fn diff(before: &str, after: &str) -> String {
     to_json(&umlaut_core::diff(before, after))
 }
 
+/// The edits that format `src`: two-space indentation by nesting, no trailing whitespace or
+/// runs of blank lines (see `umlaut_core::format`).
+#[wasm_bindgen]
+pub fn format(src: &str) -> String {
+    edits_json(src, umlaut_core::format(src))
+}
+
 /// `positions`: JSON object `{ "<element id>": [x, y] }`.
 #[wasm_bindgen]
 pub fn set_positions(src: &str, positions: &str) -> Result<String, Refusal> {
