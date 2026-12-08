@@ -27,15 +27,15 @@ test('menus work from the keyboard; ArrowRight only opens submenus; a menu keeps
   await page.keyboard.press('Escape');
   await expect(page.locator('.ctx-menu')).toHaveCount(0);
 
-  // A menu opened by its button keeps its keys (Delete does not delete the selected class), and
+  // A dialog opened by its button keeps its keys (Delete does not delete the selected class), and
   // Escape gives the focus back to the button.
-  const exportButton = page.getByRole('button', { name: 'Export' });
+  const exportButton = page.locator('.toolbar').getByRole('button', { name: 'Export', exact: true });
   await exportButton.click();
-  await page.keyboard.press('ArrowDown');
+  const exportDialog = page.getByRole('dialog', { name: 'Export', exact: true });
   await page.keyboard.press('Delete');
-  await expect(page.locator('.ctx-menu')).toHaveCount(1);
+  await expect(exportDialog).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.ctx-menu')).toHaveCount(0);
+  await expect(exportDialog).toBeHidden();
   await expect(exportButton).toBeFocused();
   await expectSource(page, 'entity Vessel\n');
 

@@ -1,7 +1,7 @@
 // Menus on Base UI: the styled popup every menu uses, the items of a `MenuItem[]`, a menu opened
-// at a point (right-click, the menu key) and a menu opened by its trigger button.
+// at a point (right-click, the menu key) and one menu shared by many trigger buttons.
 import { Menu } from '@base-ui/react/menu';
-import { useEffect, useEffectEvent, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, type ReactNode } from 'react';
 import { CheckIcon, ChevronRightIcon, KindIcon, type KindRef } from '../icons';
 import { inPopup, KEEP_EVENTS, popupRoot, usePointAnchor, useReturnFocus } from './popups';
 
@@ -124,18 +124,6 @@ export function ContextMenu({ x, y, items, title, onClose }: MenuState & { onClo
     <Menu.Root open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
       <MenuPopup anchor={anchor} side="bottom" align="start" finalFocus={false}>
         <Contents content={() => ({ title, items })} />
-      </MenuPopup>
-    </Menu.Root>
-  );
-}
-
-/** A menu opened by `trigger` (a button element), showing `content` read when it opens. */
-export function DropdownMenu({ trigger, content, ...positioner }: PositionerProps & { trigger: ReactElement; content: MenuContent }) {
-  return (
-    <Menu.Root modal={false}>
-      <Menu.Trigger render={trigger} />
-      <MenuPopup sideOffset={4} align="start" {...positioner}>
-        <Contents content={content} />
       </MenuPopup>
     </Menu.Root>
   );

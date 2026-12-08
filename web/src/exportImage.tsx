@@ -40,16 +40,19 @@ export interface ExportOptions {
   scale: (typeof SCALES)[number];
   /** Inline the fonts in SVGs, so they draw exactly the same anywhere (and weigh some 200 KB more). */
   embedFonts: boolean;
+  /** Space around the drawing, in diagram pixels. */
+  margin: number;
 }
 
-const PAD = 24;
+/** The margin pictures get unless one is chosen. */
+export const MARGIN = 24;
 
 /** Bounds of everything drawn: boxes, frames and their tabs, edges and their labels; with `marks`,
- *  the badges and where moved boxes were too. */
-export function sceneView(scene: Scene, marks: ClassMarks | null = null): Rect {
+ *  the badges and where moved boxes were too; `pad` around them. */
+export function sceneView(scene: Scene, marks: ClassMarks | null = null, pad = MARGIN): Rect {
   if ('sequence' in scene) {
     const { x0, width, height } = scene.sequence;
-    return { x: x0 - PAD, y: -PAD, width: width + 2 * PAD, height: height + 2 * PAD };
+    return { x: x0 - pad, y: -pad, width: width + 2 * pad, height: height + 2 * pad };
   }
   const tabs = scene.frames.map((f) => {
     const tab = tabRect(f);
@@ -65,9 +68,9 @@ export function sceneView(scene: Scene, marks: ClassMarks | null = null): Rect {
     const m = midpoint(route), w = rel.label ? labelWidth(rel.label) : 0;
     xs.push(m.x - w / 2, m.x + w / 2 + (marks?.relations.has(rel.key) ? relBadgeOffset(w) + BADGE_SMALL / 2 : 0));
   }
-  if (!xs.length) return { x: 0, y: 0, width: 2 * PAD, height: 2 * PAD };
-  const x = Math.min(...xs) - PAD, y = Math.min(...ys) - PAD;
-  return { x, y, width: Math.ceil(Math.max(...xs) + PAD - x), height: Math.ceil(Math.max(...ys) + PAD - y) };
+  if (!xs.length) return { x: 0, y: 0, width: 2 * pad, height: 2 * pad };
+  const x = Math.min(...xs) - pad, y = Math.min(...ys) - pad;
+  return { x, y, width: Math.ceil(Math.max(...xs) + pad - x), height: Math.ceil(Math.max(...ys) + pad - y) };
 }
 
 /** A main label's pill: 7px padding and a 1px border on each side, as .uml-edge-label.main. */
@@ -415,7 +418,7 @@ export function Diagram({ scene, background, t, marks = null, shown = [], view =
 }
 
 /** The scene as a standalone SVG document; with `embedFonts`, the fonts it uses are inlined. */
-export async function renderSvg(scene: Scene, { background, embedFonts }: Pick<ExportOptions, 'background' | 'embedFonts'>): Promise<string> {
+export async function renderSvg(scene: Scene, { background, embedFonts, margin }: Pick<ExportOptions, 'background' | 'embedFonts' | 'margin'>): Promise<string> {
   // The tokens of the theme drawn in, from a hidden element that carries it.
   const probe = Object.assign(document.createElement('div'), { hidden: true });
   probe.dataset.theme = background === 'dark' ? 'dark' : 'light';
@@ -424,7 +427,7 @@ export async function renderSvg(scene: Scene, { background, embedFonts }: Pick<E
   const host = document.createElement('div');
   const root = createRoot(host);
   try {
-    flushSync(() => root.render(<Diagram scene={scene} background={background} t={(name) => style.getPropertyValue(`--${name}`).trim()} />));
+    flushSync(() => root.render(<Diagram scene={scene} background={background} view={sceneView(scene, null, margin)} t={(name) => style.getPropertyValue(`--${name}`).trim()} />));
     const svg = host.firstElementChild!;
     if (embedFonts) {
       const css = document.createElementNS(svg.namespaceURI, 'style');
@@ -492,12 +495,21 @@ async function embeddedFonts(text: string): Promise<string> {
 const MAX_SIDE = 16384;
 const MAX_AREA = 16384 * 8192;
 
+/** The PNG's pixels per diagram pixel: `scale`, or less for a picture of `width` × `height`
+ *  too large for a canvas. */
+export const pngScale = ({ width, height }: { width: number; height: number }, scale: number) =>
+  Math.min(scale, MAX_SIDE / width, MAX_SIDE / height, Math.sqrt(MAX_AREA / (width * height)));
+
 /** The scene as a PNG at `scale` (less for a diagram too large for a canvas). Fonts are always
  *  inlined: an SVG drawn as an image cannot load the page's fonts. */
-export async function renderPng(scene: Scene, { background, scale }: ExportOptions): Promise<Blob> {
-  const svg = await renderSvg(scene, { background, embedFonts: true });
-  const { width, height } = sceneView(scene);
-  const s = Math.min(scale, MAX_SIDE / width, MAX_SIDE / height, Math.sqrt(MAX_AREA / (width * height)));
+export async function renderPng(scene: Scene, { background, scale, margin }: ExportOptions): Promise<Blob> {
+  return rasterize(await renderSvg(scene, { background, embedFonts: true, margin }), sceneView(scene, null, margin), scale);
+}
+
+/** `svg` (its fonts inlined), `width` × `height` diagram pixels, as a PNG at `scale` (less for a
+ *  picture too large for a canvas). */
+export async function rasterize(svg: string, { width, height }: { width: number; height: number }, scale: number): Promise<Blob> {
+  const s = pngScale({ width, height }, scale);
   const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   try {
     const img = new Image();
