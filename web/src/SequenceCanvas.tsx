@@ -286,6 +286,19 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     const b = body.current!.getBoundingClientRect();
     scroller.current!.scrollBy(b.left + pin.u * zoom - pin.x, b.top + pin.v * zoom - pin.y);
   }, [zoom, pin]);
+  // The title is centred over the part of the drawing in view, inside the drawing: on a canvas
+  // narrower than the drawing it stays in view as it pans. Set on the drawn text, not drawn again.
+  let titleHalf: number | undefined;
+  useMeasured(scroller, (el) => {
+    const text = title && el.querySelector<SVGTextElement>('.seq-header [data-seq-title] text');
+    if (!text) return;
+    titleHalf ??= text.getBBox().width / 2;
+    const view = el.getBoundingClientRect();
+    const lo = Math.max(x0, toDrawing(view.left, 0).x), hi = Math.min(x0 + layout.width, toDrawing(view.left + el.clientWidth, 0).x);
+    const x = String(clamp((lo + hi) / 2, x0 + titleHalf, x0 + layout.width - titleHalf));
+    if (text.getAttribute('x') !== x) text.setAttribute('x', x);
+  }, [layout, zoom]);
+
   // The first view: all the participants, unless that takes them below a readable size.
   useLayoutEffect(() => fit(FIRST_ZOOM), []);
   useImperativeHandle(ref, () => ({ fit, cancel: () => cancel.current?.() }));

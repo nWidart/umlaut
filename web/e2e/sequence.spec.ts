@@ -37,7 +37,7 @@ const TALK = '@startuml\nAlice -> Bob : hello\nBob -> Carol : forward\nCarol -->
 const SHOP = '@startuml\nactor Alice\nparticipant "Web shop" as Shop\n\nAlice -> Shop : order\nShop --> Alice : ok\nShop -> Mailer : notify\n@enduml\n';
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: its title over the participants, participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through; a click selects the title, Enter edits it in the inspector, which writes, removes and adds it, and Backspace deletes it', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: its title over the participants (over the part in view on a narrow canvas), participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through; a click selects the title, Enter edits it in the inspector, which writes, removes and adds it, and Backspace deletes it', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
@@ -65,6 +65,20 @@ test('a sequence diagram is drawn on its own canvas: its title over the particip
   // are not drawn show as rows of their text.
   await expect(page.locator('.seq-header [data-seq-title] text')).toHaveText('Checkout');
   await expect(page.locator('[data-raw]')).toHaveCount(0);
+  // On a canvas narrower than the drawing the title stays over the part in view as it pans.
+  await page.setViewportSize({ width: 900, height: 600 });
+  const titleInView = async () => {
+    const [t, c] = [(await page.locator('[data-seq-title] text').boundingBox())!, (await canvas(page).boundingBox())!];
+    return t.x >= c.x && t.x + t.width <= c.x + c.width;
+  };
+  // Panned to the drawing's left edge, then its right one.
+  for (const edge of ['left', 'right'] as const) {
+    await canvas(page).evaluate((el, side) => {
+      el.scrollLeft += el.querySelector('.seq-header')!.getBoundingClientRect()[side] - el.getBoundingClientRect()[side];
+    }, edge);
+    await expect.poll(titleInView).toBe(true);
+  }
+  await page.setViewportSize({ width: 1600, height: 600 });
 
   // The dock creates participants, not classes; the inspector sums the diagram up.
   await expect(dock(page).getByRole('button')).toHaveText(['Participant', 'Actor', '', 'Message', 'Note', 'Group', '']);
