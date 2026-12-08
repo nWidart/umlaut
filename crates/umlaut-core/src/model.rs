@@ -226,6 +226,24 @@ pub(crate) fn find<'a>(
     }
 }
 
+/// PlantUML name lookup in an `extends` / `implements` clause: a plain name only in the current
+/// package, a dotted name from the root and then from the current package; a leading `.` makes
+/// the name absolute.
+pub(crate) fn find_in_clause(
+    exists: impl Fn(&str) -> bool,
+    scope: &str,
+    code: &str,
+) -> Option<String> {
+    match code.strip_prefix('.') {
+        Some(abs) => Some(abs.to_string()),
+        None if code.contains('.') => [code.to_string(), join(scope, code)]
+            .into_iter()
+            .find(|id| exists(id)),
+        None => Some(join(scope, code)),
+    }
+    .filter(|id| exists(id))
+}
+
 /// Where a relation comes from in the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Origin {
@@ -833,14 +851,7 @@ impl Builder<'_> {
     /// current package.
     fn resolve_clause(&mut self, code: &str, range: Range) -> String {
         let scope = self.current().to_string();
-        let found = match code.strip_prefix('.') {
-            Some(abs) => Some(abs.to_string()),
-            None if code.contains('.') => [code.to_string(), join(&scope, code)]
-                .into_iter()
-                .find(|id| self.index.contains_key(id)),
-            None => Some(join(&scope, code)),
-        }
-        .filter(|id| self.index.contains_key(id));
+        let found = find_in_clause(|id| self.index.contains_key(id), &scope, code);
         let target = match found {
             Some(id) => id,
             None => {
