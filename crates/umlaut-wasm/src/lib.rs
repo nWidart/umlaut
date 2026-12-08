@@ -570,6 +570,12 @@ pub fn set_autonumber(src: &str, on: bool) -> Result<String, Refusal> {
     edits(src, umlaut_core::sequence::set_autonumber(src, on))
 }
 
+/// Gives a sequence diagram the one-line title `title` (blank: none).
+#[wasm_bindgen]
+pub fn set_title(src: &str, title: &str) -> Result<String, Refusal> {
+    edits(src, umlaut_core::sequence::set_title(src, title))
+}
+
 /// Writes a note on message `message` (`spec`: JSON `{ placement: 'left' | 'right', over: [],
 /// shape, text, color }`) after the lines of its block. Returns `{ edits, at }`.
 #[wasm_bindgen]

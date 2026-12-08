@@ -18,7 +18,9 @@ use super::edit::{
 };
 use super::groups;
 use super::messages::{self, MessageSpec};
-use super::model::{Group, GroupKind, Item, Participant, SequenceModel, StatementRef, band_label};
+use super::model::{
+    Group, GroupKind, Item, Participant, SequenceModel, StatementRef, band_label, title_text,
+};
 use super::notes::{self, NoteSpec};
 use crate::edit::{Cause, EditError, TextEdit, line_start, next_line};
 use crate::model::{Range, tokens};
@@ -506,6 +508,55 @@ pub fn delete_blocks(
         end: list[j].range().end,
     };
     let edits = removal_edits(vec![whole_lines(src, range)]);
+    Ok(checked(&ctx, edits, &expect)?.0)
+}
+
+/// Gives the diagram the one-line title `title` (blank: none): the text of its `title` line is
+/// rewritten, the line removed, or a `title` line written under `@startuml`. A `title` ... `end
+/// title` block stays the source's.
+pub fn set_title(src: &str, title: &str) -> Result<Vec<TextEdit>, EditError> {
+    let ctx = read(src)?;
+    if let Some(block) = ctx.model.title_block {
+        return Err(EditError::because(
+            "the title spans lines: change it in the source",
+            Cause::Source { at: block.start },
+        ));
+    }
+    let title = one_line(Some(title), "title")?;
+    let mut expect = shape(&ctx.model, &same, None);
+    let edits = match (&ctx.model.title, title) {
+        (None, None) => return Ok(Vec::new()),
+        (Some(now), Some(title)) if title == now.text => return Ok(Vec::new()),
+        // Under `@startuml`, else first.
+        (None, Some(title)) => {
+            let start = ctx.root.children_with_tokens().find(|e| {
+                e.kind() == DIRECTIVE && e.to_string().to_ascii_lowercase().starts_with("@start")
+            });
+            let at = start.map_or(0, |d| next_line(src, d.text_range().end().into()));
+            let entry = Entry {
+                at: u32::MAX,
+                text: "raw".into(),
+            };
+            expect.insert(0, entry);
+            vec![TextEdit::insert(
+                at,
+                format!("{}title {title}\n", lead(src, at)),
+            )]
+        }
+        (Some(now), None) => {
+            expect.retain(|e| e.at != now.range.start);
+            removal_edits(vec![whole_lines(src, now.range)])
+        }
+        // Only the text after the keyword.
+        (Some(now), Some(title)) => {
+            let from = now.range.start as usize + title_text(now.range.slice(src)).0;
+            vec![TextEdit {
+                start: from as u32,
+                end: (from + now.text.len()) as u32,
+                insert: title.to_string(),
+            }]
+        }
+    };
     Ok(checked(&ctx, edits, &expect)?.0)
 }
 

@@ -1,0 +1,8 @@
+@startuml
+' A one-line title: the canvas draws it over the participants.
+title   Order <b>flow</b>
+participant Alice
+
+Alice -> Bob : hello
+Bob --> Alice : ok
+@enduml

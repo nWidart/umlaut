@@ -4,8 +4,9 @@
 
 use umlaut_core::sequence::{
     self, Item, ItemSpec, Slot, StatementRef, add_item, delete_blocks, delete_item, set_item_label,
+    set_title,
 };
-use umlaut_core::{EditError, apply};
+use umlaut_core::{Cause, EditError, apply};
 
 /// Dividers and delays with and without labels, written loosely, in and out of a group; comments.
 const DOC: &str = "\
@@ -307,5 +308,63 @@ fn delete_blocks_takes_the_rows_side_by_side_with_all_between_them() {
     assert_eq!(
         refusal(delete_blocks(DOC, &later, &nth(DOC, "divider", 1))),
         "the rows to delete are in different groups: select rows of one section, or the group around them"
+    );
+}
+
+#[test]
+fn set_title_rewrites_writes_or_removes_a_one_line_title_and_leaves_a_block_to_the_source() {
+    const TITLED: &str = include_str!("../../../fixtures/sequence/title.puml");
+    let title = |src: &str| sequence::analyze(src).title.map(|t| t.text);
+    assert_eq!(title(TITLED).as_deref(), Some("Order <b>flow</b>"));
+
+    // Only its text changes; the same text is no edit, and a blank one removes the line.
+    let text = apply(TITLED, &set_title(TITLED, " Checkout ").unwrap());
+    assert_eq!(
+        changed(TITLED, &text),
+        (
+            vec!["title   Checkout".into()],
+            vec!["title   Order <b>flow</b>".into()]
+        )
+    );
+    assert!(set_title(&text, "Checkout").unwrap().is_empty());
+    let none = apply(TITLED, &set_title(TITLED, "").unwrap());
+    assert_eq!(
+        changed(TITLED, &none),
+        (vec![], vec!["title   Order <b>flow</b>".into()])
+    );
+    assert_eq!(title(&none), None);
+    assert!(set_title(&none, " ").unwrap().is_empty());
+
+    // Written under `@startuml`, a raw row of the body before the others.
+    let back = apply(&none, &set_title(&none, "Order <b>flow</b>").unwrap());
+    assert!(
+        back.starts_with("@startuml\ntitle Order <b>flow</b>\n' A one-line"),
+        "{back}"
+    );
+    assert_eq!(title(&back).as_deref(), Some("Order <b>flow</b>"));
+    let key = sequence::analyze(&back).title.unwrap().key;
+    assert_eq!(sequence::analyze(&back).items[0].key(), key);
+    assert_eq!(
+        apply("A -> B\n", &set_title("A -> B\n", "T").unwrap()),
+        "title T\nA -> B\n"
+    );
+
+    // A block, or a title without text, is no title to draw; a block stays the source's.
+    let block = "@startuml\ntitle\n  Two\n  lines\nend title\nA -> B\n@enduml\n";
+    assert_eq!(title(block), None);
+    assert_eq!(title("@startuml\ntitle\nA -> B\n@enduml\n"), None);
+    let refused = set_title(block, "One");
+    assert_eq!(
+        refused.clone().unwrap_err().cause,
+        Some(Cause::Source { at: 10 })
+    );
+    assert_eq!(
+        refusal(refused),
+        "the title spans lines: change it in the source"
+    );
+    // Inside a group it is no diagram title.
+    assert_eq!(
+        title("@startuml\ngroup g\ntitle Inner\nA -> B\nend\n@enduml\n"),
+        None
     );
 }

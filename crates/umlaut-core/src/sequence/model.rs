@@ -87,6 +87,15 @@ pub struct ParticipantBox {
     pub range: Range,
 }
 
+/// A one-line `title`: the title the diagram is drawn under. Its line is also a `raw` item of the
+/// body, `key`.
+#[derive(Serialize, Clone, Debug)]
+pub struct SeqTitle {
+    pub key: String,
+    pub text: String,
+    pub range: Range,
+}
+
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
@@ -428,6 +437,12 @@ pub struct SequenceModel {
     /// The first `autonumber` that says more than `autonumber` (a start, a step, a format,
     /// `stop`, `resume`, `inc`): the numbering is then the source's to change.
     pub custom_autonumber: Option<Range>,
+    /// The last `title` of the body when it is one line; none when it is a `title` ... `end
+    /// title` block, which the source keeps.
+    pub title: Option<SeqTitle>,
+    /// The last `title` of the body when it is a `title` ... `end title` block instead.
+    #[serde(skip)]
+    pub title_block: Option<Range>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -483,10 +498,18 @@ impl SequenceModel {
             .for_each(|p| conv(&mut p.range));
         self.boxes.iter_mut().for_each(|b| conv(&mut b.range));
         self.custom_autonumber.iter_mut().for_each(conv);
+        self.title.iter_mut().for_each(|t| conv(&mut t.range));
         self.items.iter_mut().for_each(|i| i.convert(&conv));
         self.diagnostics.iter_mut().for_each(|d| conv(&mut d.range));
         self
     }
+}
+
+/// Where the text of the `title` statement `line` starts in it, and that text.
+pub(super) fn title_text(line: &str) -> (usize, &str) {
+    let after = line.len() - line.trim_start().len() + "title".len();
+    let text = line[after..].trim_start();
+    (line.len() - text.len(), text.trim_end())
 }
 
 /// The model of `parse`, the sequence reading of `src`.
@@ -828,6 +851,9 @@ impl Builder {
                         words.next().map(str::to_ascii_lowercase).as_deref(),
                     ) {
                         (AUTONUMBER, _) => self.autonumber(&text(&n), range),
+                        (OTHER, Some("title")) if node.parent().is_none() => {
+                            self.title(&n, &line, range)
+                        }
                         (OTHER, Some("autoactivate")) => {
                             let on = words.next().is_some_and(|w| w.eq_ignore_ascii_case("on"));
                             self.autoactivate = on.then_some(range.start);
@@ -1237,6 +1263,19 @@ impl Builder {
     fn resumed(&mut self) -> Counter {
         let stopped = self.paused.take().or(self.counter.take());
         stopped.unwrap_or_else(|| Counter::parse("1").expect("1 is a number"))
+    }
+
+    /// The `title` statement `line` of node `n`: the diagram's title when it is one line, else
+    /// a block the source keeps.
+    fn title(&mut self, n: &SyntaxNode, line: &str, range: Range) {
+        let (_, text) = title_text(line.trim_end());
+        let block = line.trim_end().contains('\n');
+        self.model.title_block = block.then_some(range);
+        self.model.title = (!block && !text.is_empty()).then(|| SeqTitle {
+            key: key("raw", n),
+            text: text.to_string(),
+            range,
+        });
     }
 
     /// `autonumber`, `autonumber 10 5 "<b>[000]"`, `autonumber 1.1.1`, `autonumber stop`,
