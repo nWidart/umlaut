@@ -1342,6 +1342,10 @@ test('the heads are one tab stop, named by name and kind: the arrows go between 
   await expect(head(page, 'Alice').locator('.seq-focus')).toBeVisible();
   await page.keyboard.press('Shift+Tab');
   await expect(page.locator('[data-participant]:focus')).toHaveCount(0);
+  // That is the source, where Tab indents. Escape collapses the selection there (Alice's
+  // statement), a second one lets the next Tab leave.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Tab');
   await focused('Alice, participant');
 
