@@ -113,6 +113,9 @@ interface Props {
   drafting: 'typing' | 'naming' | null;
   /** The message written last from a draft, which settles into its place. */
   fresh: string | null;
+  /** The label typed is of a row just written. A group just written is written again under a
+   *  kind picked, and its field, opened again, keeps the caret after what was typed. */
+  labelFresh: boolean;
   handlers: SequenceHandlers;
 }
 
@@ -208,11 +211,11 @@ const onKindIcon = (e: { target: EventTarget }) => (e.target as Element).closest
 
 // Memoised: the workspace renders on every cursor move and keystroke; the drawing changes with
 // the parsed text and the selection only.
-export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, tabStop, labeling, labelSection, range, drafting, fresh, handlers }: Props) {
+export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedParticipant, tabStop, labeling, labelSection, labelFresh, range, drafting, fresh, handlers }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<SVGSVGElement>(null);
   const [{ zoom, pin }, setView] = useState<View>({ zoom: 1 });
-  const { x0, height, headerHeight, columns } = layout;
+  const { x0, height, headerHeight, columns, title } = layout;
   const width = layout.width + 2 * PAD + ADD.gap + 2 * ADD.r + GUTTER.width;
   /** Where the sheet starts, in the drawing's units: the gutter, then the drawing. */
   const left = x0 - PAD - GUTTER.width;
@@ -582,6 +585,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     // an empty one.
     const section = sectionOf(data);
     if (row) handlers.pick(row.type === 'group' ? pickedRange(row.group, section) : row.range, { item: row.key, section }, e.shiftKey);
+    else if (title && data?.type === 'title') handlers.pick(title.range, { item: title.key });
     else if (note) handlers.pick(note.range, { item: note.key });
     else if (!target.closest('.seq-add, .seq-gap')) handlers.pick(null);
   };
@@ -618,7 +622,8 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     }
     const data = itemAt(e);
     if (!data || onOverlay(e)) return;
-    if (data.type === 'group') handlers.editLabel(data.seqItem!, Number(data.section ?? 0));
+    if (data.type === 'title') handlers.context().app.editTitle();
+    else if (data.type === 'group') handlers.editLabel(data.seqItem!, Number(data.section ?? 0));
     else if (hasLabel({ type: data.type ?? '' }) || data.type === 'note') handlers.editLabel(data.seqItem!);
   };
 
@@ -858,8 +863,16 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
       const typed = (e.currentTarget as Element).closest('.seq-group-field')?.querySelector('input')?.value ?? current;
       handlers.groupKind(r.key, kind, typed);
     };
+    /** ↑/↓ in the head's field pick the kind before or after, the label typed so far going with it. */
+    const onArrow = (e: KeyboardEvent) => {
+      const by = head && ({ ArrowUp: -1, ArrowDown: 1 } as Record<string, number>)[e.key];
+      if (!by || !(e.target instanceof HTMLInputElement)) return;
+      e.preventDefault();
+      const n = GROUP_KINDS.length;
+      handlers.groupKind(r.key, GROUP_KINDS[(GROUP_KINDS.indexOf(r.group.kind) + by + n) % n], e.target.value);
+    };
     return (
-      <Field key={`${r.key}:${section}`} className={`seq-field seq-group-field${head ? ' head' : ''}`} style={{ left: at.left, top: at.top - 12, width }}>
+      <Field key={`${r.key}:${section}`} className={`seq-field seq-group-field${head ? ' head' : ''}`} style={{ left: at.left, top: at.top - 12, width }} onKeyDownCapture={onArrow}>
         {head && (
           <div className="seq-kinds" role="group" aria-label="Kind">
             {GROUP_KINDS.map((k) => (
@@ -873,7 +886,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           </div>
         )}
         <NamingContext value={{ id: r.key, commit: handlers.commitLabel, cancel: handlers.cancelLabel }}>
-          <InlineName name={current} label={head ? 'Group label' : 'Else label'} placeholder={head ? 'Condition' : 'Otherwise'} />
+          <InlineName name={current} label={head ? 'Group label' : 'Else label'} placeholder={head ? 'Condition' : 'Otherwise'} selectAll={!labelFresh} />
         </NamingContext>
       </Field>
     );
@@ -1076,7 +1089,7 @@ function useMeasured(el: RefObject<HTMLElement | null>, measure: (canvas: HTMLEl
  * then it slides sideways the least to stay inside the visible canvas as the canvas pans, zooms or
  * resizes.
  */
-function Field({ className, style, children }: { className: string; style: CSSProperties; children: ReactNode }) {
+function Field({ className, style, onKeyDownCapture, children }: { className: string; style: CSSProperties; onKeyDownCapture?: (e: KeyboardEvent) => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   /** How far it is slid. */
   const dx = useRef(0);
@@ -1095,7 +1108,7 @@ function Field({ className, style, children }: { className: string; style: CSSPr
     dx.current = slideInside(lo, hi - lo, view.left, view.left + el.clientWidth) - lo;
     ref.current!.style.translate = dx.current ? `${dx.current}px` : '';
   }, [style.left, style.top, style.width]);
-  return <div ref={ref} className={className} style={style}>{children}</div>;
+  return <div ref={ref} className={className} style={style} onKeyDownCapture={onKeyDownCapture}>{children}</div>;
 }
 
 /** The label field of a message drafted with the keyboard. Its keys draft it (see DraftHandlers);

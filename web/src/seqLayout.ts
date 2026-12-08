@@ -12,6 +12,7 @@ export const SEQ_FONTS = {
   number: '600 12px "Inter Variable"',
   tab: FONTS.tab,
   raw: FONTS.label,
+  title: '600 15px "Inter Variable"',
 };
 
 /** Space around the drawing. */
@@ -42,6 +43,8 @@ export const NOTE_PAD = { x: 10, y: 6, bar: NOTE_BAR };
  *  the gap below the frame are far enough apart to point at. */
 export const GROUP = { pad: 12, head: 26, section: 24, margin: 5, foot: 10, empty: 30 };
 const BOX_TITLE = 24;
+/** The diagram's title, over the participants' strip. */
+export const TITLE_HEIGHT = 34;
 /** Around a frame's tab and the label beside it. */
 const HEAD_SLACK = 52;
 
@@ -136,8 +139,9 @@ export interface SeqLayout {
   x0: number;
   width: number;
   height: number;
-  /** The strip at the top that holds the participants' boxes. */
+  /** The strip at the top that holds the title (`TITLE_HEIGHT` high) and the participants' boxes. */
   headerHeight: number;
+  title: SequenceModel['title'];
   columns: SeqColumn[];
   /** Participant boxes (`box "Title"`): a band behind their columns, top to bottom. */
   bands: { box: ParticipantBox; x: number; width: number }[];
@@ -241,6 +245,9 @@ export const isBand = <T extends { type: string }>(it: T | null | undefined): it
 /** Whether item or row `it` has a label typed over it on the canvas: a message, a divider, a delay. */
 export const hasLabel = <T extends { type: string }>(it: T | null | undefined): it is Extract<T, { type: 'message' | BandType }> =>
   it?.type === 'message' || isBand(it);
+
+/** Whether the item `key` is the title of `model`, drawn over the participants. */
+export const isTitle = (model: SequenceModel | null | undefined, key: string | null | undefined) => key != null && key === model?.title?.key;
 
 /** The kinds of group the canvas writes, in the order its pickers list them. */
 export const GROUP_KINDS: GroupKind[] = ['alt', 'opt', 'loop', 'par', 'break', 'critical', 'group'];
@@ -450,10 +457,11 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
     }
   };
   constrain(model.items);
+  if (model.title) need(0, n + 1, textWidth(model.title.text, SEQ_FONTS.title) + PAD);
   const xs: number[] = new Array(n + 2).fill(0);
   for (let b = 1; b <= n + 1; b++) xs[b] = Math.max(...needs.filter((c) => c[1] === b).map(([a, , d]) => xs[a] + d));
 
-  const headTop = model.boxes.length ? BOX_TITLE : 12;
+  const headTop = (model.title ? TITLE_HEIGHT : 0) + (model.boxes.length ? BOX_TITLE : 12);
   const headerHeight = headTop + headHeight + 10;
   const rows: SeqRow[] = [];
   const slots: SeqSlot[] = [];
@@ -479,6 +487,8 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
     /** The row above, when it is a note: a `/ note` goes beside it. */
     let noteAbove: { y: number; bottom: number } | null = null;
     for (const [i, it] of items.entries()) {
+      // The title's line is drawn over the participants, a plain `autonumber` by the numbers.
+      if (isTitle(model, it.key) || (it.type === 'raw' && /^autonumber$/i.test(it.text.trim()))) continue;
       // A `/ note` is beside the note above it: nothing goes between the two.
       if (!(it.type === 'note' && it.aligned && noteAbove)) slots.push({ y, at: { before: it.key }, prev: above(i), scope, frame });
       const base = { key: it.key, range: it.range, y, depth };
@@ -657,5 +667,5 @@ export function layoutSequence(model: SequenceModel): SeqLayout {
   });
   const x0 = Math.min(0, lo - 8, ...bands.map((b) => b.x - 8));
   const right = Math.max(xs[n + 1], hi + 8, ...bands.map((b) => b.x + b.width + 8));
-  return { x0, width: Math.ceil(right - x0), height: Math.ceil(bottom), headerHeight, columns, bands, rows, slots, bars, delays };
+  return { x0, width: Math.ceil(right - x0), height: Math.ceil(bottom), headerHeight, title: model.title, columns, bands, rows, slots, bars, delays };
 }

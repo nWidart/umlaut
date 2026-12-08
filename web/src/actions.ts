@@ -17,7 +17,7 @@ import {
   type ClassModel, type DiagramKind, type Element, type ElementKind, type Message, type Package, type Participant, type ParticipantKind, type Range, type Relation, type SeqHead,
   type Group, type GroupKind, type SeqItem, type SeqNote, type SequenceModel,
 } from './model';
-import { GROUP_KINDS, isBand, rowsIn, takesElse, type BandType, type SlotAt } from './seqLayout';
+import { GROUP_KINDS, isBand, isTitle, rowsIn, takesElse, type BandType, type SlotAt } from './seqLayout';
 import type { Step } from './textEdits';
 
 export const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -116,6 +116,8 @@ export interface AppCommands extends Interaction {
   /** Deletes rows of the sequence canvas (side by side in one section, in text order), or a note
    *  on a message, with the lines that depend on them (one undo step). */
   deleteRows(keys: string[]): void;
+  /** Shows the sequence diagram's title in the inspector, to edit. */
+  editTitle(): void;
   /** Selects the row above (-1) or below (1) the selected rows of the sequence canvas. Below a
    *  selected participant: the first row about it, else the first row. Above the first row: the
    *  participant selected last, else the first one that row is about. */
@@ -586,7 +588,7 @@ const messageActions: Action[] = [
 
 /** The rows a gap takes besides a message (drafted with M), with their keys: the gutter's `+` and
  *  "Insert below" list them after it, in this order. */
-const ROW_INSERTS = [['divider', 'Divider', 'D'], ['delay', 'Delay', '.']] as const;
+export const ROW_INSERTS = [['divider', 'Divider', 'D'], ['delay', 'Delay', '.']] as const;
 
 /** What the gutter's `+` and a row's "Insert below" offer. */
 const INSERT_MENU = ['sequence.draftMessage', 'sequence.insert.note', ...ROW_INSERTS.map(([type]) => `sequence.insert.${type}`), 'sequence.insert.group'];
@@ -595,13 +597,16 @@ const insertBelow = { label: 'Insert below', items: INSERT_MENU };
 /** The selected row, when it is a divider or a delay: a band across the diagram, with its label. */
 const band = (c: ActionContext) => (isBand(c.item) ? c.item : null);
 
+/** Whether the selected row is the diagram's title, drawn over the participants. */
+const titlePicked = (c: ActionContext) => isTitle(c.sequence, c.item?.key);
+
 /** The selected row, when it is a group. */
 const groupOf = (c: ActionContext): Group | null => (c.item?.type === 'group' ? c.item : null);
 
 const groupActions: Action[] = [
   {
     id: 'sequence.wrap', group: 'Row', label: 'Wrap in group', keys: ['G'],
-    enabled: (c) => !!c.sequence && c.rows.length > 0,
+    enabled: (c) => !!c.sequence && c.rows.length > 0 && !titlePicked(c),
     run: (c) => c.app.wrapRows(),
   },
   {
@@ -666,6 +671,11 @@ const rowActions: Action[] = [
     label: (c) => (band(c)?.label ? 'Edit label' : 'Add label'),
     enabled: (c) => !!band(c),
     run: (c) => c.app.editLabel(c.item!.key),
+  },
+  {
+    id: 'title.edit', group: 'Title', label: 'Edit in inspector', keys: ['Enter', 'F2'],
+    enabled: titlePicked,
+    run: (c) => c.app.editTitle(),
   },
   {
     id: 'row.showInSource', group: 'Row', label: 'Show in source',
@@ -1184,6 +1194,8 @@ export const MENUS = {
   row: ['sequence.wrap', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
   /** Several rows of a sequence diagram. */
   rows: ['sequence.wrap', '-', 'row.delete'],
+  /** The title of a sequence diagram, drawn over the participants. */
+  title: ['title.edit', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
   /** The gutter's `+` at a gap of a sequence diagram. */
   insert: INSERT_MENU,
 } satisfies Record<string, MenuSpec[]>;

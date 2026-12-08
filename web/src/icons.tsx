@@ -76,15 +76,26 @@ export const PARTICIPANT_COLORS: Record<ParticipantKind, ElementKind> = {
 
 export const PARTICIPANT_KINDS = Object.keys(PARTICIPANT_LABELS) as ParticipantKind[];
 
-/** A kind an icon stands for: an element kind or a package, or a participant kind. */
-export type KindRef = IconKind | { participant: ParticipantKind };
+/** Rows of a sequence diagram the dock creates (notes take the note's glyph), with their glyph and
+ *  the kind whose colour they take. */
+export type SeqRowKind = 'message' | 'group' | 'divider' | 'delay';
+const ROW_GLYPHS: Record<SeqRowKind, [IconKind, ReactNode]> = {
+  message: ['class', <path d="M2.5 8h10m-3-3 3 3-3 3" />],
+  group: ['package', <><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M2 6.5h4.5L8 5V2.5" /></>],
+  divider: ['metaclass', <path d="M2 6.5h12M2 9.5h12" />],
+  delay: ['metaclass', <path d="M4 8h.01M8 8h.01M12 8h.01" />],
+};
+
+/** A kind an icon stands for: an element kind or a package, a participant kind, or a row of a
+ *  sequence diagram. */
+export type KindRef = IconKind | { participant: ParticipantKind } | { row: SeqRowKind };
 
 /** A kind's glyph on a tinted rounded square of `size` px (20 in node headers, 16 in menu rows).
  *  Decorative: the kind is always named next to it, or by the button that holds it. */
 export function KindIcon({ kind, size = 20 }: { kind: KindRef; size?: number }) {
-  const [color, shape] = typeof kind === 'object'
-    ? [PARTICIPANT_COLORS[kind.participant], PARTICIPANT_GLYPHS[kind.participant]]
-    : [kind, GLYPHS[kind]];
+  const [color, shape] = typeof kind !== 'object' ? [kind, GLYPHS[kind]]
+    : 'row' in kind ? ROW_GLYPHS[kind.row]
+    : [PARTICIPANT_COLORS[kind.participant], PARTICIPANT_GLYPHS[kind.participant]];
   const style = { '--kind': kindColor(color), width: size, height: size, borderRadius: size / 4 } as CSSProperties;
   const glyph = Math.round(size * 0.65);
   return (

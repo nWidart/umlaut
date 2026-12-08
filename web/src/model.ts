@@ -230,6 +230,9 @@ export interface SequenceModel {
   /** The first `autonumber` that says more than `autonumber` (a start, a step, a format, `stop`,
    *  `resume`, `inc`): the numbering is then the source's to change. */
   customAutonumber: Range | null;
+  /** The last `title` of the body when it is one line, drawn over the participants; its line is
+   *  also the `raw` item `key`. Null for a `title` ... `end title` block, the source's to change. */
+  title: { key: string; text: string; range: Range } | null;
   diagnostics: Diagnostic[];
 }
 

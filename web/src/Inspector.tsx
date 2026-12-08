@@ -731,12 +731,17 @@ function SequenceFields({ sequence, context }: { sequence: SequenceModel; contex
     items.reduce((n, it) => n + (it.type === 'message' ? 1 : it.type === 'group' ? it.sections.reduce((m, s) => m + messages(s.items), 0) : 0), 0);
   const numbering = actionById('sequence.autonumber');
   const custom = sequence.customAutonumber;
+  const id = useId();
   return (
     <>
       <dl className="diagram-stats">
         <div><dt>Participants</dt><dd>{sequence.participants.length}</dd></div>
         <div><dt>Messages</dt><dd>{messages(sequence.items)}</dd></div>
       </dl>
+      <div className="field">
+        <label htmlFor={id}>Title</label>
+        <CommitInput id={id} data-inspect="title" value={sequence.title?.text ?? ''} placeholder="None" steps={(v) => [(t) => core.setTitle(t, v)]} />
+      </div>
       <div className="field">
         <ActionCheck action={numbering} context={context} label="Autonumber" toggle />
         {custom && (

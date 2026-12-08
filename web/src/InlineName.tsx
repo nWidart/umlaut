@@ -24,8 +24,9 @@ export const useNaming = () => useContext(NamingContext);
 /** Name field drawn in place of a new node's name: Enter renames, Escape keeps the name. It names
  *  other text too (`label`, a message's): with `breaks`, Shift+Enter writes a line break as `\n`;
  *  with `lines` (a note's text) it is a field of several lines, growing with them, where
- *  Shift+Enter breaks the line. */
-export function InlineName({ name, label = 'Name', placeholder, breaks = false, lines = false }: { name: string; label?: string; placeholder?: string; breaks?: boolean; lines?: boolean }) {
+ *  Shift+Enter breaks the line. It opens with `name` selected, or (`selectAll` false) the caret
+ *  after it. */
+export function InlineName({ name, label = 'Name', placeholder, breaks = false, lines = false, selectAll = true }: { name: string; label?: string; placeholder?: string; breaks?: boolean; lines?: boolean; selectAll?: boolean }) {
   const { commit, cancel, next } = useNaming();
   const input = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   /** Set once Enter or Escape closed the field, so the blur that follows does not commit again. */
@@ -35,7 +36,7 @@ export function InlineName({ name, label = 'Name', placeholder, breaks = false, 
   useEffect(() => {
     fit();
     input.current?.focus();
-    input.current?.select();
+    if (selectAll) input.current?.select();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const Field = lines ? TextArea : TextInput;

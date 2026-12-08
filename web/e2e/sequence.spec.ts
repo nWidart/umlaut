@@ -37,7 +37,7 @@ const TALK = '@startuml\nAlice -> Bob : hello\nBob -> Carol : forward\nCarol -->
 const SHOP = '@startuml\nactor Alice\nparticipant "Web shop" as Shop\n\nAlice -> Shop : order\nShop --> Alice : ok\nShop -> Mailer : notify\n@enduml\n';
 const activeLine = (page: Page) => page.locator('.cm-activeLine');
 
-test('a sequence diagram is drawn on its own canvas: participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through', async ({ page }) => {
+test('a sequence diagram is drawn on its own canvas: its title over the participants, participants in order, numbered messages, bars, frames, notes and undrawn lines as rows, long labels wrapped on the canvas only; its dock and inspector are for sequence diagrams; the dock and the zoom pill are each one tab stop the arrows go through; a click selects the title, Enter edits it in the inspector, which writes, removes and adds it, and Backspace deletes it', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 600 });
   await openSequence(page, CHECKOUT, { inspector: false });
   const model = await page.evaluate(() => window.__umlaut.sequence()!);
@@ -61,16 +61,43 @@ test('a sequence diagram is drawn on its own canvas: participants in order, numb
   await expect(page.locator('[data-note] text')).toHaveText(['Validates the cart first', 'The customer can trackthe parcel in the shop.']);
   await expect(page.locator('[data-divider] text')).toHaveText('Delivery');
   await expect(page.locator('[data-ref] text')).toHaveText(['ref', 'Hand over parcels']);
-  // Statements that are not drawn show as rows of their text.
-  await expect(page.locator('[data-raw] text')).toHaveText(['title Checkout', 'autonumber']);
+  // The title is drawn over the participants, `autonumber` by the numbers; other statements that
+  // are not drawn show as rows of their text.
+  await expect(page.locator('.seq-header [data-seq-title] text')).toHaveText('Checkout');
+  await expect(page.locator('[data-raw]')).toHaveCount(0);
 
   // The dock creates participants, not classes; the inspector sums the diagram up.
-  await expect(dock(page).getByRole('button')).toHaveText(['Participant', 'Actor', '']);
+  await expect(dock(page).getByRole('button')).toHaveText(['Participant', 'Actor', '', 'Message', 'Note', 'Group', '']);
   await expect(page.getByRole('toolbar', { name: 'View' }).getByRole('button')).toHaveCount(4);
   for (const bar of [dock(page), page.getByRole('toolbar', { name: 'View' })]) await expectToolbarKeys(page, bar);
   await page.getByRole('button', { name: 'Inspector', exact: true }).click();
   await expect(inspector(page).locator('.diagram-stats')).toHaveText('Participants8Messages15');
   await expect(page.getByText('No problems')).toBeVisible();
+
+  // The title: a click selects it and its line, Enter edits it in the inspector.
+  const title = page.locator('.seq-title-hit');
+  const field = inspector(page).getByRole('textbox', { name: 'Title' });
+  await title.click();
+  await expect(title).toHaveAttribute('aria-selected', 'true');
+  await expect(activeLine(page)).toHaveText('title Checkout');
+  await page.keyboard.press('Enter');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('Checkout');
+  await field.fill('Shop checkout');
+  await page.keyboard.press('Enter');
+  await expectSource(page, "' A shop checkout: every kind of participant, a box, numbering, bars, groups and notes.\ntitle Shop checkout\nautonumber\n");
+  await expect(page.locator('[data-seq-title] text')).toHaveText('Shop checkout');
+  await field.fill('');
+  await page.keyboard.press('Enter');
+  await expectSource(page, 'and notes.\nautonumber\n');
+  await expect(page.locator('[data-seq-title]')).toHaveCount(0);
+  await field.fill('Again');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '@startuml\ntitle Again\n');
+  await page.locator('.seq-title-hit').click();
+  await page.keyboard.press('Backspace');
+  await expectSource(page, '@startuml\n\'');
+  await expect(page.locator('[data-seq-title]')).toHaveCount(0);
 
   // A long label wraps at its spaces, a word too wide after a '/', a self-message's too, each line
   // at most 240 px: the columns stay close. The text keeps its lines.
@@ -273,7 +300,7 @@ test('the text decides the canvas: messages alone make a sequence diagram, a cla
   expect(await page.evaluate(() => window.__umlaut.detect(window.__umlaut.getText()))).toBeNull();
   await expect(canvas(page)).toBeVisible();
   await expect(heads(page)).toHaveCount(0);
-  await expect(dockButton(page, 'Participant')).toBeVisible();
+  await expect(dock(page).getByRole('button')).toHaveText(['Participant', 'Actor', '']);
   await undo(page);
   await expect(heads(page)).toHaveText(['Alice']);
   await expect(starter('Participant')).toHaveCount(0);
@@ -879,7 +906,7 @@ test('a row dragged up or down by what it draws lifts, shows the gap it drops in
   expect(await source(page)).toBe(MOVES);
 });
 
-test('a message is drafted with the keyboard below the selection: typed, aimed with Tab and Alt+arrows, past the last lifeline at a new participant named there, written by Enter with the next one drafted from its target or by ⌘Enter with the reply drafted; the columns stay while it is typed; Escape drops the draft and selects the last written; each written message is one undo step', async ({ page }) => {
+test('a message is drafted with the keyboard below the selection: typed, aimed with Tab and Alt+arrows, past the last lifeline at a new participant named there, written by Enter with the next one drafted from its target or by ⌘Enter with the reply drafted; the columns stay while it is typed; Escape drops the draft and selects the last written; the dock\'s Message drafts as M does; each written message is one undo step', async ({ page }) => {
   await openSequence(page, DECLARED);
   const field = page.getByRole('textbox', { name: 'New message label' });
   const carol = async () => (await head(page, 'Carol').boundingBox())!.x;
@@ -915,12 +942,14 @@ test('a message is drafted with the keyboard below the selection: typed, aimed w
   await page.keyboard.press('Enter');
   await expectSource(page, 'Carol -> Dave : store\nDave -> Carol : stored\nCarol --> Dave : thanks\n@enduml');
 
-  // Escape drops the draft; M drafts below the selection, from the target of the message there.
+  // Escape drops the draft; the dock's Message drafts below the selection, from the target of the
+  // message there.
   await page.keyboard.press('Escape');
   await expect(field).toHaveCount(0);
   await expect(await rowOf(page, 'thanks')).toHaveAttribute('aria-selected', 'true');
   await (await rowOf(page, 'hello')).click();
-  await page.keyboard.press('m');
+  await dockButton(page, 'Message').click();
+  await expect(field).toBeFocused();
   await page.keyboard.type('back');
   await page.keyboard.press('Enter');
   await expectSource(page, 'Alice -> Bob : hello\nBob -> Alice : back\nBob -> Carol : forward\n');
@@ -1009,7 +1038,7 @@ test('the heads are one tab stop, named by name and kind: the arrows go between 
   await expectSource(page, 'Alice -> Bert : hello\nAlice -> Bert : ping\n@enduml');
 });
 
-test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert below and the palette write a divider or a delay there with its label typed over it, or draft a message there; a label is edited in place, a row deleted from its menu or with Backspace, and each is one undo step', async ({ page }) => {
+test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert below, the palette and the dock\'s More rows write a divider or a delay there with its label typed over it, or draft a message there; a label is edited in place, a row deleted from its menu or with Backspace, and each is one undo step', async ({ page }) => {
   await openSequence(page, MOVES);
   const plus = page.locator('.seq-gutter');
   const band = (type: 'divider' | 'delay') => page.locator(`.seq-row[data-type="${type}"]`);
@@ -1092,6 +1121,13 @@ test('the gutter\'s + at a gap, D and . below the selection, a row\'s Insert bel
   await paletteOption(page, 'Diagram', 'New delay').click();
   await page.keyboard.press('Escape');
   await expectSource(page, 'Carol --> Alice : done\n== ==\n...\n@enduml');
+  for (const [name, line] of [['Divider', '== End =='], ['Delay', '...End...']]) {
+    await dockButton(page, 'More rows').click();
+    await menu(page).getByText(name, { exact: true }).click();
+    await page.keyboard.type('End');
+    await page.keyboard.press('Enter');
+    await expectSource(page, `\n${line}\n@enduml`);
+  }
 });
 
 test('X and Shift+X, the bar, the menu and the inspector start a bar on a message\'s receiver and end its sender\'s, as `++` and `--` or the `activate` lines the text has; R writes the reply below with its label typed over it; the diagram\'s Autonumber switch writes a plain `autonumber`; `autoactivate on` and a custom `autonumber` stay the source\'s, and each edit is one undo step', async ({ page }) => {
@@ -1183,7 +1219,7 @@ test('X and Shift+X, the bar, the menu and the inspector start a bar on a messag
   await expect(activeLine(page)).toHaveText('autonumber 10');
 });
 
-test('N writes a note right of the selected message or over the selected participant, the gutter\'s + one over the message above the gap, its text typed over it (Shift+Enter breaks the line, up to `end note`) and edited in place; the inspector and the menu change its place and shape, Backspace and the menu delete it; each is one undo step', async ({ page }) => {
+test('N and the dock\'s Note write a note right of the selected message or over the selected participant, the gutter\'s + one over the message above the gap, its text typed over it (Shift+Enter breaks the line, up to `end note`) and edited in place; the inspector and the menu change its place and shape, Backspace and the menu delete it; each is one undo step', async ({ page }) => {
   await openSequence(page, MOVES);
   const field = page.getByRole('textbox', { name: 'Note text' });
   /** The band that takes the clicks of the note that says `text`: its own on a message, its row else. */
@@ -1211,9 +1247,10 @@ test('N writes a note right of the selected message or over the selected partici
   await undo(page);
   expect(await source(page)).toBe(MOVES);
 
-  // N on a participant: a note over it, last; Escape keeps the text it was written with.
+  // The dock's Note on a participant: a note over it, last; Escape keeps the text it was written with.
   await head(page, 'Carol').click();
-  await page.keyboard.press('n');
+  await dockButton(page, 'Note').click();
+  await expect(field).toBeFocused();
   await page.keyboard.press('Escape');
   await expectSource(page, 'Carol --> Alice : done\nnote over Carol: Note\n@enduml');
   await undo(page);
@@ -1279,16 +1316,19 @@ test('N writes a note right of the selected message or over the selected partici
   expect(await source(page)).toBe(MOVES);
 });
 
-test('G wraps the selected rows in a group, whose kind is picked and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one has its label edited by Enter and the message M drafts last in it; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
+test('G and the dock\'s Wrap wrap the selected rows in a group, whose kind is picked (a click, ↑/↓, or the first word typed, as the hint says) and label typed over its tab as one undo step; a group\'s kind, label and else sections are edited from its menu, its tab, its + else and its bands; a section selected by its band or by the box of an empty one has its label edited by Enter and the message M drafts last in it; it unwraps keeping its rows selected, and an empty one from the gutter takes rows dropped into it', async ({ page }) => {
   await openSequence(page, MOVES);
   const field = (name: string) => page.getByRole('textbox', { name });
   const groupHead = (n: number) => page.locator('.seq-row[data-type="group"]:not([data-section])').nth(n);
 
   // A range wrapped: a kind picked and a label typed, written with it as one undo step.
+  const kind = (k: string) => page.locator('.seq-kinds').getByRole('button', { name: k });
   await (await rowOf(page, 'hello')).click();
   await (await rowOf(page, 'done')).click({ modifiers: ['Shift'] });
+  await expect(dockButton(page, 'Wrap in group')).toHaveText('Wrap3');
   await page.keyboard.press('g');
   await expect(field('Group label')).toBeFocused();
+  await expect(page.locator('.hint-pill')).toContainText('↑/↓ or a first word (loop, opt…) picks the kind');
   // Panned as far right as it goes, the field and its kinds slide to stay inside the canvas.
   const kinds = page.locator('.seq-kinds'), box = (await canvas(page).boundingBox())!;
   const left = await canvas(page).evaluate((el) => el.scrollLeft);
@@ -1300,10 +1340,26 @@ test('G wraps the selected rows in a group, whose kind is picked and label typed
   await canvas(page).evaluate((el, x) => el.scrollTo({ left: x }), left);
   await kinds.getByRole('button', { name: 'loop' }).click();
   await expect(field('Group label')).toBeFocused();
-  await page.keyboard.type('retry');
+  await page.keyboard.type('ret');
+  await page.keyboard.press('ArrowDown');
+  await expect(kind('par')).toHaveAttribute('aria-pressed', 'true');
+  await expectSource(page, '\npar ret\n');
+  await page.keyboard.press('ArrowUp');
+  await expect(kind('loop')).toHaveAttribute('aria-pressed', 'true');
+  await expect(field('Group label')).toBeFocused();
+  await page.keyboard.type('ry');
   await page.keyboard.press('Enter');
   await expectSource(page, '\nloop retry\n  Alice -> Bob : hello\n  note right: first\n  alt ok\n    Bob -> Carol : forward\n  else no\n    Bob -> Alice : sorry\n  end\n  Carol --> Alice : done\nend\n@enduml');
   await expect(groupHead(0)).toHaveAttribute('aria-selected', 'true');
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // The dock's Wrap: a first word that is a kind is the kind.
+  await (await rowOf(page, 'hello')).click();
+  await dockButton(page, 'Wrap in group').click();
+  await page.keyboard.type('loop 3 times');
+  await page.keyboard.press('Enter');
+  await expectSource(page, '\nloop 3 times\n  Alice -> Bob : hello\n  note right: first\nend\nalt ok\n');
   await undo(page);
   expect(await source(page)).toBe(MOVES);
 
