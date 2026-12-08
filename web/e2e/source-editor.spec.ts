@@ -87,7 +87,7 @@ test('Tab inserts two spaces at the cursor and indents selected lines; Shift+Tab
   await expectSource(page, '@startuml\n  class A\nclass B');
 });
 
-test('Format code, by its shortcut or the palette, re-indents by nesting and trims blank lines and trailing spaces, as one undo step', async ({ page }) => {
+test('Format code, by its shortcut, the palette or the button over the source, re-indents by nesting and trims blank lines and trailing spaces, as one undo step', async ({ page }) => {
   const messy = '@startuml\n\npackage shop {\n    class Order {   \n        + id : int\n    }\n\n\n    class Line\n}\n\n@enduml\n';
   const tidy = '@startuml\npackage shop {\n  class Order {\n    + id : int\n  }\n\n  class Line\n}\n@enduml\n';
   await open(page, messy);
@@ -100,7 +100,8 @@ test('Format code, by its shortcut or the palette, re-indents by nesting and tri
     await expect(paletteOption(page, 'Edit', 'Format code').locator('.palette-hint')).toHaveText(/^(⌥⇧F|Alt\+Shift\+F)$/);
     await paletteOption(page, 'Edit', 'Format code').click();
   };
-  for (const run of [viaShortcut, viaPalette]) {
+  const viaButton = () => page.getByRole('toolbar', { name: 'Source' }).getByRole('button', { name: 'Format' }).click();
+  for (const run of [viaShortcut, viaPalette, viaButton]) {
     await run();
     await expect.poll(() => source(page)).toBe(tidy);
     await page.locator('.cm-content').focus();
