@@ -294,9 +294,10 @@ export const updateSeqNote = (text: string, note: StatementRef, spec: SeqNoteSpe
 export const noteUpdate = (ref: StatementRef, n: SeqNote, change: Partial<SeqNoteSpec>, got: (at: number) => void): Step =>
   withAt((t) => updateSeqNote(t, ref, { placement: n.placement, over: n.over, shape: n.shape, text: n.text, color: n.color, ...change }), got);
 
-/** Deletes a statement with the lines that depend on it (a message's notes and `activate`
- *  lines, all a group holds, the `/ note` beside a note), or a note on a message. */
-export const deleteItem = (text: string, item: StatementRef) => edits(wasm.delete_item(text, JSON.stringify(item)));
+/** Deletes the statements from `first` to `last` (side by side in one section; the same one for
+ *  one), with all between them and the lines that depend on them (a message's notes and
+ *  `activate` lines, all a group holds, the `/ note` beside a note); or a note on a message. */
+export const deleteBlocks = (text: string, first: StatementRef, last: StatementRef) => edits(wasm.delete_blocks(text, JSON.stringify(first), JSON.stringify(last)));
 
 export interface BlockMove {
   edits: TextEdit[];

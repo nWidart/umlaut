@@ -107,6 +107,9 @@ export function Inspector({ context, getText, relationRef, statementRef, placeBe
   } else if (seqNote && sequence) {
     title = <><KindIcon kind="note" size={16} />Note</>;
     body = <SeqNoteFields context={context} found={seqNote} participants={sequence.participants} statementRef={statementRef} />;
+  } else if (sequence && context.rows.length > 1) {
+    title = `${context.rows.length} rows selected`;
+    body = <ActionButtons ids={['sequence.wrap', 'row.delete']} context={context} />;
   } else if (message && sequence) {
     title = 'Message';
     body = <MessageFields context={context} m={message} participants={sequence.participants} statementRef={statementRef} />;

@@ -12,7 +12,8 @@ type GroupProps<T> = Pick<BaseRadioGroup.Props, 'className' | 'aria-label' | 'ar
 
 /** A group of `Radio`s holding `value` (none checked while it matches none). */
 export function RadioGroup<T>({ value, onChange, ...rest }: GroupProps<T>) {
-  return <BaseRadioGroup {...rest} value={value} onValueChange={(v) => { if (v != null) onChange(v as T); }} />;
+  // Null, not undefined, for no value: the group stays controlled when the value matches none.
+  return <BaseRadioGroup {...rest} value={value ?? null} onValueChange={(v) => { if (v != null) onChange(v as T); }} />;
 }
 
 /** One choice of a `RadioGroup`, named by its content (or `aria-label`). */
