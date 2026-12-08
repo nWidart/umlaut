@@ -73,16 +73,16 @@ test('completes names as they resolve from the package typed in', async ({ page 
   await expectSource(page, 'package shop {\n  class Order\n  Order --> crm.Order\n}');
 });
 
-test('Tab inserts four spaces at the cursor and indents selected lines; Shift+Tab outdents them', async ({ page }) => {
+test('Tab inserts two spaces at the cursor and indents selected lines; Shift+Tab outdents them', async ({ page }) => {
   await open(page, '@startuml\nclass A\nclass B\n@enduml\n');
   await page.locator('.cm-line', { hasText: 'class A' }).click();
   await page.keyboard.press('Home');
   await page.keyboard.press('Tab');
-  await expectSource(page, '@startuml\n    class A\nclass B');
+  await expectSource(page, '@startuml\n  class A\nclass B');
   await expect(page.locator('.cm-content')).toBeFocused();
   await page.keyboard.press('Shift+ArrowDown');
   await page.keyboard.press('Tab');
-  await expectSource(page, '@startuml\n        class A\n    class B');
+  await expectSource(page, '@startuml\n    class A\n  class B');
   await page.keyboard.press('Shift+Tab');
-  await expectSource(page, '@startuml\n    class A\nclass B');
+  await expectSource(page, '@startuml\n  class A\nclass B');
 });

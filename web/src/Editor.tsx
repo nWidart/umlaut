@@ -116,7 +116,7 @@ export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory
       doc: initial,
       extensions: [
         basicSetup,
-        indentUnit.of('    '),
+        indentUnit.of('  '),
         keymap.of([{ key: 'Tab', run: insertIndent, shift: indentLess }]),
         tokens,
         plantumlSupport,
