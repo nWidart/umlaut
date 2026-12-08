@@ -588,14 +588,8 @@ pub fn update_sequence_note(src: &str, note: &str, spec: &str) -> Result<String,
     item_edit_json(src, umlaut_core::sequence::update_note(src, &r, &spec))
 }
 
-/// Deletes statement `item` with the lines that depend on it.
-#[wasm_bindgen]
-pub fn delete_item(src: &str, item: &str) -> Result<String, Refusal> {
-    let r = statement_ref(src, item)?;
-    edits(src, umlaut_core::sequence::delete_item(src, &r))
-}
-
-/// Deletes the blocks from `first` to `last` (side by side in one section) with all between them.
+/// Deletes the blocks from `first` to `last` (side by side in one section) with all between them,
+/// and with the lines that depend on them; or a note on a message, both `first` and `last`.
 #[wasm_bindgen]
 pub fn delete_blocks(src: &str, first: &str, last: &str) -> Result<String, Refusal> {
     let (first, last) = (statement_ref(src, first)?, statement_ref(src, last)?);

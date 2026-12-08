@@ -475,31 +475,23 @@ pub(super) fn write_lines(
 /// `activate`... lines right after it, all a group holds, the `/ note` beside a note. A
 /// participant only it named is declared.
 pub fn delete_item(src: &str, r: &StatementRef) -> Result<Vec<TextEdit>, EditError> {
-    let ctx = read(src)?;
-    // A note on a message is no statement of its own.
-    if holder(&ctx.model.items, r).is_none()
-        && let Some((note, Some(m))) = ctx.model.note_at(r.at).filter(|_| r.kind == "note")
-    {
-        return notes::delete_message_note(&ctx, m, note);
-    }
-    delete_rows(&ctx, r, r)
+    delete_blocks(src, r, r)
 }
 
 /// Deletes the blocks from `first` to `last` (either first), side by side in one section, as
-/// `delete_item` deletes one: with all between them.
+/// `delete_item` deletes one: with all between them. The same note on a message, alone.
 pub fn delete_blocks(
     src: &str,
     first: &StatementRef,
     last: &StatementRef,
 ) -> Result<Vec<TextEdit>, EditError> {
-    delete_rows(&read(src)?, first, last)
-}
-
-fn delete_rows(
-    ctx: &Ctx,
-    first: &StatementRef,
-    last: &StatementRef,
-) -> Result<Vec<TextEdit>, EditError> {
+    let ctx = read(src)?;
+    // A note on a message is no statement of its own.
+    if first.at == last.at
+        && let Some((note, Some(m))) = ctx.model.note_at(first.at).filter(|_| first.kind == "note")
+    {
+        return notes::delete_message_note(&ctx, m, note);
+    }
     let (list, i, j) = blocks(
         &ctx.model,
         first,
@@ -513,8 +505,8 @@ fn delete_rows(
         start: list[i].range().start,
         end: list[j].range().end,
     };
-    let edits = removal_edits(vec![whole_lines(ctx.src, range)]);
-    Ok(checked(ctx, edits, &expect)?.0)
+    let edits = removal_edits(vec![whole_lines(src, range)]);
+    Ok(checked(&ctx, edits, &expect)?.0)
 }
 
 /// Gives the message, the divider or the delay `r` the label `label` (blank: none), rewriting

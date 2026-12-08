@@ -21,7 +21,7 @@ import { InlineName, NamingContext, useNaming, type Naming } from './InlineName'
 import { MessageBar } from './MessageBar';
 import type { GroupKind, Range } from './model';
 import { SeqDrawing, arrowHead } from './SeqDrawing';
-import { DRAFT, GROUP, GROUP_KINDS, NEW_PARTICIPANT, SELF, answers, groupLabelX, hasLabel, isBand, takesElse, type BandType, type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
+import { DRAFT, GROUP, GROUP_KINDS, NEW_PARTICIPANT, SELF, answers, groupLabelX, hasLabel, isBand, pickedRange, takesElse, type BandType, type GroupRow, type MessageRow, type NoteBox, type SeqColumn, type SeqLayout, type SeqRow, type SeqSlot, type SlotAt } from './seqLayout';
 import { TextInput } from './TextInput';
 import { cssTokens } from './svgPaint';
 import { Tip } from './ui/Tooltip';
@@ -561,7 +561,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     // A frame's head line (the whole frame), or one of its sections: its `else` line, the box of
     // an empty one.
     const section = sectionOf(data);
-    if (row) handlers.pick(row.type === 'group' ? row.group.sections[section ?? 0].headRange : row.range, { item: row.key, section }, e.shiftKey);
+    if (row) handlers.pick(row.type === 'group' ? pickedRange(row.group, section) : row.range, { item: row.key, section }, e.shiftKey);
     else if (note) handlers.pick(note.range, { item: note.key });
     else if (!target.closest('.seq-add, .seq-gap')) handlers.pick(null);
   };

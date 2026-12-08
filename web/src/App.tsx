@@ -39,7 +39,7 @@ import { computeRoutes, midpoint, type RouteInput } from './routing';
 import { Splitter, ViewTabs, layout, useSourcePane, useWindowWidth } from './Splitter';
 import { ThemeToggle } from './ThemeToggle';
 import { SequenceCanvas, type DraftHandlers, type SeqTarget, type SequenceHandlers } from './SequenceCanvas';
-import { DRAFT, NEW_PARTICIPANT, answers, findItem, groupTitle, hasLabel, holderOf, isBand, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, noteAt, noteIn, rowsBetween, sameSlot, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
+import { DRAFT, NEW_PARTICIPANT, answers, findItem, groupTitle, hasLabel, holderOf, isBand, insertItem, involves, itemAt, layoutSequence, mapSlot, messageIn, noteAt, noteIn, pickedRange, rowsBetween, sameSlot, type BandType, type SeqSlot, type SlotAt } from './seqLayout';
 import { useTheme } from './theme';
 import { showToast, toastAnchor, type ToastAction } from './toast';
 import { Timeline } from './Timeline';
@@ -742,7 +742,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     if ('item' in seqPick) {
       // A note on a message is no row: selected alone.
       if (!seqLayout?.rows.some((r) => r.key === seqPick.item)) return noteIn(seq.items, seqPick.item) ? { item: seqPick.item, rows: NO_ROWS } : {};
-      return { item: seqPick.item, rows: rowsBetween(seq.items, seqPick.item, seqPick.through ?? seqPick.item), section: seqPick.through === undefined ? seqPick.section : undefined };
+      return { item: seqPick.item, rows: rowsBetween(seq.items, seqPick.item, seqPick.through ?? seqPick.item), section: seqPick.section };
     }
     const { at } = seqPick;
     const item = itemAt(seq.items, at);
@@ -757,8 +757,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const lastParticipant = useRef<string | null>(null);
   if (participant) lastParticipant.current = participant.id;
   const lastHead = seq?.participants.some((p) => p.id === lastParticipant.current) ? lastParticipant.current : null;
+  const alone = (seqPicked.rows?.length ?? 0) <= 1;
   /** The message selected alone (or with a note on it). */
-  const message = useMemo(() => (seq && seqPicked.item !== undefined && (seqPicked.rows?.length ?? 0) <= 1 ? messageIn(seq.items, seqPicked.item) : null), [seq, seqPicked]);
+  const message = useMemo(() => (seq && seqPicked.item !== undefined && alone ? messageIn(seq.items, seqPicked.item) : null), [seq, seqPicked.item, alone]);
   /** The row selected alone. */
   const seqItem = useMemo(() => (seq && seqPicked.item !== undefined && seqPicked.rows?.length === 1 ? findItem(seq.items, seqPicked.item) ?? null : null), [seq, seqPicked]);
   /** The note selected alone: a row of its own or one on a message (then with that message). */
@@ -1193,16 +1194,14 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     const item = seqRef.current && itemAt(seqRef.current.items, at);
     const picked = noteAt(item, at) ?? item;
     if (!picked) {
-      setSeqPick(null);
+      seqSelect(null, null);
       return null;
     }
-    const sections = 'type' in picked && picked.type === 'group' ? picked.sections : null;
     // An `else` line: its section, selected.
-    const section = sections ? Math.max(0, sections.findIndex((x) => x.headRange.start <= at && at <= x.headRange.end)) : 0;
-    setSeqPick({ item: picked.key, section: section || undefined });
-    editor.current?.select(sections ? sections[section].headRange : picked.range);
+    const section = 'type' in picked && picked.type === 'group' ? Math.max(0, picked.sections.findIndex((x) => x.headRange.start <= at && at <= x.headRange.end)) : 0;
+    seqSelect({ item: picked.key, section: section || undefined }, pickedRange(picked, section));
     return picked.key;
-  }, []);
+  }, [seqSelect]);
   /** Selects the row just written, which starts at `made()`, and opens its label field: the label
    *  typed there is written with it by `create`, as one undo step from text `before`. */
   const labelFresh = useCallback((before: string, create: (label: string | null, kind?: GroupKind) => Step[], made: () => number, section?: number, kind?: GroupKind) => {
@@ -1247,9 +1246,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const deleteRows = useCallback((keys: string[]) => {
     const found = noteOf(keys[0]);
     const [first, last] = [keys[0], keys.at(-1)!].map((k) => itemOf(k) ?? found?.note);
-    if (!first || !last) return;
-    const [a, b] = [seqIds.ref(first), seqIds.ref(last)];
-    if (!runEdit((t) => (first === last ? core.deleteItem(t, a) : core.deleteBlocks(t, a, b)))) return;
+    if (!first || !last || !runEdit((t) => core.deleteBlocks(t, seqIds.ref(first), seqIds.ref(last)))) return;
     // Keys follow the text: the message keeps its own.
     setSeqPick(found?.on ? { item: found.on.key } : null);
   }, [itemOf, noteOf, seqIds, runEdit]);
@@ -1408,7 +1405,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   /** Selects the row `key` of the sequence canvas, and its text in the source. */
   const pickRow = useCallback((key: string) => {
     const item = seqRef.current && findItem(seqRef.current.items, key);
-    seqSelect({ item: key }, item ? (item.type === 'group' ? item.sections[0].headRange : item.range) : null);
+    seqSelect({ item: key }, item ? pickedRange(item) : null);
   }, [seqSelect]);
 
   /** The message drafted now, written (one undo step) and selected; then the next drafted below
