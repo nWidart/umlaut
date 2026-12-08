@@ -3,11 +3,11 @@ import {
   Background, ConnectionMode, NodeToolbar, Position, ReactFlow, ReactFlowProvider, applyNodeChanges, useConnection, useReactFlow, useStore,
   type AriaLabelConfig, type NodeChange, type OnConnectEnd, type OnNodeDrag, type XYPosition,
 } from '@xyflow/react';
-import { MENUS, actionForKey, actionById, exportScope, scopeSubject, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat, type ExportScope } from './actions';
+import { MENUS, actionForKey, actionById, buildMenu, hintOf, isCopyable, labelOf, isMac, isTyping, type ActionContext, type AppCommands, type CanvasPoint, type ExportFormat, type ExportScope } from './actions';
 import { CanvasDock, SequenceDock } from './CanvasDock';
 import { ClassBar } from './ClassBar';
 import { CommandPalette } from './CommandPalette';
-import { ContextMenu, DropdownMenu, type MenuState } from './ui/Menu';
+import { ContextMenu, type MenuState } from './ui/Menu';
 import { Tip } from './ui/Tooltip';
 import { DocName } from './DocName';
 import { EmptyCanvas } from './EmptyCanvas';
@@ -25,9 +25,10 @@ import {
   EMPTY_PKG, NEW_ELEMENT, PKG_PAD, PKG_TAB, bounds, elementSize, emptyPackages, firstInReadingOrder, freeSlot, nearestToward, packageFrames, placeholderKey, tabRect,
   type Direction, type PackageFrame, type Place, type Rect, type Size, placed,
 } from './geometry';
-import { BackIcon, Chevron, FocusIcon, KIND_LABELS, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
+import { BackIcon, FocusIcon, KIND_LABELS, PARTICIPANT_LABELS, RedoIcon, SearchIcon, UndoIcon } from './icons';
 import { NamingContext, type Naming } from './InlineName';
-import { renderPng, renderSvg, type ExportOptions, type Scene } from './exportImage';
+import { renderPng, renderSvg, type Scene } from './exportImage';
+import { ExportDialog, useExportSettings } from './ExportDialog';
 import { InteractionContext, type InlineTarget, type Interaction, type SelectionTarget } from './interaction';
 import { NAME_CHAR, displayName, type Version } from './library';
 import { LibraryPage } from './LibraryPage';
@@ -359,7 +360,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const showInspector = inspector.show;
   const { pane, paneMax, inspector: inspectorSize } = layout({ pane: storedPane, inspector: inspector.width }, win, inspector.mode, besideSource);
   const { theme } = useTheme();
-  const [exportOptions, setExportOptions] = useState<ExportOptions>({ background: theme, scale: 2, embedFonts: false });
+  const [exportOptions, setExportOptions] = useExportSettings(theme);
+  /** The Export dialog, while open, with the part of the diagram it offers and the text. */
+  const [exportShown, setExportShown] = useState<{ part: ExportScope | null; text: string } | null>(null);
 
   const modelRef = useRef(model);
   modelRef.current = model;
@@ -794,34 +797,47 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     };
   };
 
-  const exportDiagram = async (format: ExportFormat, scope: ExportScope) => {
+  /** An export's file name for `scope`, without its extension. */
+  const exportName = (scope: ExportScope) => {
     const doc = displayName(host.document()?.name ?? 'diagram');
-    const name = scope.kind === 'all' ? doc : `${doc} - ${scope.name}`;
+    return scope.kind === 'all' ? doc : `${doc} - ${scope.name}`;
+  };
+
+  /** Copies or saves; true when done (false: failed, with a toast, or the save was cancelled). */
+  const exportDiagram = async (format: ExportFormat, scope: ExportScope): Promise<boolean> => {
+    const name = exportName(scope);
     const text = editor.current?.getText() ?? '';
     const save = async (file: string, data: Blob) => {
-      if (await host.saveExport(file, data)) showToast(`Exported “${file}”.`);
+      const saved = await host.saveExport(file, data);
+      if (saved) showToast(`Exported “${file}”.`);
+      return saved;
+    };
+    const copied = (what: string) => {
+      showToast(`Copied ${what}.`);
+      return true;
     };
     try {
       switch (format) {
         case 'copy-puml':
           await navigator.clipboard.writeText(text);
-          return showToast('Copied the PlantUML source.');
+          return copied('the PlantUML source');
         case 'puml':
           return await save(`${name}.puml`, new Blob([text], { type: 'text/plain' }));
         case 'copy-svg':
           await navigator.clipboard.writeText(await renderSvg(scene(scope), exportOptions));
-          return showToast('Copied the diagram as SVG.');
+          return copied('the diagram as SVG');
         case 'svg':
           return await save(`${name}.svg`, new Blob([await renderSvg(scene(scope), exportOptions)], { type: 'image/svg+xml' }));
         case 'copy-png':
           // Handed over as a promise, so the clipboard is written within the click (Safari asks).
           await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderPng(scene(scope), exportOptions) })]);
-          return showToast('Copied the diagram as PNG.');
+          return copied('the diagram as PNG');
         case 'png':
           return await save(`${name}.png`, await renderPng(scene(scope), exportOptions));
       }
     } catch (e) {
       showToast(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+      return false;
     }
   };
 
@@ -2215,7 +2231,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
       if (narrow) setTab('canvas');
       setComparing((c) => ({ text: c?.text ?? getText(), pin, request: (c?.request ?? 0) + 1 }));
     },
-    setExportOptions: (change) => setExportOptions((o) => ({ ...o, ...change })),
+    openExport: (part) => { setMenu(null); setExportShown({ part, text: getText() }); },
     saveNow: host.saveNow && (async () => {
       try {
         await host.saveNow!();
@@ -2249,7 +2265,6 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     minimap,
     history,
     clipboard,
-    exportOptions,
     app: commands,
     ...target,
   });
@@ -2415,20 +2430,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
             Compare
           </button>
         </Tip>
-        <DropdownMenu
-          trigger={
-            <Tip label="Copy or download the diagram">
-              <button className="export-btn" disabled={!!comparing}>
-                Export<Chevron open />
-              </button>
-            </Tip>
-          }
-          content={() => {
-            const c = contextFor.current();
-            const subject = scopeSubject(exportScope(c));
-            return { title: subject ? `Export ${subject}` : 'Export', items: buildMenu(MENUS.export, c) };
-          }}
-        />
+        <Tip label="Copy or save the diagram" hint={hintOf('export.open')}>
+          <button aria-haspopup="dialog" disabled={!!comparing} onClick={() => actionById('export.open').run(contextFor.current())}>Export</button>
+        </Tip>
         {diagnostics.length ? (
           <Tip label="Show diagnostics">
             <button className={`diag-count${errors ? ' has-errors' : ''}`} onClick={showPane}>
@@ -2660,6 +2664,18 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           onDuplicate={duplicateVersion}
           onCompare={(v) => commands.compareVersions(v.id)}
           onClose={() => setVersionsShown(null)}
+        />
+      )}
+      {exportShown && (
+        <ExportDialog
+          part={exportShown.part}
+          scene={scene}
+          text={exportShown.text}
+          fileName={exportName}
+          settings={exportOptions}
+          onSettings={setExportOptions}
+          onExport={exportDiagram}
+          onClose={() => setExportShown(null)}
         />
       )}
       {quick && <QuickCreate request={quick} getText={getText} onCreate={saveDialog} onClose={closeQuick} />}

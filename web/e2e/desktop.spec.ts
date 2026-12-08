@@ -201,16 +201,23 @@ test('renames the open file from the toolbar, refusing a taken name; Save writes
 test('exports go where the save dialog says, beside the diagram by default', async ({ page }) => {
   await openDesktop(page, { '/d/a.puml': A }, '/d/a.puml');
   await expect(classes(page)).toHaveText(['Alpha']); // laid out, so the picture has it
-  for (const [item, file] of [['Download SVG', '/d/out é.svg'], ['Download .puml', '/d/copy.puml']]) {
+  const dialog = page.getByRole('dialog', { name: 'Export', exact: true });
+  /** Picks `format` in the Export dialog and presses Export. */
+  const exportAs = async (format: string) => {
+    await page.locator('.toolbar').getByRole('button', { name: 'Export', exact: true }).click();
+    await dialog.getByRole('radio', { name: format }).click();
+    await dialog.getByRole('button', { name: 'Export', exact: true }).click();
+  };
+  for (const [format, file] of [['SVG', '/d/out é.svg'], ['PlantUML', '/d/copy.puml']]) {
     await answer(page, file);
-    await page.getByRole('button', { name: 'Export' }).click();
-    await page.getByRole('menuitem', { name: item }).click();
+    await exportAs(format);
     await expect(toasts(page)).toHaveText(`Exported “a.${file.split('.').pop()}”.`);
+    await expect(dialog).toBeHidden();
   }
-  await answer(page, null); // cancelled: nothing written
-  await page.getByRole('button', { name: 'Export' }).click();
-  await page.getByRole('menuitem', { name: 'Download PNG' }).click();
+  await answer(page, null); // cancelled: nothing written, the dialog stays
+  await exportAs('PNG');
   await expect.poll(() => calls(page, 'plugin:dialog|save')).toHaveLength(3);
+  await expect(dialog).toBeVisible();
 
   expect((await calls(page, 'plugin:dialog|save')).map((a) => (a.options as { defaultPath: string }).defaultPath))
     .toEqual(['/d/a.svg', '/d/a.puml', '/d/a.png']);

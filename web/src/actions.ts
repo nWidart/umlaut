@@ -7,7 +7,6 @@ import type { MenuItem } from './ui/Menu';
 import * as core from './core';
 import { ELEMENT_KINDS, plural, shortName, within } from './names';
 import { KIND_ARROWS, RELATION_NAMES, isNoteLink } from './edges';
-import { BACKGROUNDS, SCALES, type ExportOptions } from './exportImage';
 import { FOCUS_STEPS } from './focus';
 import type { Direction } from './geometry';
 import { PARTICIPANT_KINDS, PARTICIPANT_LABELS, type KindRef } from './icons';
@@ -84,7 +83,8 @@ export interface AppCommands extends Interaction {
   /** Copies or saves the diagram (pictures: the part `scope` names) as a picture or as its
    *  source; never edits the text. */
   exportDiagram(format: ExportFormat, scope: ExportScope): void;
-  setExportOptions(change: Partial<ExportOptions>): void;
+  /** Opens the Export dialog, offering `part` (the selection's) beside the whole diagram. */
+  openExport(part: ExportScope | null): void;
   /** Saves the diagram now, where the host saves on its own (the browser); the desktop app's
    *  File menu saves there. */
   saveNow?(): void;
@@ -165,6 +165,8 @@ export type ExportScope =
 /** The selection, else the selected package, else everything; a part comes with the notes
  *  attached to its elements. */
 export function exportScope(c: ActionContext): ExportScope {
+  // A sequence diagram exports whole.
+  if (c.sequence) return { kind: 'all' };
   const withNotes = (ids: string[]) => {
     const kept = new Set(ids);
     const attached = new Set(c.model?.elements.filter((e) => e.anonymous).map((e) => e.id));
@@ -241,7 +243,6 @@ export interface ActionContext {
   history: { undo: boolean; redo: boolean };
   /** Element ids copied with ⌘C. */
   clipboard: string[];
-  exportOptions: ExportOptions;
   app: AppCommands;
 }
 
@@ -1021,20 +1022,13 @@ export const ACTIONS: ActionSource[] = [
     enabled: (c) => !!c.model || !!c.sequence,
     run: (c) => c.app.exportDiagram(format, { kind: 'all' }),
   })),
-  ...BACKGROUNDS.map(([background, name]): Action => ({
-    id: `export.background.${background}`, group: 'Export', label: `${name} background`, menuLabel: name,
-    checked: (c) => c.exportOptions.background === background,
-    run: (c) => c.app.setExportOptions({ background }),
-  })),
-  ...SCALES.map((scale): Action => ({
-    id: `export.scale.${scale}`, group: 'Export', label: `PNG at ${scale}×`, menuLabel: `${scale}×`,
-    checked: (c) => c.exportOptions.scale === scale,
-    run: (c) => c.app.setExportOptions({ scale }),
-  })),
   {
-    id: 'export.embedFonts', group: 'Export', label: 'Embed fonts in SVG',
-    checked: (c) => c.exportOptions.embedFonts,
-    run: (c) => c.app.setExportOptions({ embedFonts: !c.exportOptions.embedFonts }),
+    id: 'export.open', group: 'Export', label: 'Export…', keys: ['Mod+E'],
+    enabled: (c) => !!c.model || !!c.sequence,
+    run: (c) => {
+      const part = exportScope(c);
+      c.app.openExport(part.kind === 'all' ? null : part);
+    },
   },
   {
     id: 'file.save', group: 'File', label: 'Save', keys: ['Mod+S'], whileTyping: true,
@@ -1136,13 +1130,6 @@ export const MENUS = {
     'package.showInSource',
     '-',
     'package.delete',
-  ],
-  /** The toolbar's Export button. */
-  export: [
-    'export.copy-svg', 'export.copy-png', 'export.svg', 'export.png', '-', 'export.copy-puml', 'export.puml', '-',
-    { label: 'Background', items: BACKGROUNDS.map(([b]) => `export.background.${b}`) },
-    { label: 'PNG size', items: SCALES.map((s) => `export.scale.${s}`) },
-    'export.embedFonts',
   ],
   relation: [
     'relation.edit', '-', ...EDITABLE_KINDS.map((k) => `relation.kind.${k}`), '-', 'relation.swap', 'relation.showInSource', 'relation.delete',
