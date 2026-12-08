@@ -160,8 +160,9 @@ const FIRST_ZOOM = 0.8;
 const KEEP = 48;
 
 /** The zoom, and the point of the drawing (in its units, from the corner of the body) to put at
- *  a point of the window once drawn at that zoom. */
-interface View { zoom: number; pin?: { u: number; v: number; x: number; y: number } }
+ *  a point of the window once drawn at that zoom; `keep`: then the selection is scrolled into
+ *  view (a refit). */
+interface View { zoom: number; pin?: { u: number; v: number; x: number; y: number }; keep?: boolean }
 
 /** A drag of a participant's head: where it is in the order, how far it is dragged, and the
  *  place it would drop at. */
@@ -219,7 +220,7 @@ const onKindIcon = (e: { target: EventTarget }) => (e.target as Element).closest
 export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, pickedItem, pickedSection, pickedParticipant, tabStop, pillSlot, labeling, labelSection, labelFresh, range, drafting, fresh, handlers }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<SVGSVGElement>(null);
-  const [{ zoom, pin }, setView] = useState<View>({ zoom: 1 });
+  const [{ zoom, pin, keep }, setView] = useState<View>({ zoom: 1 });
   const { x0, height, headerHeight, columns, title } = layout;
   const width = layout.width + 2 * PAD + ADD.gap + 2 * ADD.r + GUTTER.width;
   /** Where the sheet starts, in the drawing's units: the gutter, then the drawing. */
@@ -293,18 +294,21 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     y = clamp(y ?? view.top + view.height / 2, d.top, d.bottom);
     setView({ zoom: to, pin: { u: (x - b.left) / zoom, v: (y - b.top) / zoom, x, y } });
   };
-  /** Every participant in view where the zoom allows, the strip at the top. */
-  const fit = (least = MIN_ZOOM) => {
+  /** Every participant in view where the zoom allows, the strip at the top. A refit (`keep`)
+   *  keeps the part of the drawing under the strip there, and the selection in view. */
+  const fit = (least = MIN_ZOOM, keep = false) => {
     refit.current = least;
     const view = scroller.current!.getBoundingClientRect();
+    const under = keep ? Math.max(0, stripBottom(scroller.current!) - body.current!.getBoundingClientRect().top) / zoom : 0;
     const to = Math.min(1, Math.max(least, Math.floor((view.width / width) * 20) / 20));
-    setView({ zoom: to, pin: { u: 0, v: 0, x: view.left + Math.max(0, (view.width - width * to) / 2), y: view.top + headerHeight * to } });
+    setView({ zoom: to, pin: { u: 0, v: under, x: view.left + Math.max(0, (view.width - width * to) / 2), y: view.top + headerHeight * to }, keep });
   };
   useLayoutEffect(() => {
     if (!pin) return;
     const b = body.current!.getBoundingClientRect();
-    scroller.current!.scrollBy(b.left + pin.u * zoom - pin.x, b.top + pin.v * zoom - pin.y);
-  }, [zoom, pin]);
+    scrollOwn(scroller.current!, b.left + pin.u * zoom - pin.x, b.top + pin.v * zoom - pin.y);
+    if (keep) reveal();
+  }, [zoom, pin, keep]);
   // The title is centred over the part of the drawing in view, inside the drawing: on a canvas
   // narrower than the drawing it stays in view as it pans. Set on the drawn text, not drawn again.
   let titleHalf: number | undefined;
@@ -321,7 +325,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   // The first view: all the participants, unless that takes them below a readable size. It is
   // fitted again as the canvas resizes (the source pane or the inspector shown or hidden).
   useLayoutEffect(() => fit(FIRST_ZOOM), []);
-  const onResize = useEffectEvent(() => { if (refit.current !== null) fit(refit.current); });
+  const onResize = useEffectEvent(() => { if (refit.current !== null) fit(refit.current, true); });
   useEffect(() => {
     // Wider or narrower only: the fit is by width, and keeps the drawing's top where it is.
     let wide = scroller.current!.clientWidth;
@@ -334,13 +338,15 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   }, []);
   useImperativeHandle(ref, () => ({ fit, cancel: () => cancel.current?.() }));
 
-  // A pan stops while KEEP px of the drawing are still in view, so that it is never lost.
+  // A pan stops while KEEP px of the drawing are still in view, so that it is never lost. A scroll
+  // the canvas did not make itself (a touch, a scrollbar, a key) is a pan, as the wheel's is.
   const onScroll = useEffectEvent(() => {
     const el = scroller.current!, view = el.getBoundingClientRect(), d = drawn();
+    if (!scrolledOwn(el)) refit.current = null;
     /** How far to scroll back along one axis: the drawing spans `lo..hi`, the view `a..b`. */
     const back = (lo: number, hi: number, a: number, b: number) => Math.min(0, hi - a - KEEP) + Math.max(0, lo - b + KEEP);
     const dx = back(d.left, d.right, view.left, view.left + el.clientWidth), dy = back(d.top, d.bottom, view.top, view.top + el.clientHeight);
-    if (dx || dy) el.scrollBy(dx, dy);
+    if (dx || dy) scrollOwn(el, dx, dy);
   });
 
   // The wheel scrolls. With Ctrl or ⌘ it zooms about the pointer, in xyflow's steps, and so does a
@@ -688,35 +694,57 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   const noted = labeling === null ? undefined : notes.get(labeling);
   const pickedGroup = alone?.type === 'group' ? alone : undefined;
 
-  // The selection scrolls into view (the source cursor moves it): a row below the participants'
-  // strip, and sideways a message's arrow, a participant's head, the lifeline a message is drafted
-  // to. Measured, so not on a zoom, which keeps what is under the pointer in place.
-  useEffect(() => {
+  // The selection scrolls into view (the source cursor moves it, a refit keeps it): its row (an
+  // `else`'s own band) below the participants' strip and above the controls over the canvas'
+  // bottom, and sideways what it draws: a message's arrow and label, a note, a frame, a ref, a
+  // participant's head, the lifeline a message is drafted to. Measured, so not on a zoom, which
+  // keeps what is under the pointer in place.
+  const reveal = useEffectEvent(() => {
     const el = scroller.current!, view = el.getBoundingClientRect();
     const key = drafting ? DRAFT : pickedItem;
     let dx = 0, dy = 0;
-    // An item's first band is its whole row.
-    const row = key && el.querySelector(`.seq-row[data-seq-item="${CSS.escape(key)}"]`)?.getBoundingClientRect();
-    if (row) {
-      const strip = el.querySelector('.seq-header')!.getBoundingClientRect().bottom;
+    // An item's first band is its whole row; an `else`'s is its own.
+    const section = !drafting && pickedSection ? `[data-section="${pickedSection}"]` : '';
+    const band = key && el.querySelector(`.seq-row[data-seq-item="${CSS.escape(key)}"]${section}`)?.getBoundingClientRect();
+    if (band) {
+      const strip = stripBottom(el);
       // A message has its bar above it. Up only as far as the drawing's own top, never into the
       // blank above it: a row under a strip not stuck to the top is in view.
       const room = el.querySelector('.seq-bar') ? BAR_ROOM : 12;
-      if (row.top < strip + room - 12) dy = Math.min(0, Math.max(row.top - strip - room, drawn().top - view.top));
-      else if (row.bottom > view.bottom) dy = row.bottom - view.bottom + 12;
+      const controls = el.closest('.canvas')?.querySelectorAll('.canvas-chrome [data-canvas-control]') ?? [];
+      const floor = Math.min(view.bottom, ...[...controls].map((c) => c.getBoundingClientRect().top)) - 12;
+      if (band.top < strip + room - 12) dy = Math.min(0, Math.max(band.top - strip - room, drawn().top - view.top));
+      else if (band.bottom > floor) dy = band.bottom - floor;
     }
-    const message = layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === key);
-    const head = key ? undefined : columns.find((c) => c.p.id === pickedParticipant)?.head;
-    const span = message ? [Math.min(message.x1, message.x2), Math.max(message.x1, message.x2) + (message.self ? SELF.width : 0)] : head ? [head.x, head.x + head.width] : null;
+    const row = layout.rows.find((r) => r.key === key);
+    const message = row?.type === 'message' ? row : undefined;
+    /** A message's label as drawn (not a draft's, typed in a field), in the window. */
+    const label = message && !drafting && el.querySelector(`[data-message="${CSS.escape(message.key)}"] > text`)?.getBoundingClientRect();
+    /** What it draws, from left to right in the drawing: an arrow, a box. */
+    let drawnSpan: number[] | undefined;
+    if (message) drawnSpan = [Math.min(message.x1, message.x2), Math.max(message.x1, message.x2) + (message.self ? SELF.width : 0)];
+    else {
+      const box = !key ? columns.find((c) => c.p.id === pickedParticipant)?.head
+        : notes.get(key)?.rect ?? (row?.type === 'group' ? row.frame : row?.type === 'ref' ? row.rect : undefined);
+      if (box) drawnSpan = [box.x, box.x + box.width];
+    }
+    let span = drawnSpan?.map(toWindowX);
+    if (span && label) span = [Math.min(span[0], label.left), Math.max(span[1], label.right)];
     if (span) {
       const [a, b] = [view.left + KEEP, view.left + el.clientWidth - KEEP];
-      let [lo, hi] = span.map(toWindowX);
-      // Wider than the view: the end it goes to, for a draft or a message out of view.
-      if (hi - lo > b - a && message && (drafting || hi < a || lo > b)) [lo, hi] = [toWindowX(message.x2) - KEEP, toWindowX(message.x2) + KEEP];
+      let [lo, hi] = span;
+      // Wider than the view: a message's label, or the end it goes to for a draft or one out of
+      // view; anything else's start, when none of it is in view.
+      if (hi - lo > b - a) {
+        if (label) [lo, hi] = [label.left, label.right];
+        else if (message && (drafting || hi < a || lo > b)) [lo, hi] = [toWindowX(message.x2) - KEEP, toWindowX(message.x2) + KEEP];
+        else if (!message && (hi < a || lo > b)) hi = lo + b - a;
+      }
       if (hi - lo <= b - a) dx = lo < a ? lo - a : hi > b ? hi - b : 0;
     }
-    if (dx || dy) el.scrollBy(dx, dy);
-  }, [pickedItem, pickedParticipant, layout, drafting]);
+    if (dx || dy) scrollOwn(el, dx, dy);
+  });
+  useEffect(() => reveal(), [pickedItem, pickedSection, pickedParticipant, layout, drafting]);
 
   // The keyboard follows the selection: onto the head of the participant selected (by a key, a
   // rename, a draft or a menu given up, a delete that selects the one beside), into the body once
@@ -726,7 +754,10 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
     if (!(now === document.body || (el.contains(now) && !isTyping(now)))) return;
     const head = pickedParticipant !== null && !naming && !drafting ? el.querySelector<SVGElement>(`[data-participant="${CSS.escape(pickedParticipant)}"]`) : null;
     if (head) {
-      if (head !== now) head.focus(); // scrolled into view
+      if (head !== now) {
+        head.focus(); // scrolled into view
+        scrollOwn(el, 0, 0);
+      }
     } else if (pickedItem !== null && now?.closest('[data-participant]')) body.current!.focus({ preventScroll: true });
   }, [pickedParticipant, pickedItem, layout, naming, drafting]);
 
@@ -1016,14 +1047,18 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   };
   /** The gap whose `+` the gutter shows: not while a gesture, a draft or a field is under way. */
   const inserting = gutter !== null && !gesture && !drag && !drafting && !labeled && !noted && !naming && layout.slots[gutter] ? gutter : null;
-  /** Where the badge naming the frame of a gap goes: under the dot a message is drawn from, or
-   *  under the start of the line rows would be dropped on. */
+  /** Where the badge naming the frame of a gap goes: under the dot a message is drawn from, below
+   *  where a message to self would come back to it, or under the middle of the line rows would be
+   *  dropped on. */
   const scoped = (() => {
-    if (gesture?.kind === 'connect') return { x: columns[gesture.column].x, slot: layout.slots[gesture.slot] };
+    if (gesture?.kind === 'connect') {
+      const slot = layout.slots[gesture.slot];
+      return { x: columns[gesture.column].x, y: slot.y + SELF.height + 4, slot };
+    }
     const at = gesture?.kind === 'lift' ? gesture.slot : inserting;
     if (at === null || at === undefined) return null;
     const slot = layout.slots[at], [a, b] = across(slot);
-    return { x: (a + b) / 2, slot };
+    return { x: (a + b) / 2, y: slot.y, slot };
   })();
   const drafted = layout.rows.find((r): r is MessageRow => r.type === 'message' && r.key === DRAFT);
   const newColumn = drafting === 'naming' ? columns.find((c) => c.p.id === NEW_PARTICIPANT) : undefined;
@@ -1086,7 +1121,7 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
           {pickedGroup && !gesture && !labeled && takesElse(pickedGroup.group) && plusElse(pickedGroup)}
           {drafted && draftField(drafted)}
           {/* Before the bar, which it may meet, and so under it. */}
-          {scoped && <div className="seq-scope" style={over(scoped.x, scoped.slot.y)}>{scoped.slot.scope ? `Inside ${scoped.slot.scope}` : 'Top level'}</div>}
+          {scoped && <div className="seq-scope" style={over(scoped.x, scoped.y)}>{scoped.slot.scope ? `Inside ${scoped.slot.scope}` : 'Top level'}</div>}
           {picked && !gesture && !labeled && !drafted && bar(picked)}
         </div>
       </div>
@@ -1101,6 +1136,18 @@ export const SequenceCanvas = memo(function SequenceCanvas({ ref, layout, picked
   );
 });
 
+
+/** Where each canvas was left by its own last scroll (a fit, a zoom, the selection or a field
+ *  brought into view, a pan held back), to tell the scrolls it did not make itself. */
+const ownScroll = new WeakMap<HTMLElement, string>();
+const scrolledAt = (el: HTMLElement) => `${el.scrollLeft},${el.scrollTop}`;
+/** Scrolls canvas `el` by (dx, dy) itself (by nothing: takes where it is now as its own). */
+function scrollOwn(el: HTMLElement, dx: number, dy: number) {
+  if (dx || dy) el.scrollBy(dx, dy);
+  ownScroll.set(el, scrolledAt(el));
+}
+/** Whether canvas `el` is where its own last scroll left it. */
+const scrolledOwn = (el: HTMLElement) => ownScroll.get(el) === scrolledAt(el);
 
 /** Gap between the bar and the row it acts on, in px. */
 const BAR_GAP = 6;
@@ -1135,8 +1182,10 @@ function InView({ left, top, height, children }: { left: number; top: number; he
 /** The highest (px in the window) what is laid over the drawing of `canvas` goes: under the
  *  participants' strip, measured, as it is stuck to the top of the canvas only once the drawing's
  *  top is above it; inside the canvas. */
-const highest = (canvas: HTMLElement) =>
-  Math.max(canvas.querySelector('.seq-header')!.getBoundingClientRect().bottom, canvas.getBoundingClientRect().top) + CANVAS_MARGIN;
+const highest = (canvas: HTMLElement) => Math.max(stripBottom(canvas), canvas.getBoundingClientRect().top) + CANVAS_MARGIN;
+
+/** The bottom (px in the window) of the participants' strip of `canvas`. */
+const stripBottom = (canvas: HTMLElement) => canvas.querySelector('.seq-header')!.getBoundingClientRect().bottom;
 
 /** The canvas that scrolls what is laid over its drawing, `el`. Found from it: on the canvas'
  *  first render, its own ref is set only after the layout effects of what it holds. */
@@ -1173,8 +1222,8 @@ function Field({ className, style, onKeyDownCapture, children }: { className: st
   };
   useLayoutEffect(() => {
     const el = canvasOf(ref.current!), view = el.getBoundingClientRect(), [lo, hi] = span();
-    if (hi > view.right) el.scrollLeft += hi - view.right + 24;
-    else if (lo < view.left) el.scrollLeft += lo - view.left - 24;
+    if (hi > view.right) scrollOwn(el, hi - view.right + 24, 0);
+    else if (lo < view.left) scrollOwn(el, lo - view.left - 24, 0);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useMeasured(ref, (el) => {
     const view = el.getBoundingClientRect(), [lo, hi] = span();

@@ -95,6 +95,9 @@ export async function open(page: Page, source = HARBOR, options: { inspector?: b
   await viewSettled(page);
 }
 
+/** Waits until the page draws two more frames: what observes a resize has seen it. */
+export const framesDrawn = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
 /** Waits until the view stops moving (a fit or zoom animates). */
 export async function viewSettled(page: Page) {
   let last = '', same = 0;
