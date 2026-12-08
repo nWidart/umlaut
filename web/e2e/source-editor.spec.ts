@@ -68,7 +68,7 @@ test('completes names as they resolve from the package typed in', async ({ page 
   // Inside `shop`, its own `Order` by its short name; the other by its id.
   const options = page.locator('.cm-tooltip-autocomplete li');
   await expect(options).toHaveText(['Ordershop', 'crm.Ordercrm']);
-  await page.keyboard.press('ArrowDown');
-  await page.keyboard.press('Enter');
+  // A click: CodeMirror ignores the keys that pick one for 75 ms after the list opens.
+  await options.filter({ hasText: 'crm.Order' }).click();
   await expectSource(page, 'package shop {\n  class Order\n  Order --> crm.Order\n}');
 });
