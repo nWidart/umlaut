@@ -748,7 +748,7 @@ const MOVES = '@startuml\nparticipant Alice\nparticipant Bob\nparticipant Carol\
 /** The middle of the label of the message labelled `label`: on what its row draws. */
 const labelOf = (page: Page, label: string) => center(page.locator('[data-message] > text', { hasText: label }));
 
-test('a row dragged up or down by what it draws lifts, shows the gap it drops into with a badge naming the frame, and moves there with what depends on it; keys select rows above and below, Shift-click a range, and Alt with an arrow moves them a gap at a time into and out of frames; each move is one undo step and keeps the rows selected', async ({ page }) => {
+test('a row dragged up or down by what it draws lifts, shows the gap it drops into with a badge naming the frame, and moves there with what depends on it; keys select rows above and below, Shift-click a range, and Alt with an arrow moves them a gap at a time into and out of frames; each move is one undo step and keeps the rows selected; a right-click on the rows selected keeps them, their menu and the inspector offer to wrap or delete them, and Backspace deletes them as one undo step', async ({ page }) => {
   await openSequence(page, MOVES);
   const scope = page.locator('.seq-scope');
 
@@ -805,6 +805,21 @@ test('a row dragged up or down by what it draws lifts, shows the gap it drops in
   await page.keyboard.press('Alt+ArrowDown');
   await expectSource(page, 'participant Carol\n\nCarol --> Alice : done\nAlice -> Bob : hello\nnote right: first\nalt ok\n');
   await expect(selectedRows(page)).toHaveCount(3);
+  await undo(page);
+  expect(await source(page)).toBe(MOVES);
+
+  // A right-click on one of the rows selected keeps them all; its menu and the inspector offer to
+  // wrap or delete them, and Backspace deletes them all as one undo step.
+  await (await rowOf(page, 'hello')).click();
+  await page.locator('.seq-row[data-type="group"][data-section="1"]').click({ modifiers: ['Shift'] });
+  await (await rowOf(page, 'hello')).click({ button: 'right' });
+  await expect(menu(page).getByRole('menuitem')).toHaveText([/^Wrap in group/, /^Delete 2 rows/]);
+  await page.keyboard.press('Escape');
+  await expect(selectedRows(page)).toHaveCount(3);
+  await expect(inspector(page).getByRole('heading')).toHaveText('2 rows selected');
+  await expect(inspector(page).locator('.inspector-body').getByRole('button')).toHaveText([/^Wrap in group/, /^Delete 2 rows/]);
+  await page.keyboard.press('Backspace');
+  expect(await source(page)).toBe('@startuml\nparticipant Alice\nparticipant Bob\nparticipant Carol\n\nCarol --> Alice : done\n@enduml\n');
   await undo(page);
   expect(await source(page)).toBe(MOVES);
 });

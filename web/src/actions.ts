@@ -113,8 +113,9 @@ export interface AppCommands extends Interaction {
   /** Writes the reply to a message right below it (one undo step), selects it and opens its
    *  label field. */
   replyTo(key: string): void;
-  /** Deletes a row of the sequence canvas with the lines that depend on it (one undo step). */
-  deleteRow(key: string): void;
+  /** Deletes rows of the sequence canvas (side by side in one section, in text order), or a note
+   *  on a message, with the lines that depend on them (one undo step). */
+  deleteRows(keys: string[]): void;
   /** Selects the row above (-1) or below (1) the selected rows of the sequence canvas. Below a
    *  selected participant: the first row about it, else the first row. Above the first row: the
    *  participant selected last, else the first one that row is about. */
@@ -573,7 +574,7 @@ const messageActions: Action[] = [
   {
     id: 'message.delete', group: 'Message', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
     enabled: (c) => !!c.message,
-    run: (c) => c.app.deleteRow(c.message!.key),
+    run: (c) => c.app.deleteRows([c.message!.key]),
   },
 ];
 
@@ -670,11 +671,12 @@ const rowActions: Action[] = [
   {
     id: 'row.delete', group: 'Row', keys: ['Backspace', 'Delete'], danger: true,
     label: (c) => {
+      if (c.rows.length > 1) return `Delete ${c.rows.length} rows`;
       const g = groupOf(c), n = g ? rowsIn(g) : 0;
       return !g ? 'Delete' : n ? `Delete group and ${plural(n, 'row')}` : 'Delete group';
     },
-    enabled: (c) => !!c.item && !c.message && !c.seqNote,
-    run: (c) => c.app.deleteRow(c.item!.key),
+    enabled: (c) => c.rows.length > 1 || (!!c.item && !c.message && !c.seqNote),
+    run: (c) => c.app.deleteRows(c.rows),
   },
 ];
 
@@ -741,7 +743,7 @@ const noteActions: Action[] = [
   {
     id: 'seqNote.delete', group: 'Note', label: 'Delete', keys: ['Backspace', 'Delete'], danger: true,
     enabled: (c) => !!c.seqNote,
-    run: (c) => c.app.deleteRow(c.seqNote!.note.key),
+    run: (c) => c.app.deleteRows([c.seqNote!.note.key]),
   },
 ];
 
@@ -1176,6 +1178,8 @@ export const MENUS = {
   ],
   /** Any other row of a sequence diagram. */
   row: ['sequence.wrap', insertBelow, '-', 'row.showInSource', '-', 'row.delete'],
+  /** Several rows of a sequence diagram. */
+  rows: ['sequence.wrap', '-', 'row.delete'],
   /** The gutter's `+` at a gap of a sequence diagram. */
   insert: INSERT_MENU,
 } satisfies Record<string, MenuSpec[]>;

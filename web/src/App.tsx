@@ -756,7 +756,8 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   const lastParticipant = useRef<string | null>(null);
   if (participant) lastParticipant.current = participant.id;
   const lastHead = seq?.participants.some((p) => p.id === lastParticipant.current) ? lastParticipant.current : null;
-  const message = useMemo(() => (seq && seqPicked.item !== undefined ? messageIn(seq.items, seqPicked.item) : null), [seq, seqPicked.item]);
+  /** The message selected alone (or with a note on it). */
+  const message = useMemo(() => (seq && seqPicked.item !== undefined && (seqPicked.rows?.length ?? 0) <= 1 ? messageIn(seq.items, seqPicked.item) : null), [seq, seqPicked]);
   /** The row selected alone. */
   const seqItem = useMemo(() => (seq && seqPicked.item !== undefined && seqPicked.rows?.length === 1 ? findItem(seq.items, seqPicked.item) ?? null : null), [seq, seqPicked]);
   /** The note selected alone: a row of its own or one on a message (then with that message). */
@@ -1235,13 +1236,16 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
   /** The note with key `key` in the diagram as last parsed, and the message it is on. */
   const noteOf = useCallback((key: string) => (seqRef.current ? noteIn(seqRef.current.items, key) : null), []);
 
-  /** Deletes a row, or a note on a message (which selects that message then). */
-  const deleteRow = useCallback((key: string) => {
-    const found = noteOf(key);
-    const item = itemOf(key) ?? found?.note, on = found?.on;
-    if (!item || !runEdit((t) => core.deleteItem(t, seqIds.ref(item)))) return;
+  /** Deletes rows `keys` (side by side in one section, in text order) as one undo step, or a note
+   *  on a message (which selects that message then). */
+  const deleteRows = useCallback((keys: string[]) => {
+    const found = noteOf(keys[0]);
+    const [first, last] = [keys[0], keys.at(-1)!].map((k) => itemOf(k) ?? found?.note);
+    if (!first || !last) return;
+    const [a, b] = [seqIds.ref(first), seqIds.ref(last)];
+    if (!runEdit((t) => (first === last ? core.deleteItem(t, a) : core.deleteBlocks(t, a, b)))) return;
     // Keys follow the text: the message keeps its own.
-    setSeqPick(on ? { item: on.key } : null);
+    setSeqPick(found?.on ? { item: found.on.key } : null);
   }, [itemOf, noteOf, seqIds, runEdit]);
 
   const editLabel = useCallback((key: string, section?: number) => {
@@ -1887,6 +1891,9 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
           setSeqPick(on);
           return setMenu({ x, y, title: c.participant!.label, items: buildMenu(MENUS.participant, c) });
         }
+        // In the rows selected: those rows.
+        const now = contextFor.current();
+        if (on && now.rows.length > 1 && now.rows.includes(on.item)) return setMenu({ x, y, title: `${now.rows.length} rows`, items: buildMenu(MENUS.rows, now) });
         const s = seqRef.current;
         const note = on && noteOf(on.item);
         if (s && on && note) {
@@ -2120,7 +2127,7 @@ const Workspace = memo(function Workspace({ host, initial, openAt, diagram }: { 
     runEdit, newElement, newNote, deleteElements, moveTo, showInSource, autoLayout, fit, goToElement, goToPackage, connect,
     goToward, walkRelations, focusElement, selectAll, copy, duplicate,
     newPackage, wrapInPackage, movePackage: movePackageTo, deletePackage: removePackage,
-    newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editLabel, updateMessage, replyTo, deleteRow,
+    newParticipant, selectParticipant, renameParticipant, moveParticipant, deleteParticipant, editLabel, updateMessage, replyTo, deleteRows,
     insertRow: (type, slot) => seq && insertRow(type, slot ?? below(seq)),
     noteOnMessage, updateNote,
     insertNote: (slot, over) => {
