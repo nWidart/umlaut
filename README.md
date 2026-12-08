@@ -21,7 +21,8 @@ so comments, formatting and ordering survive.
   `Tab` and `Alt+←/→` and written by `Enter`, which drafts the next one. `X` and `Shift+X` start
   a bar on a message's receiver and end its sender's (`++` and `--`, or the `activate` lines the
   text already has), `R` writes the reply below a message, and the diagram's inspector turns
-  `autonumber` on and off. Notes and groups are otherwise edited in the source pane for now.
+  `autonumber` on and off. `N` writes a note beside a message or over a participant and `G` wraps
+  rows in a group (with `else` sections), each edited in place, from its menu or the inspector.
   An empty text has no type, so the library keeps one beside each diagram (never in the file):
   the type it was created as, then the one its text last made. Undoing the first participant of
   a new sequence diagram leaves an empty sequence diagram. An empty file with no such record (an
