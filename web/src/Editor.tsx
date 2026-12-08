@@ -1,10 +1,21 @@
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { EditorView, basicSetup } from 'codemirror';
+import { keymap, type Command } from '@codemirror/view';
 import { ChangeSet, Compartment, EditorState, type ChangeDesc } from '@codemirror/state';
-import { isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
+import { indentLess, indentMore, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
+import { indentUnit } from '@codemirror/language';
 import { lintGutter, setDiagnostics } from '@codemirror/lint';
 import type { Diagnostic, Range, TextEdit } from './model';
 import { plantumlSupport } from './pumlLang';
+
+/** CodeMirror's `insertTab` with the indent unit instead of a tab character: Tab inserts it at
+ *  the cursor, or indents the selected lines. Not `indentWithTab`, which indents the whole line. */
+const insertIndent: Command = (view) => {
+  if (view.state.readOnly) return false;
+  if (view.state.selection.ranges.some((r) => !r.empty)) return indentMore(view);
+  view.dispatch({ ...view.state.replaceSelection(view.state.facet(indentUnit)), scrollIntoView: true, userEvent: 'input' });
+  return true;
+};
 
 export interface EditorHandle {
   getText(): string;
@@ -105,6 +116,8 @@ export function Editor({ ref, initial, onChange, onUndoLast, onCursor, onHistory
       doc: initial,
       extensions: [
         basicSetup,
+        indentUnit.of('  '),
+        keymap.of([{ key: 'Tab', run: insertIndent, shift: indentLess }]),
         tokens,
         plantumlSupport,
         lintGutter(),

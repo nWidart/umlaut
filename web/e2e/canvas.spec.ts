@@ -119,8 +119,9 @@ test('the canvas is one tab stop: Alt+arrows select the nearest element, L walks
   const hint = page.locator('.hint-pill');
   const edge = async (from: string, to: string) => page.locator(`.react-flow__edge[data-id="${await relationKey(page, from, to)}"]`);
   const inCanvas = page.locator('.react-flow__node:focus, .react-flow__edge:focus');
-  // From the source, Tab skips every relation and lands on the first element, selecting it.
+  // From the source, Escape then Tab skips every relation and lands on the first element, selecting it.
   await page.locator('.cm-content').focus();
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Tab');
   await expect(node(page, 'A')).toBeFocused();
   await expect(node(page, 'A')).toHaveClass(/selected/);

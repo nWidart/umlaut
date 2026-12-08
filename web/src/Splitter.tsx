@@ -222,7 +222,7 @@ function ResizeHandle({ className, label, controls, width, min, max, grows, tabS
 }
 
 /** The source pane's splitter: drag to resize, drag to the edge or double-click to collapse;
- *  click the rail to reopen. Not a tab stop: Tab goes from the source straight to the canvas. */
+ *  click the rail to reopen. Not a tab stop: Escape then Tab goes from the source straight to the canvas. */
 export function Splitter({ pane, max, setPane, toggle }: { pane: PaneState; max: number; setPane: Dispatch<SetStateAction<PaneState>>; toggle(): void }) {
   return (
     <ResizeHandle
