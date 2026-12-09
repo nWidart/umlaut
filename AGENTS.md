@@ -16,8 +16,9 @@ releasing; read it first.
 
 - Branch names are short and kebab-case, describing the change (`library`, `text-input`).
 - A new worktree has no `node_modules`, no `target` and no generated `web/src/wasm`. Run
-  `npm install` in `web/` (and `desktop/` for desktop work) before building or testing. The first
-  cargo build is cold; that is expected.
+  `npm install` in `web/` (and `desktop/` for desktop work) before building or testing, and
+  `npm run wasm` in `web/` before `npm run typecheck`, which needs the generated bindings. The
+  first cargo build is cold; that is expected.
 - Pick a free `PORT` for browser tests in a worktree (`PORT=5311 npm run test:e2e`). Locally
   Playwright reuses any server already on the port, so the default 5299 can silently test another
   checkout's code.
